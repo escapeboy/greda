@@ -14,6 +14,17 @@ thiserror.workspace = true
 tracing.workspace = true
 rusqlite.workspace = true
 tree-sitter = "0.26.11"
+sqlite-vec = "0.1.9"
+ort = { version = "2.0.0-rc.12", features = ["coreml"], optional = true }
+tokenizers = { version = "0.23.1", default-features = false, features = ["onig"], optional = true }
 
 [lints]
 workspace = true
+
+[features]
+# `ort` (ONNX Runtime) encoder — off by default so the default build/CI stays
+# offline-green (enabling it links onnxruntime, downloaded at build time).
+ort = ["dep:ort", "dep:tokenizers"]
+# Core ML / ANE Swift shim (`greda-compute-macos`) — off by default; the dylib
+# and its `build.rs` link glue only exist when this is enabled on macOS.
+compute-coreml = []
