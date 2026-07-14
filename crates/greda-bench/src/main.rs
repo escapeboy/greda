@@ -19,6 +19,7 @@ mod corpus;
 mod dataset;
 mod gates;
 mod harness;
+mod measure;
 mod metrics;
 mod results;
 mod rss;
@@ -45,6 +46,12 @@ enum Cmd {
     Corpus {
         #[command(subcommand)]
         cmd: CorpusCmd,
+    },
+    /// Run the real engine and emit a stage's measurement artefacts to
+    /// `bench/results/` for the referee to score, e.g. `measure s2`.
+    Measure {
+        /// Measurement target: s2, s3, or all.
+        target: String,
     },
     /// Token-efficiency methodology: whole-session cost, tool-definition tax
     /// included, Greda (6 tools) vs upstream (14) — benchmark-corpus.md §3.
@@ -85,6 +92,13 @@ fn main() -> ExitCode {
         Cmd::Gate { stage } => gates::run(&stage),
         Cmd::Corpus { cmd } => run_corpus(cmd),
         Cmd::Tokens { requests, per_tool } => run_tokens(requests, per_tool),
+        Cmd::Measure { target } => match measure::run(&target) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("measure {target}: {e:#}");
+                ExitCode::FAILURE
+            }
+        },
     }
 }
 

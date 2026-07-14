@@ -1066,12 +1066,16 @@ name = "greda-bench"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "axum",
  "clap",
  "greda-core",
  "greda-mcp",
+ "rmcp",
  "rusqlite",
  "serde",
  "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

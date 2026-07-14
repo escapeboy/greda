@@ -20,6 +20,10 @@ serde_json.workspace = true
 anyhow.workspace = true
 rusqlite.workspace = true
 clap.workspace = true
+tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "io-util", "net", "time"] }
+rmcp = { version = "2.2.0", features = ["client"] }
+tempfile = "3.27.0"
+axum = "0.8"
 
 [lints]
 workspace = true

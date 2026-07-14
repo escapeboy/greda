@@ -242,17 +242,19 @@ fn node_conditions(m: &NodeMatch, alias: &str, params: &mut Vec<Value>) -> Vec<S
 }
 
 /// Compile the `return` list to `(column names, SQL select list)`. Unknown
-/// columns are ignored; an empty result defaults to `qname`.
-fn compile_return(cols: &[String]) -> (Vec<String>, String) {
+/// columns are ignored; an empty result defaults to `qname`. `prov_expr` is the
+/// SQL expression that yields the `provenance` column — `f.prov` when a walk was
+/// traversed, or `NULL` for the no-walk direct path (no edge, no provenance).
+fn compile_return(cols: &[String], prov_expr: &str) -> (Vec<String>, String) {
     let mut names = Vec::new();
     let mut exprs = Vec::new();
     for c in cols {
-        let (expr, name) = match c.as_str() {
-            "qname" => ("n.qname", "qname"),
-            "file" => ("n.file", "file"),
-            "line" => ("n.start_line", "line"),
-            "provenance" => ("f.prov", "provenance"),
-            "label" => ("n.label", "label"),
+        let (expr, name): (String, &str) = match c.as_str() {
+            "qname" => ("n.qname".into(), "qname"),
+            "file" => ("n.file".into(), "file"),
+            "line" => ("n.start_line".into(), "line"),
+            "provenance" => (prov_expr.to_string(), "provenance"),
+            "label" => ("n.label".into(), "label"),
             _ => continue,
         };
         names.push(name.to_string());
@@ -270,8 +272,35 @@ fn compile(pattern: &Pattern) -> (String, Vec<String>, Vec<Value>) {
     let mut params: Vec<Value> = Vec::new();
     let mut ctes: Vec<String> = Vec::new();
 
-    // step0 — seed node set from `from`. Carries (id, prov) with prov = NULL.
+    // Seed conditions from `from` (bound params pushed first, before any `where`).
     let from_conds = node_conditions(&pattern.from, "n", &mut params);
+
+    let limit_sql = pattern
+        .limit
+        .map(|l| format!(" LIMIT {l}"))
+        .unwrap_or_default();
+
+    // Fast path: no walk. The whole recursive-CTE machinery collapses to a direct
+    // scan of `nodes`, so SQLite can use the label/qname index and stop at LIMIT
+    // instead of materialising and sorting the entire matched set (the difference
+    // between ~8 ms and sub-ms on a broad `from` over a large graph). Provenance
+    // is NULL because no edge was traversed.
+    if pattern.walk.is_empty() {
+        let mut conds = from_conds;
+        if let Some(m) = &pattern.where_ {
+            conds.extend(node_conditions(m, "n", &mut params));
+        }
+        let where_sql = if conds.is_empty() {
+            String::new()
+        } else {
+            format!(" WHERE {}", conds.join(" AND "))
+        };
+        let (columns, select_list) = compile_return(&pattern.return_, "NULL");
+        let sql = format!("SELECT {select_list} FROM nodes n{where_sql} ORDER BY n.id{limit_sql}");
+        return (sql, columns, params);
+    }
+
+    // step0 — seed node set from `from`. Carries (id, prov) with prov = NULL.
     let from_where = if from_conds.is_empty() {
         String::new()
     } else {
@@ -331,11 +360,7 @@ fn compile(pattern: &Pattern) -> (String, Vec<String>, Vec<Value>) {
     } else {
         format!(" WHERE {}", where_conds.join(" AND "))
     };
-    let (columns, select_list) = compile_return(&pattern.return_);
-    let limit_sql = pattern
-        .limit
-        .map(|l| format!(" LIMIT {l}"))
-        .unwrap_or_default();
+    let (columns, select_list) = compile_return(&pattern.return_, "f.prov");
 
     let sql = format!(
         "WITH RECURSIVE {ctes} SELECT {select_list} FROM {prev} f \
