@@ -11,6 +11,7 @@
 pub mod embed;
 pub mod error;
 pub mod graph;
+pub mod index;
 pub mod layout;
 pub mod model;
 pub mod parse;
