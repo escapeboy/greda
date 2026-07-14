@@ -12,3 +12,6 @@ tools/__pycache__/
 # Only the final oracle artefacts + repro scripts/docs are committed:
 #   php-runtime-calls.jsonl, php-static-calls.jsonl, README.md, agreement.md,
 #   tools/{Dockerfile,*.py,*.sh}
+
+# raw oracle kept local; committed form is the .zst
+php-runtime-calls.jsonl

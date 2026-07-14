@@ -1,203 +1,302 @@
-# Greda — Build plan (S0 → S9)
+# Greda — Build plan (S0 → S9) — AUTHORITATIVE
 
-> **Provenance of this document.** The original `docs/plans/build-plan.md` referenced
-> throughout the build brief did **not** exist in the Svod vault at scaffold time
-> (2026-07-14). This plan is reconstructed from the authoritative sources that *do*
-> exist: the build brief's lane/gate enumeration, the concrete thresholds in
-> [benchmark-corpus.md](../benchmark-corpus.md), and the seven ADRs. Every numeric
-> gate below is quoted from one of those sources — none is invented. Where a source
-> is silent, the gate is marked *(structural — no published number)* and asserts a
-> mechanical property, never a subjective one.
+> This file is authoritative. If any reconstructed or inferred plan disagrees
+> with it, **this file wins**. Do not derive thresholds from code.
 
-## The rule
-
-Every stage has a **hard exit gate**. A gate is an **executable check** in
-`crates/greda-bench` (`cargo run -p greda-bench -- gate S<n>`), authored *before*
-the stage's implementation work begins. A gate is a test that fails until the work
-is done. A stage does not close until its gate exits 0.
-
-**You may not mark a gate green by editing the gate.** Weakening a threshold to pass
-is the failure, not the fix. If a gate cannot be met in 3 attempts, write
-`docs/blockers/s<n>.md` (numbers, hypothesis, what was tried) and move to the next
-independent lane. Never fake a gate.
-
-Corpora are public, pinned by SHA ([benchmark-corpus.md](../benchmark-corpus.md)),
-fetched to `bench/corpora/` (gitignored).
+Convention follows Lattice: numbered stages, each with a **hard exit gate**.
+A stage does not close until its gate passes. **Gates are measurements, not opinions.**
 
 ---
 
-## S0 — Foundation *(sequential; the most important stage)* ✅
+## Gate mechanics — read this before anything else
 
-Fixes the schema and trait boundaries that let lanes A–F work independently.
+- A gate is closed only when `cargo run -p greda-bench -- gate S<n>` exits 0
+  against `bench/results/*.json` artefacts produced by a **real run of the real
+  binary on a real pinned corpus**. No synthetic fixtures in gate results.
+- **`greda-bench` is the referee and may not depend on `greda-semantics`.**
+  Enforce at compile time. The system under test never produces its own ground truth.
+- **Never edit a threshold to make a gate pass.** If you reach for that, stop and
+  write `docs/blockers/s<n>.md` instead.
+- 3 failed attempts → blocker doc with numbers, hypothesis, what was tried. Then
+  move to the next independent lane. Do not idle. Do not fake.
+---
 
-**Deliverables**
-- Cargo workspace: `greda-core`, `greda-mcp`, `greda-cli`, `greda-bench`.
-- SQLite schema v1 with `edges.provenance` **and** `edges.confidence` present, plus
-  `nodes.content_hash` (retrofitting later is a rewrite — architecture.md).
-- Core traits with `todo!()` bodies: `Extractor`, `Resolver`, `Encoder`,
-  `QueryEngine`, `Layout`.
-- CI green on macos-15 / ubuntu-24.04 / windows-2022.
-- `greda-bench` skeleton with `gate S0` passing.
+## S-1 — Upstream baseline **(prerequisite — was wrongly placed at M4)**
 
-**Exit gate `S0`** — schema applies at v1; `edges.provenance`, `edges.confidence`,
-`nodes.content_hash` columns present; the five core traits exist and are
-object-safe. *(structural)*
+S1's gate is expressed *relative to upstream*. That number cannot be asserted
+until upstream has been built and measured on this machine. Do this first.
+
+- Build `DeusData/codebase-memory-mcp` from source, pinned SHA, on the dev machine.
+- Run it against every pinned corpus. Record, into `bench/results/upstream-baseline.json`:
+  - wall-clock full index, per corpus
+  - time-to-queryable (their graph is only queryable when complete — record that as
+    a fact; it is the entire point of Greda's inverted metric)
+  - peak RSS **and the full trajectory**, not just the peak
+  - query latency p50 / p99
+  - its predictions on the 200-site PHP oracle set (once that set exists)
+  - whole-session token cost including its 14 tool definitions
+**Gate:** `upstream-baseline.json` exists, is reproducible, and its numbers land
+within ~20% of the figures published in their README. If they do not, the
+environment is wrong and every downstream comparison is worthless — find out now,
+not at S9.
 
 ---
 
-## S1 — Lane A · parse
+## S0 — Scaffold ✅ *(done)*
 
-tree-sitter extraction via own-authored `.scm` queries. **PHP + Blade first**, then
-TS/TSX, Python, Go. Streaming writer over a bounded `crossbeam` channel; flat RSS by
-construction. Files mmap'd; identifiers interned.
+Workspace, schema v1 with `edges.provenance` + `edges.confidence`, core traits,
+CI on macos-15 / ubuntu-24.04 / windows-2022, `greda-bench` skeleton.
 
-**Exit gate `S1`**
-- Extraction produces the expected node/edge counts (±tolerance) on a pinned
-  fixture drawn from laravel/framework. *(structural)*
-- **RSS stays flat and bounded** while indexing torvalds/linux: **≤ 1.5 GB, no
-  monotonic climb** (benchmark-corpus.md §4; architecture.md targets).
-- Time-to-first-useful-query (T0 graph queryable): laravel/framework **≤ 2 s**,
-  django **≤ 3 s** (architecture.md performance targets).
+**Gate:** `gate S0` exits 0. — **PASSED**
 
 ---
 
-## S2 — Lane B · query + layout
+## S1 — Parse & extract
 
-`greda-core::query` — JSON `Pattern` → `WITH RECURSIVE` SQL. FTS5 with the
-`greda_split` tokenizer (camelCase/snake_case/PascalCase aware). `greda-core::layout`
-— deterministic Sugiyama, WASM-compilable.
+Query-driven tree-sitter (`.scm`, own-authored). PHP + Blade first, then TS/TSX,
+Python, Go. One `Parser` per rayon worker. `memmap2` inputs. Incremental reparse
+via `InputEdit`. Streaming writer over a bounded channel.
 
-**Exit gate `S2`**
-- Every pattern in the fixture set executes with **no parse-error path** — totality
-  (ADR-0003). *(structural)*
-- Graph query **p99 ≤ 2 ms**; trace depth 5 **≤ 10 ms** (architecture.md).
-- Sugiyama layout is **deterministic**: identical input subgraph → byte-identical
-  positions across runs. *(structural — ADR-0007)*
+**Gate:**
 
----
+| Metric | Threshold | Corpus |
+|---|---|---|
+| Parse+extract throughput | **within 1.2× of upstream C** (from S-1) | laravel/framework, django, symfony |
+| Peak RSS | **≤ 500 MB** | laravel/framework |
+| RSS trajectory | **FLAT** — a monotonic climb is a FAIL even under the cap | laravel/framework |
+| Peak RSS | ≤ 1.5 GB, flat *(reported, not gating)* | torvalds/linux |
 
-## S3 — Lane C · MCP + CLI
-
-`greda-mcp` on `rmcp` — exactly **6 tools** (mcp-surface.md) with annotations,
-resources, prompts, progress, elicitation. Transports: stdio + Streamable HTTP
-`127.0.0.1:7749`. `greda-cli`. Builds against the S0 traits; does not wait on A or B.
-
-**Exit gate `S3`**
-- Server exposes **exactly 6 tools**, 5 of them `readOnlyHint: true`; a 7th tool
-  fails the gate (mcp-surface.md — a 7th requires an ADR). *(structural)*
-- `greda_query`'s inline JSON Schema validates every fixture pattern. *(structural)*
-- stdio + Streamable HTTP transports both answer an `initialize` handshake.
-  *(structural)*
+Rust↔C FFI is zero-cost. If throughput fails it is an allocation bug (a `String`
+per identifier) or a non-inlined boundary. **Profile. Do not rewrite in another
+language.**
 
 ---
 
-## S4 — Lane D · semantics (real LSP) — **spike first**
+## S2 — Query surface + layout
 
-**Day 1 spike:** drive `intelephense` by hand against 20 hard call sites in
-laravel/framework (facades, container bindings, trait methods + late static binding,
-Eloquent scopes). Write `docs/spikes/s4-intelephense.md`. **If it cannot resolve
-facades: STOP and report — the differentiator is gone (ADR-0004).**
+JSON pattern → `WITH RECURSIVE` SQL. Total function. FTS5 + `greda_split`
+tokenizer. `schemars` derive, so the JSON Schema ships inline in the tool
+definition (ADR-0003). Sugiyama layout **in `greda-core`, in Rust** — it compiles
+to WASM for the web UI and is called by the macOS app. One implementation, two
+renderers.
 
-Then: JSON-RPC LSP client over pipes (`lsp-types`), pool max 3, idle-reap 90 s,
-`content_hash` cache, provenance promotion `syntactic → lsp`.
+**Gate:**
 
-**Exit gate `S4` — the number the project lives on**
-- **PHP call-edge precision ≥ 97%** on the 200 hand-labelled sites in
-  `bench/php-callsites.jsonl` (laravel/framework + firefly-iii), reported per
-  stratum, against upstream's tier-2 *"Good (75–89%)"* on the identical set
-  (ADR-0004 gate; benchmark-corpus.md §1).
-
----
-
-## S5 — Lane E · embed — **spike first**
-
-**Day 1 spike:** convert `nomic-embed-code` to Core ML fp16 and **verify ANE
-residency in the Core ML Instruments template** — do not trust `MLComputeUnits.all`.
-Write `docs/spikes/s5-ane.md`. If it falls off the ANE, switch to `ort` + CoreML EP
-immediately; do not spend more than one day on coremltools (ADR-0005).
-
-Then: `greda-compute-macos` (Swift dylib, C ABI, ~300 LOC) + `ort` impl. sqlite-vec
-ANN. RRF over **exactly 3** signals (vector, BM25, graph proximity). Per-signal
-ablation in CI.
-
-**Exit gate `S5`**
-- Semantic retrieval **nDCG@10 ≥ upstream's `semantic_query`** on the identical
-  200-query set (benchmark-corpus.md §2).
-- CI publishes the **3-signal ablation**; any signal below **+1 pt nDCG@10** is
-  deleted (ADR-0005). *(structural + threshold)*
+| Metric | Threshold |
+|---|---|
+| Graph query p99 | ≤ 2 ms (laravel graph) |
+| Trace depth-5 | ≤ 10 ms (laravel graph) |
+| `proptest`, 10k cases | **zero** schema-valid patterns that fail to execute |
+| Layout determinism | identical input → byte-identical positions, 100 runs |
 
 ---
 
-## S6 — Watcher · artefact · SCIP · blast-radius **+ tests**
+## S3 — MCP server
 
-`notify` (FSEvents/inotify/RDCW), 300 ms coalescing, byte-range incremental reparse.
-Team-shared artefact `.greda/graph.db.zst` (index-stripped, `VACUUM INTO`, zstd,
-`merge=ours`, bootstrap-on-clone). SCIP import at `provenance: lsp`. `blast_radius`
-= changed symbols ∩ `TESTS` edges, via `gix` diff.
+`rmcp`. **Exactly 6 tools**, annotated (`readOnlyHint` / `destructiveHint` /
+`idempotentHint`). stdio + Streamable HTTP `127.0.0.1:7749`. Bearer in the OS
+keystore. Resources, prompts, `notifications/progress`, elicitation.
+`greda connect claude-code --print` / `--write`.
 
-**Exit gate `S6`**
-- Incremental reparse of a one-line edit touches **O(1) files**, not a reindex.
-  *(structural)*
-- Round-trip artefact export → import reproduces node/edge counts exactly.
-  *(structural)*
-- `blast_radius` correctly reports test-coverage intersection on a labelled fixture.
-  *(structural)*
+**Gate:**
+
+- Claude Code connects over **both** transports.
+- Indexes `laravel/framework` and correctly answers
+  *"what calls `Illuminate\Support\Facades\Cache::get`"* end to end.
+- Tool-definition token cost of all 6 tools measured and recorded (the comparison
+  against upstream's 14 is a headline claim at S9).
+- Index **never blocks the agent** — progress notifications only.
+---
+
+## S4 — Real LSP resolution 🔑 **the whole thesis**
+
+Live intelephense, pool ≤ 3, idle-reap 90 s, `content_hash` cache, provenance
+promotion `syntactic → lsp`. Then tsserver, gopls, pyright.
+
+### Ground-truth rules — absolute
+
+- **Primary oracle: runtime.** PHPUnit under `xdebug.mode=trace` (PHP 8.3, Docker)
+  on `laravel/framework` + `firefly-iii`. Executed call edges. Unfakeable.
+- **Control oracle: phpactor or scip-php** — a *different* engine from intelephense.
+  Disagreements between the two oracles are reported, not hidden.
+- **Greda's own resolver NEVER produces ground truth.** Compile-time boundary.
+#### Dispatch-frame collapse policy
+
+Committed as `bench/oracle/dispatch-frames.json`. **One rule for the whole oracle** —
+facades, container, macros and Eloquent are all the same problem and get the same
+treatment.
+
+When the immediate runtime callee is a dispatch frame, walk *consecutive* dispatch
+frames down to the first non-dispatch frame — **maximum 4**. That frame is the label.
+
+```
+Illuminate\Support\Facades\Facade::__callStatic
+Illuminate\Support\Traits\Macroable::__call | __callStatic
+Illuminate\Database\Eloquent\Model::__call | __callStatic
+Illuminate\Database\Eloquent\Builder::__call
+Illuminate\Container\Container::make | call | resolve | build
+Illuminate\Pipeline\Pipeline::then
+call_user_func | call_user_func_array
+Closure::__invoke   (only when bound through one of the above)
+```
+
+**Rationale, so this is not relitigated:** `Facade::__callStatic` as a call target is
+technically true and operationally useless. It is a supernode — 10k inbound edges
+from the whole app, fanning out to every facade target. It destroys `paths_between`,
+returns nothing for `blast_radius` on the concrete manager, and collapses Louvain
+clustering. The graph exists for impact analysis; an edge that cannot answer
+*"what breaks if I change `LogManager::error`"* is a wrong edge.
+
+Edges carry `via: facade | container | macro | eloquent`, so "which calls go through
+a facade" stays queryable.
+
+#### Unusable vs. missed — do not conflate these
+
+- Chain > 4 frames, or unstable across runs → **the site is not usable as ground
+  truth. Drop it, and publish the drop count.**
+- Oracle has a stable label, Greda fails to resolve it → **that is a miss and it
+  counts against precision.**
+**Conflating these two is the primary mechanism by which such numbers get inflated.
+Do not.**
+
+### The set
+
+`bench/php-callsites.jsonl` — **200 sites**, sampled **from the runtime oracle**,
+stratified per `docs/benchmark-corpus.md`: 30 direct-static / 40 typed-property
+instance / 30 facade / 25 container / 25 trait + late-static-binding /
+25 Eloquent magic / 25 interface-dispatch.
+
+**Gate:**
+
+| Metric | Threshold |
+|---|---|
+| PHP call-edge **precision** vs. concrete-target labels | **≥ 97%** |
+| Precision **and** recall | reported **per stratum**, no exceptions |
+| Upstream's predictions on the same 200 sites | measured and published alongside |
+| Secondary: precision vs. immediate-frame labels | reported (not gating) |
+| Sites dropped as unlabelable | count published |
+
+Report the strata where Greda loses. The Eloquent-magic stratum will probably be
+bad. **Say so.** A published loss you own is more persuasive than a hidden one.
 
 ---
 
-## S7 — macOS app + WASM web UI
+## S5 — Embeddings & architecture
 
-`greda-ui-macos` (SwiftUI): sidebar w/ provenance bar, four canvas modes (call chain,
-blast radius, architecture map, routes table), inspector. Engine-served web UI at
-`127.0.0.1:7748` reusing `greda-core::layout` compiled to WASM. **One layout
-implementation, two renderers.**
+See **ADR-0008** (supersedes ADR-0005's model choice). `nomic-embed-code` is a ~7B
+decoder, not the 250–500 MB encoder ADR-0005 assumed. **ADR-0005 was wrong; say so
+plainly in the ADR.**
 
-**Exit gate `S7`**
-- Native canvas and WASM web UI produce the **same Sugiyama positions** for the same
-  subgraph (shared Rust layout). *(structural)*
-- 60 fps pan/zoom on the call-chain canvas at fixture scale. *(structural)*
+- Default: **`jinaai/jina-embeddings-v2-base-code`** — 161M encoder, **768d**
+  (preserves the `[f32;768]` trait signature), 8192 ctx, ~330 MB fp16, ANE-viable.
+- Challenger: `Salesforce/SFR-Embedding-Code-400M_R`.
+- Rejected: Qodo-Embed-1-1.5B, bge-code-v1 (1.5B — outside ANE comfort).
+- Convert to Core ML fp16 and **verify ANE residency in the Instruments Core ML
+  template.** Do not trust `MLComputeUnits.all` reporting success. If genuinely
+  ANE-resident → the Swift shim becomes the macOS default and `ort` is the fallback.
+  If not → keep `ort` + CoreML EP and **record the measured throughput delta honestly.**
+  Cap the conversion effort at one day.
+- **Exactly 3 rerank signals**: vector, BM25, graph proximity. Fused with RRF.
+- **Per-signal ablation runs in CI.** Any signal below **+1 pt nDCG@10 is DELETED.**
+  Upstream ships 11 signals and publishes no ablation. Do the opposite, loudly.
+- Louvain clustering; `greda_architecture`; cluster naming via MCP
+  `sampling/createMessage` — the client's own model names each cluster.
+**Gate:**
+
+| Metric | Threshold |
+|---|---|
+| nDCG@10, 200-query set | **≥ upstream's `semantic_query`** on the identical set |
+| laravel/framework embed time | ≤ 20 s at utility QoS, machine still usable |
+| `greda://…/health` | reports the live backend (ANE / CoreML-EP / DirectML / CPU) |
+| Ablation | published; every surviving signal earns > +1 pt |
 
 ---
 
-## S8 — Spotlight · App Intents · Connect pane
+## S6 — Watcher, artefact, blast radius
 
-Core Spotlight indexing of every symbol; App Intents / Shortcuts (Index, Trace,
-Blast radius); the Connect-an-agent pane that shows exact JSON + path + diff and
-never writes a config without a per-agent click (ADR-0006).
+- `notify` watcher, 300 ms coalescing, byte-range incremental reparse.
+- `gix` (pure Rust, no libgit2) → `blast_radius`: git diff → affected symbols →
+  inbound `CALLS` → **intersected with `TESTS` edges.**
+  The output must be able to produce this sentence:
+  > *"3 symbols changed. 2 are covered by 6 tests. `X` has no coverage at all and
+  > 14 inbound call sites."*
+  **That sentence is the FleetQ approval-gate primitive. It is not optional.**
+- Team artefact `.greda/graph.db.zst` — index-stripped, `VACUUM INTO`, zstd
+  (`-9` explicit / `-3` watcher), `.gitattributes merge=ours`, bootstrap-on-clone.
+- **SCIP import** at `provenance: lsp` if `index.scip` exists. Free precision.
+- Route nodes (Laravel + Livewire), IaC nodes (Dockerfile, K8s, Kustomize).
+- `POST /traces` OTel endpoint — **an HTTP endpoint, NOT an MCP tool.**
+**Gate:** file edit → graph updated in < 1 s. Fresh clone with an artefact present
+→ bootstrap in < 5 s instead of a full reindex.
 
-**Exit gate `S8`**
-- Connect pane writes **nothing** without an explicit click; `greda connect
-  <agent> --print` mutates no file (ADR-0006). *(structural)*
-- No `PreToolUse` hook is ever written; MCP bearer token lives only in the OS
-  keystore, never a dotfile. *(structural)*
+---
+
+## S7 — macOS app + web UI
+
+`greda-ui-macos` (SwiftUI, `NavigationSplitView` + `MenuBarExtra`, loopback admin
+API — the `svod-ui-macos` shape). WASM web UI at `:7748`. **Both render layout
+computed in `greda-core`.** The app renders; it does not compute.
+
+**Four views. Only four.** Call chain (Sugiyama; edge style = provenance), blast
+radius (red/green test-coverage rings), architecture map (Louvain boxes), routes
+(**a table**). Re-read `docs/ux-design.md` before adding any view.
+
+**Gate:** 60 fps pan/zoom on the laravel graph. A cold user goes from launch to a
+correct answer to "what calls X" in under 60 s **without reading docs**.
+
+---
+
+## S8 — System integration
+
+Core Spotlight (cross-repo symbol search — **do not cut this**), App Intents /
+Shortcuts, Quick Look extension, Services menu, and the Connect-an-agent pane
+(exact JSON + exact path + diff + one click per agent).
+
+**Gate:** `⌘Space` finds a symbol from a repo that is not open.
+`shortcuts run "Blast radius"` works from a terminal.
 
 ---
 
 ## S9 — Ship
 
-Signed + notarised macOS app (Developer ID, Hardened Runtime, no library-validation
-disable). Engine: single static binary per target, Homebrew + cargo + releases,
-SHA-256 + SLSA L3 + cosign. Public benchmark page (gh-pages) showing Greda **and**
-upstream on the same corpora, including rows upstream wins.
+Developer ID sign / notarise / staple. Sparkle. Homebrew formula + cask.
+`.deb` / `.rpm` / `cargo install`. SLSA L3 + Sigstore cosign. Model download on
+first use, SHA-256 verified. `greda service install`.
 
-**Exit gate `S9`**
-- All five cross-compile targets build in CI (ADR-0007):
-  `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-musl`,
-  `aarch64-unknown-linux-musl`, `x86_64-pc-windows-msvc`. *(structural)*
-- Release artefacts carry checksums + provenance + signature. *(structural)*
-- Benchmark page publishes reproducible numbers for every gate above.
+**Public benchmark page.** Both Greda's and upstream's numbers, same machine, same
+pinned corpora, **including every row where upstream wins** (raw full-index time,
+almost certainly). If a row cannot be measured fairly, write *"not comparable"* and
+say why. **Do not estimate. Do not extrapolate.** Node/edge *counts* are not
+comparable across tools (different schemas) — never present them as a quality signal.
+
+**Gate:** clean install on a virgin Mac → index → agent query, with no terminal.
 
 ---
 
-## Lane map (post-S0 fan-out)
+## Critical path
 
-| Lane | Area | Gate |
-|---|---|---|
-| A | `greda-core::parse` — tree-sitter, PHP+Blade first | S1 |
-| B | `greda-core::query` + `greda-core::layout` | S2 |
-| C | `greda-mcp` (rmcp) + `greda-cli` | S3 |
-| D | `greda-core::semantics` — real LSP (**spike S4 first**) | S4 |
-| E | `greda-core::embed` — Core ML/ort (**spike S5 first**) | S5 |
-| F | `greda-bench` — corpus fetcher, labelled sets, gate runner (**the referee**) | all |
+```
+S-1 baseline → S0 ✅ → S1 → S2 → S3 → S4 → S5 → S6 → S7 → S8 → S9
+                        ▲              ▲     ▲
+                        │              │     └── ANE residency (Instruments)
+                        │              └──────── PHP ≥97% vs the runtime oracle
+                        └───────────────────────  throughput vs the measured C baseline
+```
 
-Lane F is the referee: A, B, C, D, E cannot self-certify.
+| Risk | Likelihood | Impact | Mitigation |
+|---|---|---|---|
+| Oracle labels contaminated by the system under test | **Was live; now fixed** | **Fatal to credibility** | Runtime oracle; compile-time referee boundary; committed dispatch-frame policy. |
+| Rust parse slower than C | Low | High | Zero-cost FFI. A failure here is an allocation bug. Profile; do not rewrite. |
+| Jina fails Core ML conversion / falls off the ANE | Medium | Medium | `ort` + CoreML EP fallback is already designed. Cap at 1 day. |
+| **Scope creep into a general IDE** | **High** | High | Four views. Six tools. Re-read the anti-goals before adding anything. |
+
+---
+
+## Operational rules — learned, not theoretical
+
+- **Expensive artefacts are committed the moment they exist.** The 124k-edge runtime
+  oracle is hours of Docker time and is now the most valuable file in the repository.
+  Commit it zstd-compressed. **Never let a subagent own the only copy.**
+- **Subagents write to a staging directory; the coordinator moves the result.** A
+  subagent may not delete or overwrite an artefact it did not create in that same run.
+- Anything not regenerable in under 5 minutes is treated as **source**, not as cache.

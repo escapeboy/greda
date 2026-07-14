@@ -1,0 +1,20 @@
+{
+  "_doc": "Dispatch-frame collapse policy (AUTHORITATIVE, build-plan S4). When the immediate runtime callee is a dispatch frame, walk CONSECUTIVE dispatch frames down to the first non-dispatch frame, MAX 4. That frame is the label (the concrete target). One rule for the whole oracle: facades, container, macros, Eloquent are the same problem. Chain > 4 or unstable => site is UNUSABLE (drop + publish count), NOT a miss. Greda emits CALLS to the concrete with `via`, so 'which calls go through a facade' stays queryable.",
+  "max_chain": 4,
+  "frames": [
+    { "match": "Illuminate\\Support\\Facades\\Facade::__callStatic", "via": "facade" },
+    { "match": "Illuminate\\Support\\Traits\\Macroable::__call", "via": "macro" },
+    { "match": "Illuminate\\Support\\Traits\\Macroable::__callStatic", "via": "macro" },
+    { "match": "Illuminate\\Database\\Eloquent\\Model::__call", "via": "eloquent" },
+    { "match": "Illuminate\\Database\\Eloquent\\Model::__callStatic", "via": "eloquent" },
+    { "match": "Illuminate\\Database\\Eloquent\\Builder::__call", "via": "eloquent" },
+    { "match": "Illuminate\\Container\\Container::make", "via": "container" },
+    { "match": "Illuminate\\Container\\Container::call", "via": "container" },
+    { "match": "Illuminate\\Container\\Container::resolve", "via": "container" },
+    { "match": "Illuminate\\Container\\Container::build", "via": "container" },
+    { "match": "Illuminate\\Pipeline\\Pipeline::then", "via": "pipeline" },
+    { "match": "call_user_func", "via": "callable" },
+    { "match": "call_user_func_array", "via": "callable" },
+    { "match": "Closure::__invoke", "via": "closure", "only_when_bound_through_dispatch": true }
+  ]
+}
