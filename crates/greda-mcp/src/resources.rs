@@ -1,0 +1,165 @@
+//! MCP resources — the addressable, cacheable half of the surface
+//! (mcp-surface.md). `greda_search` results embed a `resource_uri` so an agent
+//! reads N resources directly instead of making N `get_code_snippet` calls.
+
+use rmcp::model::{Resource, ResourceContents};
+
+/// URI scheme prefix for all Greda resources.
+pub const SCHEME: &str = "greda://project/";
+
+/// Build the `greda://project/{name}/architecture` URI.
+pub fn architecture_uri(project: &str) -> String {
+    format!("{SCHEME}{project}/architecture")
+}
+
+/// Build the `greda://project/{name}/health` URI.
+pub fn health_uri(project: &str) -> String {
+    format!("{SCHEME}{project}/health")
+}
+
+/// Build the `greda://project/{name}/symbol/{qname}` URI.
+pub fn symbol_uri(project: &str, qname: &str) -> String {
+    format!("{SCHEME}{project}/symbol/{qname}")
+}
+
+/// The concrete, listable resources for a known project.
+///
+/// The `symbol/{qname}` and `route/{method}/{path}` families are templated (one
+/// per symbol/route) and surfaced through `resources/templates/list` +
+/// `greda_search` result links rather than an exhaustive list.
+pub fn project_resources(project: &str) -> Vec<Resource> {
+    vec![
+        Resource::new(architecture_uri(project), format!("{project} architecture"))
+            .with_description("Languages, packages, entry points, routes, hotspots, clusters.")
+            .with_mime_type("application/json"),
+        Resource::new(health_uri(project), format!("{project} health"))
+            .with_description(
+                "Index freshness, node/edge counts, provenance histogram, encoder backend.",
+            )
+            .with_mime_type("application/json"),
+    ]
+}
+
+/// A parsed `greda://` resource URI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResourceUri {
+    /// `greda://project/{name}/architecture`
+    Architecture { project: String },
+    /// `greda://project/{name}/health`
+    Health { project: String },
+    /// `greda://project/{name}/symbol/{qname}`
+    Symbol { project: String, qname: String },
+    /// `greda://project/{name}/route/{method}/{path}`
+    Route {
+        project: String,
+        method: String,
+        path: String,
+    },
+}
+
+impl ResourceUri {
+    /// The project name this URI addresses.
+    pub fn project(&self) -> &str {
+        match self {
+            ResourceUri::Architecture { project }
+            | ResourceUri::Health { project }
+            | ResourceUri::Symbol { project, .. }
+            | ResourceUri::Route { project, .. } => project,
+        }
+    }
+}
+
+/// Parse a `greda://project/...` URI into its typed form.
+pub fn parse_uri(uri: &str) -> Option<ResourceUri> {
+    let rest = uri.strip_prefix(SCHEME)?;
+    let (project, tail) = rest.split_once('/')?;
+    if project.is_empty() {
+        return None;
+    }
+    let project = project.to_string();
+    match tail {
+        "architecture" => Some(ResourceUri::Architecture { project }),
+        "health" => Some(ResourceUri::Health { project }),
+        _ => {
+            if let Some(qname) = tail.strip_prefix("symbol/") {
+                (!qname.is_empty()).then(|| ResourceUri::Symbol {
+                    project,
+                    qname: qname.to_string(),
+                })
+            } else if let Some(route) = tail.strip_prefix("route/") {
+                let (method, path) = route.split_once('/')?;
+                Some(ResourceUri::Route {
+                    project,
+                    method: method.to_string(),
+                    path: format!("/{path}"),
+                })
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// A text resource carrying a JSON body.
+pub fn json_contents(uri: &str, body: serde_json::Value) -> ResourceContents {
+    ResourceContents::text(body.to_string(), uri).with_mime_type("application/json")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trip_architecture_and_health() {
+        let a = architecture_uri("demo");
+        assert_eq!(
+            parse_uri(&a),
+            Some(ResourceUri::Architecture {
+                project: "demo".into()
+            })
+        );
+        let h = health_uri("demo");
+        assert_eq!(
+            parse_uri(&h),
+            Some(ResourceUri::Health {
+                project: "demo".into()
+            })
+        );
+    }
+
+    #[test]
+    fn parse_symbol_and_route() {
+        let s = symbol_uri("demo", "App\\OrderService::recalculate");
+        match parse_uri(&s) {
+            Some(ResourceUri::Symbol { project, qname }) => {
+                assert_eq!(project, "demo");
+                assert_eq!(qname, "App\\OrderService::recalculate");
+            }
+            other => panic!("expected symbol, got {other:?}"),
+        }
+        match parse_uri("greda://project/demo/route/POST/api/orders") {
+            Some(ResourceUri::Route {
+                project,
+                method,
+                path,
+            }) => {
+                assert_eq!(project, "demo");
+                assert_eq!(method, "POST");
+                assert_eq!(path, "/api/orders");
+            }
+            other => panic!("expected route, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn rejects_foreign_and_malformed_uris() {
+        assert!(parse_uri("https://example.com").is_none());
+        assert!(parse_uri("greda://project/").is_none());
+        assert!(parse_uri("greda://project/demo/bogus").is_none());
+    }
+
+    #[test]
+    fn lists_two_project_resources() {
+        assert_eq!(project_resources("demo").len(), 2);
+    }
+}
