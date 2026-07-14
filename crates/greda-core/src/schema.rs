@@ -1,0 +1,117 @@
+//! SQLite schema v1 and forward-only migrations (`user_version` stepping).
+//!
+//! ADR-0002: `rusqlite` with bundled SQLite; one DB file per project. The two
+//! schema decisions that must be present *from commit one* — retrofitting them
+//! is a rewrite (architecture.md) — are `edges.provenance` and
+//! `edges.confidence`. They are in migration V1 below and guarded by the S0 gate.
+
+use rusqlite::Connection;
+
+use crate::error::{Error, Result};
+
+/// Highest schema version this binary can produce.
+pub const SCHEMA_VERSION: i64 = 1;
+
+/// Forward-only migrations. Index `i` is the SQL that lifts the database from
+/// `user_version = i` to `user_version = i + 1`. Never edit a released entry;
+/// append a new one.
+const MIGRATIONS: &[&str] = &[
+    // V0 -> V1 : initial graph schema.
+    r#"
+    CREATE TABLE greda_meta (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+
+    CREATE TABLE nodes (
+        id           INTEGER PRIMARY KEY,
+        qname        TEXT    NOT NULL,
+        label        TEXT    NOT NULL,
+        file         TEXT    NOT NULL,
+        start_line   INTEGER NOT NULL,
+        end_line     INTEGER NOT NULL,
+        -- Cache key for LSP resolution and embeddings; survives moves/branches.
+        content_hash TEXT,
+        UNIQUE(qname, file, start_line)
+    );
+    CREATE INDEX idx_nodes_qname        ON nodes(qname);
+    CREATE INDEX idx_nodes_label        ON nodes(label);
+    CREATE INDEX idx_nodes_file         ON nodes(file);
+    CREATE INDEX idx_nodes_content_hash ON nodes(content_hash);
+
+    CREATE TABLE edges (
+        id         INTEGER PRIMARY KEY,
+        src        INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+        dst        INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+        edge_type  TEXT    NOT NULL,
+        -- The single most important schema addition over upstream (ADR-0004):
+        -- every edge carries its resolution tier so guesses can be filtered out.
+        provenance TEXT    NOT NULL,
+        -- Cross-service HTTP_CALLS matching is probabilistic; expose the number.
+        confidence REAL    NOT NULL DEFAULT 1.0,
+        UNIQUE(src, dst, edge_type, provenance)
+    );
+    CREATE INDEX idx_edges_src        ON edges(src, edge_type);
+    CREATE INDEX idx_edges_dst        ON edges(dst, edge_type);
+    CREATE INDEX idx_edges_provenance ON edges(provenance);
+
+    -- Symbol full-text search. The custom `greda_split` tokenizer
+    -- (camelCase / snake_case / PascalCase aware) is registered by lane B; this
+    -- v1 table uses the built-in tokenizer as a placeholder until then.
+    CREATE VIRTUAL TABLE symbols_fts USING fts5(qname, file, tokenize = 'unicode61');
+    "#,
+];
+
+/// Open a project database at `path`, set engine pragmas, and bring the schema
+/// up to [`SCHEMA_VERSION`].
+pub fn open(path: &std::path::Path) -> Result<Connection> {
+    let conn = Connection::open(path)?;
+    configure(&conn)?;
+    migrate(&conn)?;
+    Ok(conn)
+}
+
+/// Open an in-memory database with the current schema — used by tests and gates.
+pub fn open_in_memory() -> Result<Connection> {
+    let conn = Connection::open_in_memory()?;
+    configure(&conn)?;
+    migrate(&conn)?;
+    Ok(conn)
+}
+
+fn configure(conn: &Connection) -> Result<()> {
+    // ADR-0002 engine pragmas. `execute_batch` is used because some PRAGMAs
+    // (journal_mode) return a row that `execute` would reject.
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA foreign_keys = ON;
+         PRAGMA mmap_size = 2147483648;",
+    )?;
+    Ok(())
+}
+
+/// Current schema version recorded in the database.
+pub fn user_version(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row("PRAGMA user_version", [], |r| r.get(0))?)
+}
+
+/// Apply any pending migrations. Refuses to run against a database newer than
+/// this binary understands.
+pub fn migrate(conn: &Connection) -> Result<()> {
+    let mut version = user_version(conn)?;
+    if version > SCHEMA_VERSION {
+        return Err(Error::SchemaTooNew {
+            found: version,
+            supported: SCHEMA_VERSION,
+        });
+    }
+    while (version as usize) < MIGRATIONS.len() {
+        let sql = MIGRATIONS[version as usize];
+        conn.execute_batch(sql)?;
+        version += 1;
+        // PRAGMA user_version does not accept bind parameters.
+        conn.execute_batch(&format!("PRAGMA user_version = {version};"))?;
+    }
+    Ok(())
+}

@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/greda-core",
+    "crates/greda-mcp",
+    "crates/greda-cli",
+    "crates/greda-bench",
+]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+repository = "https://github.com/escapeboy/greda"
+authors = ["Greda contributors"]
+
+# Shared dependency versions. Pinned once here; crates opt in via `workspace = true`.
+[workspace.dependencies]
+greda-core = { path = "crates/greda-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+clap = { version = "4", features = ["derive"] }
+
+[workspace.lints.rust]
+unsafe_code = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

@@ -1,0 +1,163 @@
+# Greda — MCP surface
+
+Upstream ships **14 tools, stdio only, tools-only**. Greda ships **6 tools + resources + prompts + sampling + elicitation + progress**, over stdio *and* Streamable HTTP. Built on `rmcp` (official Rust MCP SDK).
+
+## Principle: tool slots are context, and context is the product
+
+Greda's entire value proposition is token efficiency. A server that spends 3–4k tokens of the agent's context on its own tool definitions — **in every single request of the session** — is undermining the thing it sells. Upstream's 14 tools with full JSON schemas is a permanent tax paid before a single question is asked.
+
+Six tools, tightly scoped, sharing one pattern grammar.
+
+## Transports
+
+| Transport | Use |
+|---|---|
+| **stdio** | CLI agents (Claude Code, Codex, opencode). Spawned per session. Rust cold start ≈ 5 ms — the reason a JVM engine was rejected. |
+| **Streamable HTTP** `http://127.0.0.1:7749/mcp` | The daemon. Bearer token in Keychain / libsecret / DPAPI. Session IDs, `notifications/progress`, resumable streams. |
+
+Mirrors [[projects/svod/README|Svod]] (`127.0.0.1:7518/mcp`, Bearer). Fleet-consistent; [[projects/harbormaster/README|Harbormaster]] aggregates it with no special-casing.
+
+## Tools
+
+All carry MCP **annotations**, so [[projects/lattice/README|Lattice]]'s policy engine classifies them with no hand-written rule:
+
+| Tool | `readOnlyHint` | `destructiveHint` | `idempotentHint` |
+|---|:--:|:--:|:--:|
+| `greda_projects` | ✗ (index/delete) | ✓ (`delete`) | ✓ |
+| `greda_search` | ✓ | ✗ | ✓ |
+| `greda_trace` | ✓ | ✗ | ✓ |
+| `greda_read` | ✓ | ✗ | ✓ |
+| `greda_architecture` | ✓ | ✗ | ✓ |
+| `greda_query` | ✓ | ✗ | ✓ |
+
+---
+
+### `greda_projects`
+
+Collapses `index_repository` + `list_projects` + `delete_project` + `index_status`.
+
+```jsonc
+{ "action": "index" | "list" | "status" | "delete" | "forget",
+  "path": "/abs/path",          // index
+  "project": "laravel",         // status | delete | forget
+  "mode": "fast" | "full" }     // T0 only, or T0 + LSP + embeddings
+```
+
+`index` returns immediately with a job id and streams `notifications/progress`. **Upstream blocks the agent for three minutes on a large repo.** Unacceptable.
+
+`forget` drops LSP/heuristic resolutions and embeddings but keeps the T0 graph — cheap recovery from a bad model or a broken LSP without a full reindex.
+
+### `greda_search`
+
+Collapses `search_graph` + `search_code` + `semantic_query` + BM25. **Default mode is fusion** — the agent should not have to pick a retrieval strategy; that is Greda's job.
+
+```jsonc
+{ "project": "firefly-iii",
+  "q": "order total is recalculated after a discount",
+  "mode": "auto" | "structural" | "lexical" | "semantic" | "code",
+  "label": ["Function","Method"],
+  "file": "~app/Services/",          // ~ prefix = regex
+  "min_degree": 1,
+  "min_provenance": "syntactic" | "lsp" | "runtime",
+  "limit": 20 }
+```
+
+`auto` runs RRF over vector + BM25 + structural and returns one ranked list with a per-result `score_breakdown`. The agent sees a list; the fusion is Greda's problem.
+
+Every result carries `qname`, `file`, `line`, `signature`, `provenance`, and a **`resource_uri`** — so the agent can escalate to a full read *without a second tool call*.
+
+### `greda_trace`
+
+Collapses `trace_path` + `detect_changes` + dead-code. Traversal is one concept; upstream split it into three.
+
+```jsonc
+{ "project": "firefly-iii",
+  "mode": "callers" | "callees" | "both" | "paths_between"
+        | "blast_radius" | "orphans",
+  "symbol": "FireflyIII\\Services\\OrderService::recalculate",
+  "to": "…",                       // paths_between
+  "since": "HEAD~1" | "working",   // blast_radius
+  "depth": 5,
+  "min_provenance": "lsp" }
+```
+
+**`blast_radius`** = upstream's `detect_changes`, plus the thing they stop one step short of: **intersect with `TESTS` edges.** Output:
+
+> *"You changed 3 symbols. 2 are covered by 6 tests. `OrderService::recalculate` has **no test coverage at all** and 14 inbound call sites."*
+
+That is the sentence a reviewer actually wants, and it is the primitive FleetQ's approval gate needs.
+
+**`min_provenance` is the differentiator.** An agent doing impact analysis before a refactor demands `lsp` and gets *only* type-resolved edges — no textually-guessed calls inflating the blast radius into noise. Upstream cannot offer this because it does not know which of its own edges are guesses.
+
+### `greda_read`
+
+Upstream's `get_code_snippet`, extended.
+
+```jsonc
+{ "project": "firefly-iii",
+  "symbol": "FireflyIII\\Services\\OrderService::recalculate",
+  "context": 0,
+  "include": ["signature","body","docblock","callers","callees","types"] }
+```
+
+`types` returns the **LSP-resolved** types of parameters and return — what "Go to Definition" would show. Upstream cannot do this reliably; it is the payoff of ADR-0004.
+
+Ambiguous symbol → **MCP elicitation**, not a guess. Three functions named `handle`? Ask. Upstream returns 0 results and the README tells you to go run `search_graph` first — a wasted turn.
+
+### `greda_architecture`
+
+Upstream's `get_architecture`, kept — it is a good tool. Languages, packages, entry points, routes, hotspots, boundaries, layers, Louvain clusters, in one call.
+
+**Addition: cluster names come from MCP sampling.** Greda asks *the client's own model* to name each Louvain cluster from its top-10 symbols ("this is the billing subsystem"). No API key, no embedded LLM, no config. This is the correct use of `sampling/createMessage` and I have not seen another server do it.
+
+### `greda_query`
+
+The typed JSON pattern from [[projects/greda/docs/architecture|architecture]]. **Total function** — no `unsupported …` branch, because there is no parser. The JSON Schema is inline in the tool definition, so the agent has the full grammar in context at zero warm-up cost.
+
+Replaces `query_graph` **and** `get_graph_schema`. The "run this first" tool disappears: **the schema *is* the tool definition.**
+
+---
+
+## Dropped
+
+| Upstream tool | Why |
+|---|---|
+| `get_graph_schema` | Folded into `greda_query`'s JSON Schema. A mandatory warm-up call is a design smell. |
+| `manage_adr` | ADRs are decision memory, not code structure → `svod:remember` / `svod:write`. Greda *emits* ADR candidates; Svod stores them. |
+| `ingest_traces` | Not dropped — **demoted** to an HTTP endpoint on the daemon (`POST /traces`, OTel-shaped). Agents never call it; collectors do. Nobody should burn a tool slot on an ingestion endpoint. |
+
+## Resources — the under-used half of MCP
+
+Addressable, cacheable by the client, and they **cost no tool call**.
+
+| URI | Content |
+|---|---|
+| `greda://project/{name}/architecture` | The `greda_architecture` payload, subscribable. |
+| `greda://project/{name}/symbol/{qname}` | Full symbol card — signature, resolved types, body, callers, callees. |
+| `greda://project/{name}/route/{method}/{path}` | Route → handler → call chain, pre-rendered. |
+| `greda://project/{name}/health` | Index freshness, node/edge counts, **provenance histogram**, encoder backend (ANE / DirectML / CPU), stale-file count. |
+
+`greda_search` results embed `resource_uri`, so the flow is: **one** search → agent reads N resources directly. Upstream: one search → N `get_code_snippet` tool calls.
+
+`resources/subscribe` → when the watcher reindexes, subscribed clients get `notifications/resources/updated`. A long-running agent session sees the graph change under it, correctly, without polling.
+
+## Prompts
+
+Zero-cost, discoverable, and almost nobody ships them:
+
+- **`onboard-repo`** — "You have just been given a repo you have never seen. Here is the guided sequence."
+- **`impact-review`** — pre-merge blast-radius + test-coverage review of the working diff.
+- **`find-dead-code`** — orphan scan with entry-point exclusions, formatted as a deletion PR plan.
+- **`trace-request`** — follow an HTTP request from route to DB write, across services.
+
+## Progress & elicitation
+
+- `notifications/progress` on every index (files done / total, current pass, current file).
+- `elicitation/create` on ambiguity (multiple symbol matches, multiple projects with the same name) rather than returning an empty result and a troubleshooting-table entry.
+
+## Fleet integration
+
+- **Harbormaster** — Greda registers as a downstream MCP; agents see one surface.
+- **Svod** — `blast_radius` findings and ADR candidates → `svod:remember` (`type: fact`, `source: greda`, with a `greda://` back-link). Greda = code truth. Svod = decision truth.
+- **Lattice** — 5 of 6 tools are `readOnlyHint: true`, so Lattice auto-classifies them as `read` with no rule. Only `greda_projects(action: delete)` classifies as `consequential`.
+- **FleetQ** — `greda_trace(mode: blast_radius)` becomes an approval-gate node in the Sentry→PR auto-fix DAG: *if the blast radius touches untested symbols, escalate to a human.* A concrete, defensible governance primitive, and exactly the compliance-layer wedge already identified for FleetQ.

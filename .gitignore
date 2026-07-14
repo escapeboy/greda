@@ -1,0 +1,22 @@
+# Rust
+/target
+**/*.rs.bk
+Cargo.lock.orig
+
+# Greda benchmark corpora — public repos fetched & pinned by SHA, never committed
+/bench/corpora/
+
+# Local engine data / scratch
+*.db
+*.db-wal
+*.db-shm
+*.greda/
+/scratch/
+
+# macOS
+.DS_Store
+
+# Editor
+.idea/
+.vscode/
+*.swp

@@ -1,0 +1,23 @@
+[package]
+name = "greda-bench"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Greda benchmark harness and the executable stage-gate runner (lane F, the referee)."
+
+[[bin]]
+name = "greda-bench"
+path = "src/main.rs"
+
+[dependencies]
+greda-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+rusqlite.workspace = true
+clap.workspace = true
+
+[lints]
+workspace = true
