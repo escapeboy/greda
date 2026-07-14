@@ -15,3 +15,4 @@ tools/__pycache__/
 
 # raw oracle kept local; committed form is the .zst
 php-runtime-calls.jsonl
+php-collapsed-calls.jsonl
