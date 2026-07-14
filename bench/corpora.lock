@@ -17,6 +17,12 @@
       "url": "https://github.com/laravel/framework.git",
       "sha": "e565520a11aca1c17e4162ce1d9ef626ae71d90a",
       "fetched_at_unix": 1784049697
+    },
+    {
+      "name": "torvalds/linux",
+      "url": "https://github.com/torvalds/linux.git",
+      "sha": "7059bdf4f04a3e14f4fafb3ac35fdca913e3e21a",
+      "fetched_at_unix": 1784052841
     }
   ]
 }

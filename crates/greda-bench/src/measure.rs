@@ -51,14 +51,236 @@ fn write_artefact(name: &str, value: &Value) -> Result<()> {
 /// Dispatch a measurement target.
 pub fn run(target: &str) -> Result<()> {
     match target.to_ascii_lowercase().as_str() {
+        "s1" => s1(),
+        "s1rss" => s1_rss(),
         "s2" => s2(),
         "s3" => s3(),
+        "s4" => s4(),
         "all" => {
+            s1()?;
             s2()?;
-            s3()
+            s3()?;
+            s4()
         }
-        other => anyhow::bail!("unknown measure target `{other}` (expected s2|s3|all)"),
+        other => {
+            anyhow::bail!("unknown measure target `{other}` (expected s1|s1rss|s2|s3|s4|all)")
+        }
     }
+}
+
+// ---------------------------------------------------------------------------
+// S1 — time-to-first-useful-query and fixture counts (lane A).
+// Build in --release for a fair comparison to the architecture targets.
+// ---------------------------------------------------------------------------
+
+fn s1() -> Result<()> {
+    println!("measure S1:");
+    let (lar_ms, lar_nodes, lar_edges) = time_index("laravel-framework")?;
+    eprintln!("  laravel: {lar_ms} ms, {lar_nodes} nodes, {lar_edges} edges");
+    let (dj_ms, _, _) = time_index("django")?;
+    eprintln!("  django: {dj_ms} ms");
+
+    write_artefact(
+        "s1-t0-timings.json",
+        &json!({ "laravel_ms": lar_ms, "django_ms": dj_ms }),
+    )?;
+    write_artefact(
+        "s1-fixture-counts.json",
+        &json!({ "nodes": lar_nodes, "edges": lar_edges }),
+    )?;
+    pin_expected_fixture(lar_nodes, lar_edges)
+}
+
+/// RSS trajectory over a full linux-kernel index. Samples process RSS on a
+/// background thread while the streaming pipeline runs; the referee checks the
+/// series is peak ≤ 1.5 GB and not a monotonic climb (benchmark-corpus.md §4).
+fn s1_rss() -> Result<()> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    println!("measure S1 (RSS trajectory over linux):");
+    let root = corpus_root("linux");
+    if !root.exists() {
+        anyhow::bail!(
+            "linux corpus missing at {} — run `cargo run -p greda-bench -- corpus fetch linux`",
+            root.display()
+        );
+    }
+
+    let pid = std::process::id();
+    let stop = Arc::new(AtomicBool::new(false));
+    let samples: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+    let t0 = Instant::now();
+    let sampler = {
+        let stop = Arc::clone(&stop);
+        let samples = Arc::clone(&samples);
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                if let Some(kb) = rss_kb(pid) {
+                    let ms = t0.elapsed().as_millis() as u64;
+                    samples
+                        .lock()
+                        .unwrap()
+                        .push(json!({ "t_ms": ms, "rss_bytes": kb * 1024 }));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(150));
+            }
+        })
+    };
+
+    let tmp = tempfile::Builder::new().suffix(".db").tempfile()?;
+    let mut store = Store::open(tmp.path())?;
+    let stats = index::index_project(&root, &mut store)?;
+    stop.store(true, Ordering::Relaxed);
+    let _ = sampler.join();
+    eprintln!(
+        "  linux: {} files, {} nodes, {} edges in {} ms",
+        stats.files,
+        stats.nodes,
+        stats.edges,
+        t0.elapsed().as_millis()
+    );
+
+    let series = std::mem::take(&mut *samples.lock().unwrap());
+    write_artefact("s1-rss-linux.json", &Value::Array(series))
+}
+
+/// Resident set size in KB for `pid` via `ps` (portable across macOS/Linux).
+fn rss_kb(pid: u32) -> Option<u64> {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "rss=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+}
+
+/// Index a corpus into a fresh DB, returning `(wall_ms, nodes, edges)`.
+fn time_index(dir: &str) -> Result<(u64, u64, u64)> {
+    let root = corpus_root(dir);
+    let tmp = tempfile::Builder::new().suffix(".db").tempfile()?;
+    let mut store = Store::open(tmp.path())?;
+    let t = Instant::now();
+    let stats = index::index_project(&root, &mut store)?;
+    Ok((
+        t.elapsed().as_millis() as u64,
+        stats.nodes as u64,
+        stats.edges as u64,
+    ))
+}
+
+/// Pin the referee's expected laravel fixture counts (±5%) once, as a regression
+/// anchor. Never overwritten — the first pinned run is the baseline future runs
+/// are checked against (build-plan S1: "±tolerance").
+fn pin_expected_fixture(nodes: u64, edges: u64) -> Result<()> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/fixtures");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("s1-laravel-expected.json");
+    if path.exists() {
+        return Ok(());
+    }
+    let v = json!({ "nodes": nodes, "edges": edges, "tolerance": 0.05 });
+    std::fs::write(&path, serde_json::to_string_pretty(&v)?)?;
+    println!("  pinned expected fixture {}", path.display());
+    Ok(())
+}
+
+/// Map a label's `corpus` field to its checkout directory under `$GREDA_CORPORA`.
+fn corpus_dir(corpus: &str) -> String {
+    let c = corpus.to_ascii_lowercase();
+    if c.contains("laravel") {
+        "laravel-framework".into()
+    } else if c.contains("firefly") {
+        "firefly-iii".into()
+    } else if c.contains("django") {
+        "django".into()
+    } else {
+        corpus.to_string()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// S4 — PHP call-edge precision: drive the real LSP resolver over the labelled set.
+// ---------------------------------------------------------------------------
+
+fn s4() -> Result<()> {
+    use std::collections::BTreeMap;
+
+    use greda_core::semantics::{LspResolver, NodeRef, Resolver};
+
+    use crate::dataset::CallSite;
+    use crate::results::CallSitePrediction;
+
+    println!("measure S4:");
+    let sites = dataset::parse_jsonl::<CallSite>(&bench_path("php-callsites.jsonl"))?;
+
+    // One resolver (and intelephense server) per corpus root.
+    let mut by_corpus: BTreeMap<String, Vec<&CallSite>> = BTreeMap::new();
+    for s in &sites {
+        by_corpus.entry(corpus_dir(&s.corpus)).or_default().push(s);
+    }
+
+    let mut predictions: Vec<CallSitePrediction> = Vec::new();
+    for (dir, group) in &by_corpus {
+        let root = corpus_root(dir);
+        eprintln!(
+            "  resolving {} sites via intelephense in {} …",
+            group.len(),
+            dir
+        );
+        let resolver = LspResolver::new(root.clone());
+        for s in group {
+            // Resolve at the *invoked method* token, not the receiver. A call like
+            // `Str::studly` or `$this->repo->getRoleByUser` must be probed at the
+            // method identifier for the LSP to return `Class::method`; anchoring at
+            // the receiver yields only the class. The label's (file,line,symbol)
+            // identify *which* call; this picks the right character within it.
+            let col = method_col(&root, &s.file, s.line, &s.symbol).unwrap_or(s.col);
+            let node = NodeRef {
+                id: 0,
+                qname: s.symbol.clone(),
+                file: s.file.clone(),
+                start_line: s.line,
+                start_col: col,
+                content_hash: None,
+            };
+            // Only a real type-resolved (lsp) edge counts as a prediction; a
+            // heuristic fallback is deliberately reported as "unresolved" (a
+            // recall miss), never a precision claim.
+            let predicted = resolver
+                .resolve(&node)
+                .into_iter()
+                .find(|e| e.provenance == Provenance::Lsp)
+                .map(|e| e.dst_qname);
+            predictions.push(CallSitePrediction {
+                file: s.file.clone(),
+                line: s.line,
+                col: s.col,
+                predicted_decl_symbol: predicted,
+            });
+        }
+    }
+
+    write_artefact(
+        "s4-callsite-eval.json",
+        &json!({ "engine": "greda", "predictions": predictions }),
+    )
+}
+
+/// Column (0-based, byte offset — PHP source is ASCII here) of the invoked method
+/// identifier on `line` for a call `symbol`. The method is the identifier after
+/// the last `::` or `->`; we locate its occurrence on the source line. `None`
+/// (→ caller keeps the label's own column) if the file/line/token isn't found.
+fn method_col(root: &Path, file: &str, line: u32, symbol: &str) -> Option<u32> {
+    let method = symbol
+        .rsplit("::")
+        .next()
+        .and_then(|s| s.rsplit("->").next())?;
+    if method.is_empty() {
+        return None;
+    }
+    let text = std::fs::read_to_string(root.join(file)).ok()?;
+    let src_line = text.lines().nth(line.saturating_sub(1) as usize)?;
+    src_line.find(method).map(|byte| byte as u32)
 }
 
 // ---------------------------------------------------------------------------
