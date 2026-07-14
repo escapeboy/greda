@@ -1,0 +1,30 @@
+# bench/queries.jsonl — natural-language retrieval ground truth (S5 gate).
+# Each query is phrased the way an agent asks (benchmark-corpus.md §2), not
+# "function <name>". `relevant` lists 1–5 REAL qualified names verified to exist
+# in the pinned corpus. Metric: nDCG@10, gate ≥ upstream on the identical set.
+# This is an HONEST subset (see bench/README.md for the count vs the 200 target).
+{"id": "q001", "query": "where is a random string generated, e.g. for tokens or keys", "relevant": ["Illuminate\\Support\\Str::random"], "corpus": "laravel/framework"}
+{"id": "q002", "query": "convert a class or field name into StudlyCase", "relevant": ["Illuminate\\Support\\Str::studly"], "corpus": "laravel/framework"}
+{"id": "q003", "query": "turn a title into a url-friendly slug", "relevant": ["Illuminate\\Support\\Str::slug"], "corpus": "laravel/framework"}
+{"id": "q004", "query": "convert a string to snake_case", "relevant": ["Illuminate\\Support\\Str::snake"], "corpus": "laravel/framework"}
+{"id": "q005", "query": "check whether a string contains a substring", "relevant": ["Illuminate\\Support\\Str::contains"], "corpus": "laravel/framework"}
+{"id": "q006", "query": "does a string start with a given prefix", "relevant": ["Illuminate\\Support\\Str::startsWith"], "corpus": "laravel/framework"}
+{"id": "q007", "query": "read a value from an array by key with a default", "relevant": ["Illuminate\\Support\\Arr::get"], "corpus": "laravel/framework"}
+{"id": "q008", "query": "check if a nested key exists in an array", "relevant": ["Illuminate\\Support\\Arr::has"], "corpus": "laravel/framework"}
+{"id": "q009", "query": "wrap a value in an array if it isn't one already", "relevant": ["Illuminate\\Support\\Arr::wrap"], "corpus": "laravel/framework"}
+{"id": "q010", "query": "get the first element of an array matching a callback", "relevant": ["Illuminate\\Support\\Arr::first"], "corpus": "laravel/framework"}
+{"id": "q011", "query": "retrieve an item out of the cache", "relevant": ["Illuminate\\Cache\\Repository::get"], "corpus": "laravel/framework"}
+{"id": "q012", "query": "store a value in the cache for a number of seconds", "relevant": ["Illuminate\\Cache\\Repository::put"], "corpus": "laravel/framework"}
+{"id": "q013", "query": "remove or invalidate a cached entry", "relevant": ["Illuminate\\Cache\\Repository::forget"], "corpus": "laravel/framework"}
+{"id": "q014", "query": "check whether a key is present in the cache", "relevant": ["Illuminate\\Cache\\Repository::has"], "corpus": "laravel/framework"}
+{"id": "q015", "query": "write an error line to the application log", "relevant": ["Illuminate\\Log\\LogManager::error"], "corpus": "laravel/framework"}
+{"id": "q016", "query": "start a fluent query on a database table", "relevant": ["Illuminate\\Database\\Connection::table"], "corpus": "laravel/framework"}
+{"id": "q017", "query": "run a raw select query against the database", "relevant": ["Illuminate\\Database\\Connection::select"], "corpus": "laravel/framework"}
+{"id": "q018", "query": "how does firefly look up a user by their email address", "relevant": ["FireflyIII\\Repositories\\User\\UserRepository::findByEmail"], "corpus": "firefly-iii"}
+{"id": "q019", "query": "where a new user account is created and stored", "relevant": ["FireflyIII\\Repositories\\User\\UserRepository::store"], "corpus": "firefly-iii"}
+{"id": "q020", "query": "change a user's password", "relevant": ["FireflyIII\\Repositories\\User\\UserRepository::changePassword"], "corpus": "firefly-iii"}
+{"id": "q021", "query": "block or unblock a user and set a status code", "relevant": ["FireflyIII\\Repositories\\User\\UserRepository::changeStatus", "FireflyIII\\Repositories\\User\\UserRepository::unblockUser"], "corpus": "firefly-iii"}
+{"id": "q022", "query": "check whether a user holds a particular role", "relevant": ["FireflyIII\\Repositories\\User\\UserRepository::hasRole", "FireflyIII\\Repositories\\User\\UserRepository::getRoleByUser"], "corpus": "firefly-iii"}
+{"id": "q023", "query": "invite a new user to firefly by email", "relevant": ["FireflyIII\\Repositories\\User\\UserRepository::inviteUser"], "corpus": "firefly-iii"}
+{"id": "q024", "query": "how many users exist and creating the very first admin user on install", "relevant": ["FireflyIII\\Repositories\\User\\UserRepository::count", "FireflyIII\\Repositories\\User\\UserRepository::store"], "corpus": "firefly-iii"}
+{"id": "q025", "query": "attach or remove the owner role from a user", "relevant": ["FireflyIII\\Repositories\\User\\UserRepository::attachRole", "FireflyIII\\Repositories\\User\\UserRepository::removeRole"], "corpus": "firefly-iii"}

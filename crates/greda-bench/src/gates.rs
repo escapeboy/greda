@@ -1,39 +1,88 @@
 //! Stage-gate checks. Each gate is a set of pass/fail assertions run against
 //! real artefacts (the schema, a built graph, a corpus result), never a
 //! subjective assessment.
+//!
+//! A gate is green only when **every** check passes. A check that depends on a
+//! lane's not-yet-produced measurement reports **PENDING** — reported, and
+//! non-green — rather than panicking or faking a pass. Every numeric threshold
+//! is quoted from `docs/plans/build-plan.md`, `docs/benchmark-corpus.md`, or
+//! `docs/architecture.md` in a comment at its check.
 
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use greda_core::embed::Encoder;
 use greda_core::graph::Store;
 use greda_core::layout::Layout;
 use greda_core::parse::Extractor;
-use greda_core::query::QueryEngine;
+use greda_core::query::{Pattern, QueryEngine};
 use greda_core::schema;
 use greda_core::semantics::Resolver;
+
+use crate::corpus::Lock;
+use crate::dataset::{self, CallSite, Query, Stratum};
+use crate::harness;
+use crate::results::{
+    self, AblationRun, CallSiteRun, ExpectedCounts, FixtureCounts, QueryLatency, RetrievalRun,
+    T0Timings,
+};
+use crate::rss::{self, RssSample};
+
+/// Status of a single check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Status {
+    Pass,
+    Fail,
+    /// The lane's measurement/impl does not exist yet — non-green, not a failure.
+    Pending,
+}
 
 /// A single named assertion within a gate.
 struct Check {
     name: &'static str,
-    passed: bool,
+    status: Status,
     detail: String,
 }
 
 fn check(name: &'static str, passed: bool, detail: impl Into<String>) -> Check {
     Check {
         name,
-        passed,
+        status: if passed { Status::Pass } else { Status::Fail },
         detail: detail.into(),
     }
+}
+
+fn pending(name: &'static str, detail: impl Into<String>) -> Check {
+    Check {
+        name,
+        status: Status::Pending,
+        detail: detail.into(),
+    }
+}
+
+/// Directory holding the committed ground-truth datasets and result artefacts.
+/// Anchored to the crate at compile time so the cwd does not matter.
+fn bench_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench")
+}
+
+fn bench_path(rel: &str) -> PathBuf {
+    bench_dir().join(rel)
 }
 
 /// Dispatch to the requested stage gate.
 pub fn run(stage: &str) -> ExitCode {
     let checks = match stage.to_ascii_uppercase().as_str() {
         "S0" => gate_s0(),
-        "S1" | "S2" | "S3" | "S4" | "S5" | "S6" | "S7" | "S8" | "S9" => {
-            return pending(stage);
-        }
+        "S1" => gate_s1(),
+        "S2" => gate_s2(),
+        "S3" => gate_s3(),
+        "S4" => gate_s4(),
+        "S5" => gate_s5(),
+        "S6" => gate_s6(),
+        "S7" => gate_s7(),
+        "S8" => gate_s8(),
+        "S9" => gate_s9(),
         other => {
             eprintln!("unknown stage `{other}` (expected S0..S9)");
             return ExitCode::from(2);
@@ -43,27 +92,37 @@ pub fn run(stage: &str) -> ExitCode {
 }
 
 fn report(stage: &str, checks: &[Check]) -> ExitCode {
-    let mut all = true;
     println!("gate {stage}:");
+    let mut any_fail = false;
+    let mut any_pending = false;
     for c in checks {
-        let mark = if c.passed { "PASS" } else { "FAIL" };
+        let mark = match c.status {
+            Status::Pass => "PASS",
+            Status::Fail => "FAIL",
+            Status::Pending => "PEND",
+        };
         println!("  [{mark}] {} — {}", c.name, c.detail);
-        all &= c.passed;
+        match c.status {
+            Status::Fail => any_fail = true,
+            Status::Pending => any_pending = true,
+            Status::Pass => {}
+        }
     }
-    if all {
+    if !any_fail && !any_pending {
         println!("gate {stage}: PASS ({} checks)", checks.len());
         ExitCode::SUCCESS
-    } else {
+    } else if any_fail {
         println!("gate {stage}: FAIL");
+        ExitCode::FAILURE
+    } else {
+        println!("gate {stage}: PENDING (owned by its lane — no green until measured)");
         ExitCode::FAILURE
     }
 }
 
-fn pending(stage: &str) -> ExitCode {
-    println!("gate {stage}: PENDING — not yet implemented (owned by its lane)");
-    // A gate that is not implemented is not green.
-    ExitCode::FAILURE
-}
+// ---------------------------------------------------------------------------
+// S0 — foundation (structural). Must stay green. Do not weaken.
+// ---------------------------------------------------------------------------
 
 /// S0 gate — the foundation is real:
 ///   1. schema applies to the current version;
@@ -142,4 +201,787 @@ fn core_traits_present() -> bool {
     let _q: &dyn QueryEngine = &UnimplementedQueryEngine;
     let _l: &dyn Layout = &UnimplementedLayout;
     true
+}
+
+// ---------------------------------------------------------------------------
+// Shared helpers for the S1..S9 result-artefact gates.
+// ---------------------------------------------------------------------------
+
+/// Load a typed result artefact from `bench/results/<rel>`; `None` → PENDING.
+fn result<T: for<'de> serde::Deserialize<'de>>(rel: &str) -> anyhow::Result<Option<T>> {
+    results::load(&bench_path(&format!("results/{rel}")))
+}
+
+/// True when `got` is within `tolerance` (a fraction) of `exp`.
+fn frac_within(got: u64, exp: u64, tolerance: f64) -> bool {
+    let bound = exp as f64 * tolerance;
+    (got as f64 - exp as f64).abs() <= bound
+}
+
+/// Check that every named corpus is pinned by a non-empty SHA in the lock file.
+fn corpora_pinned_check(required: &[&str]) -> Check {
+    match Lock::load(&bench_path("corpora.lock")) {
+        Ok(lock) => {
+            let shas = lock.shas();
+            let missing: Vec<&str> = required
+                .iter()
+                .copied()
+                .filter(|name| shas.get(*name).is_none_or(String::is_empty))
+                .collect();
+            if missing.is_empty() {
+                let list: Vec<String> = required
+                    .iter()
+                    .map(|n| format!("{n}@{}", &shas[*n][..shas[*n].len().min(9)]))
+                    .collect();
+                check("corpora-pinned", true, list.join(", "))
+            } else {
+                check(
+                    "corpora-pinned",
+                    false,
+                    format!("not pinned in corpora.lock: {}", missing.join(", ")),
+                )
+            }
+        }
+        Err(e) => check("corpora-pinned", false, format!("lock unreadable: {e}")),
+    }
+}
+
+/// Compare two lane-produced JSON dumps for byte-identical equality. Missing →
+/// PENDING; equal → PASS; different → FAIL. The referee owns the comparison, so
+/// a lane cannot self-certify determinism / parity.
+fn compare_dumps(name: &'static str, a_rel: &str, b_rel: &str, hint: &'static str) -> Check {
+    match (
+        result::<serde_json::Value>(a_rel),
+        result::<serde_json::Value>(b_rel),
+    ) {
+        (Ok(Some(a)), Ok(Some(b))) => {
+            let same = a == b;
+            check(
+                name,
+                same,
+                if same {
+                    "two runs produced identical output".to_string()
+                } else {
+                    "runs differ".to_string()
+                },
+            )
+        }
+        (Ok(_), Ok(_)) => pending(name, hint),
+        (Err(e), _) | (_, Err(e)) => check(name, false, format!("malformed: {e}")),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// S1 — parse (lane A).
+// ---------------------------------------------------------------------------
+
+fn gate_s1() -> Vec<Check> {
+    let mut checks = Vec::new();
+
+    // The S1 fixture is "drawn from laravel/framework" (build-plan S1); it must
+    // be pinned by SHA for the count to be reproducible (benchmark-corpus.md CI).
+    checks.push(corpora_pinned_check(&["laravel/framework"]));
+
+    // Node/edge counts (±tolerance) on the pinned laravel fixture (build-plan S1).
+    match (
+        results::load::<ExpectedCounts>(&bench_path("fixtures/s1-laravel-expected.json")),
+        result::<FixtureCounts>("s1-fixture-counts.json"),
+    ) {
+        (Ok(Some(exp)), Ok(Some(got))) => {
+            let n_ok = frac_within(got.nodes, exp.nodes, exp.tolerance);
+            let e_ok = frac_within(got.edges, exp.edges, exp.tolerance);
+            checks.push(check(
+                "fixture-counts",
+                n_ok && e_ok,
+                format!(
+                    "nodes {} vs {} , edges {} vs {} (±{:.0}%)",
+                    got.nodes,
+                    exp.nodes,
+                    got.edges,
+                    exp.edges,
+                    exp.tolerance * 100.0
+                ),
+            ));
+        }
+        (Ok(_), Ok(None)) => checks.push(pending(
+            "fixture-counts",
+            "lane A: write bench/results/s1-fixture-counts.json (index the laravel fixture)",
+        )),
+        (Ok(None), _) => checks.push(pending(
+            "fixture-counts",
+            "referee: pin bench/fixtures/s1-laravel-expected.json once lane A extractor lands",
+        )),
+        (Err(e), _) | (_, Err(e)) => {
+            checks.push(check(
+                "fixture-counts",
+                false,
+                format!("malformed artefact: {e}"),
+            ));
+        }
+    }
+
+    // RSS ≤ 1.5 GB and flat (no monotonic climb) over a linux index
+    // (benchmark-corpus.md §4; architecture.md targets).
+    match result::<Vec<RssSample>>("s1-rss-linux.json") {
+        Ok(Some(samples)) => {
+            let v = rss::analyze(&samples);
+            checks.push(check(
+                "rss-flat-bounded",
+                v.passes(),
+                format!(
+                    "peak {:.2} GB (cap 1.5), max_drawdown {:.1}%, monotonic_climb={}",
+                    v.peak_bytes as f64 / 1e9,
+                    v.max_drawdown * 100.0,
+                    v.monotonic_climb
+                ),
+            ));
+        }
+        Ok(None) => checks.push(pending(
+            "rss-flat-bounded",
+            "lane A: write bench/results/s1-rss-linux.json (RSS trajectory over the linux index)",
+        )),
+        Err(e) => checks.push(check("rss-flat-bounded", false, format!("malformed: {e}"))),
+    }
+
+    // T0 graph-queryable: laravel ≤ 2 s, django ≤ 3 s (architecture.md targets).
+    match result::<T0Timings>("s1-t0-timings.json") {
+        Ok(Some(t)) => {
+            let ok = t.laravel_ms <= 2_000 && t.django_ms <= 3_000;
+            checks.push(check(
+                "t0-timings",
+                ok,
+                format!(
+                    "laravel {} ms (≤2000), django {} ms (≤3000)",
+                    t.laravel_ms, t.django_ms
+                ),
+            ));
+        }
+        Ok(None) => checks.push(pending(
+            "t0-timings",
+            "lane A: write bench/results/s1-t0-timings.json {laravel_ms, django_ms}",
+        )),
+        Err(e) => checks.push(check("t0-timings", false, format!("malformed: {e}"))),
+    }
+
+    checks
+}
+
+// ---------------------------------------------------------------------------
+// S2 — query + layout (lane B).
+// ---------------------------------------------------------------------------
+
+fn gate_s2() -> Vec<Check> {
+    let mut checks = Vec::new();
+
+    // Totality (ADR-0003): the fixture patterns are all schema-valid `Pattern`s.
+    // There is no parser, so a valid Pattern is total by construction; this check
+    // proves the fixture corpus is well-formed input to the total surface.
+    match dataset::parse_jsonl::<Pattern>(&bench_path("patterns.jsonl")) {
+        Ok(pats) if !pats.is_empty() => checks.push(check(
+            "pattern-fixtures-valid",
+            true,
+            format!("{} fixture patterns deserialize into Pattern", pats.len()),
+        )),
+        Ok(_) => checks.push(check(
+            "pattern-fixtures-valid",
+            false,
+            "bench/patterns.jsonl is empty",
+        )),
+        Err(e) => checks.push(check("pattern-fixtures-valid", false, format!("{e}"))),
+    }
+
+    // Every fixture pattern executes with no parse-error path (build-plan S2).
+    match result::<serde_json::Value>("s2-totality.json") {
+        Ok(Some(v)) => {
+            let errors = v.get("parse_errors").and_then(|x| x.as_u64()).unwrap_or(1);
+            let total = v.get("total").and_then(|x| x.as_u64()).unwrap_or(0);
+            checks.push(check(
+                "totality-executes",
+                errors == 0 && total > 0,
+                format!("{total} patterns executed, {errors} parse errors (must be 0)"),
+            ));
+        }
+        Ok(None) => checks.push(pending(
+            "totality-executes",
+            "lane B: write bench/results/s2-totality.json {total, parse_errors}",
+        )),
+        Err(e) => checks.push(check("totality-executes", false, format!("malformed: {e}"))),
+    }
+
+    // Graph query p99 ≤ 2 ms; trace depth 5 ≤ 10 ms (architecture.md targets).
+    match result::<QueryLatency>("s2-query-latency.json") {
+        Ok(Some(l)) => {
+            let ok = l.p99_us <= 2_000 && l.trace_depth5_us <= 10_000;
+            checks.push(check(
+                "query-latency",
+                ok,
+                format!(
+                    "p99 {} µs (≤2000), trace depth5 {} µs (≤10000)",
+                    l.p99_us, l.trace_depth5_us
+                ),
+            ));
+        }
+        Ok(None) => checks.push(pending(
+            "query-latency",
+            "lane B: write bench/results/s2-query-latency.json {p99_us, trace_depth5_us}",
+        )),
+        Err(e) => checks.push(check("query-latency", false, format!("malformed: {e}"))),
+    }
+
+    // Sugiyama determinism (ADR-0007): the referee compares two independent
+    // layout runs of the same subgraph byte-for-byte — the lane cannot self-cert.
+    checks.push(compare_dumps(
+        "layout-deterministic",
+        "s2-layout-run1.json",
+        "s2-layout-run2.json",
+        "lane B: write two layout dumps of the same subgraph (run1/run2)",
+    ));
+
+    checks
+}
+
+// ---------------------------------------------------------------------------
+// S3 — MCP + CLI (lane C).
+// ---------------------------------------------------------------------------
+
+fn gate_s3() -> Vec<Check> {
+    let mut checks = Vec::new();
+
+    // Exactly 6 tools; a 7th requires an ADR (mcp-surface.md; build-plan S3).
+    let tools = greda_mcp::tools::ALL;
+    checks.push(check(
+        "exactly-6-tools",
+        tools.len() == 6,
+        format!("{} tools exposed (must be 6)", tools.len()),
+    ));
+
+    // The canonical six names (mcp-surface.md). Guards a silent rename.
+    let mut got = tools.to_vec();
+    got.sort_unstable();
+    let mut want = [
+        "greda_projects",
+        "greda_search",
+        "greda_trace",
+        "greda_read",
+        "greda_architecture",
+        "greda_query",
+    ]
+    .to_vec();
+    want.sort_unstable();
+    checks.push(check(
+        "canonical-tool-names",
+        got == want,
+        format!("{tools:?}"),
+    ));
+
+    // greda_query's grammar accepts every fixture pattern (the inline JSON Schema
+    // is generated from this `Pattern` type; build-plan S3). Real now.
+    match dataset::parse_jsonl::<Pattern>(&bench_path("patterns.jsonl")) {
+        Ok(p) if !p.is_empty() => checks.push(check(
+            "greda_query-grammar",
+            true,
+            format!(
+                "{} fixture patterns valid against the Pattern grammar",
+                p.len()
+            ),
+        )),
+        Ok(_) => checks.push(check("greda_query-grammar", false, "no fixture patterns")),
+        Err(e) => checks.push(check("greda_query-grammar", false, format!("{e}"))),
+    }
+
+    // 5 of 6 tools readOnlyHint:true; only greda_projects is not (mcp-surface.md).
+    match result::<serde_json::Value>("s3-annotations.json") {
+        Ok(Some(v)) => match v.get("read_only").and_then(|x| x.as_array()) {
+            Some(arr) => {
+                let names: Vec<&str> = arr.iter().filter_map(|x| x.as_str()).collect();
+                let ok = names.len() == 5 && !names.contains(&"greda_projects");
+                checks.push(check(
+                    "readonly-split",
+                    ok,
+                    format!("read-only tools: {names:?} (want 5, not greda_projects)"),
+                ));
+            }
+            None => checks.push(check(
+                "readonly-split",
+                false,
+                "s3-annotations.json missing `read_only` array",
+            )),
+        },
+        Ok(None) => checks.push(pending(
+            "readonly-split",
+            "lane C: write bench/results/s3-annotations.json {read_only:[..]}",
+        )),
+        Err(e) => checks.push(check("readonly-split", false, format!("malformed: {e}"))),
+    }
+
+    // stdio + Streamable HTTP both answer an `initialize` handshake (build-plan S3).
+    match result::<serde_json::Value>("s3-handshake.json") {
+        Ok(Some(v)) => {
+            let stdio = v.get("stdio_ok").and_then(|x| x.as_bool()).unwrap_or(false);
+            let http = v.get("http_ok").and_then(|x| x.as_bool()).unwrap_or(false);
+            checks.push(check(
+                "transports-handshake",
+                stdio && http,
+                format!("stdio_ok={stdio}, http_ok={http}"),
+            ));
+        }
+        Ok(None) => checks.push(pending(
+            "transports-handshake",
+            "lane C: write bench/results/s3-handshake.json {stdio_ok, http_ok}",
+        )),
+        Err(e) => checks.push(check(
+            "transports-handshake",
+            false,
+            format!("malformed: {e}"),
+        )),
+    }
+
+    checks
+}
+
+// ---------------------------------------------------------------------------
+// S4 — semantics / PHP call-edge precision (lane D). The headline number.
+// ---------------------------------------------------------------------------
+
+fn gate_s4() -> Vec<Check> {
+    let mut checks = Vec::new();
+
+    let labels = match dataset::parse_jsonl::<CallSite>(&bench_path("php-callsites.jsonl")) {
+        Ok(l) => {
+            checks.push(check(
+                "labelled-set-loads",
+                !l.is_empty(),
+                stratum_summary(&l),
+            ));
+            l
+        }
+        Err(e) => {
+            checks.push(check("labelled-set-loads", false, format!("{e}")));
+            Vec::new()
+        }
+    };
+
+    // PHP call-edge precision ≥ 97% (build-plan S4; benchmark-corpus.md §1).
+    match result::<CallSiteRun>("s4-callsite-eval.json") {
+        Ok(Some(run)) if !labels.is_empty() => {
+            let score = harness::score_callsites(&labels, &run);
+            checks.push(check(
+                "precision-ge-97",
+                score.overall.precision >= 0.97,
+                format!(
+                    "overall precision {:.1}% (≥97%), recall {:.1}%, F1 {:.1}% | {}",
+                    score.overall.precision * 100.0,
+                    score.overall.recall * 100.0,
+                    score.overall.f1 * 100.0,
+                    per_stratum_summary(&score)
+                ),
+            ));
+        }
+        Ok(_) => checks.push(pending(
+            "precision-ge-97",
+            "lane D: write bench/results/s4-callsite-eval.json (greda predictions over the labelled set)",
+        )),
+        Err(e) => checks.push(check("precision-ge-97", false, format!("malformed: {e}"))),
+    }
+
+    // Same set scored for upstream — a published claim shows both, including the
+    // rows upstream wins (benchmark-corpus.md §1).
+    match result::<CallSiteRun>("s4-upstream.json") {
+        Ok(Some(run)) if !labels.is_empty() => {
+            let score = harness::score_callsites(&labels, &run);
+            checks.push(check(
+                "upstream-scored",
+                true,
+                format!(
+                    "upstream precision {:.1}% on the identical set (published tier: 75–89%)",
+                    score.overall.precision * 100.0
+                ),
+            ));
+        }
+        Ok(_) => checks.push(pending(
+            "upstream-scored",
+            "referee: write bench/results/s4-upstream.json (upstream predictions, same set)",
+        )),
+        Err(e) => checks.push(check("upstream-scored", false, format!("malformed: {e}"))),
+    }
+
+    checks
+}
+
+fn stratum_summary(sites: &[CallSite]) -> String {
+    let counts = dataset::stratum_counts(sites);
+    let parts: Vec<String> = Stratum::ALL
+        .iter()
+        .map(|s| {
+            format!(
+                "{}={}/{}",
+                s.as_str(),
+                counts.get(s).copied().unwrap_or(0),
+                s.target()
+            )
+        })
+        .collect();
+    format!(
+        "{}/{} labelled | {}",
+        sites.len(),
+        dataset::CALLSITE_TARGET_TOTAL,
+        parts.join(" ")
+    )
+}
+
+fn per_stratum_summary(score: &harness::CallSiteScore) -> String {
+    Stratum::ALL
+        .iter()
+        .map(|s| {
+            let st = score.per_stratum[s];
+            format!("{}:{:.0}%", s.as_str(), st.precision * 100.0)
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+// ---------------------------------------------------------------------------
+// S5 — embeddings / semantic retrieval (lane E).
+// ---------------------------------------------------------------------------
+
+fn gate_s5() -> Vec<Check> {
+    let mut checks = Vec::new();
+
+    let queries = match dataset::parse_jsonl::<Query>(&bench_path("queries.jsonl")) {
+        Ok(q) => {
+            checks.push(check(
+                "query-set-loads",
+                !q.is_empty(),
+                format!(
+                    "{} labelled queries (target {})",
+                    q.len(),
+                    dataset::QUERY_TARGET_TOTAL
+                ),
+            ));
+            q
+        }
+        Err(e) => {
+            checks.push(check("query-set-loads", false, format!("{e}")));
+            Vec::new()
+        }
+    };
+
+    // nDCG@10 ≥ upstream's semantic_query on the identical set (benchmark §2).
+    match (
+        result::<RetrievalRun>("s5-retrieval.json"),
+        result::<RetrievalRun>("s5-upstream.json"),
+    ) {
+        (Ok(Some(greda)), Ok(Some(up))) if !queries.is_empty() => {
+            let g = harness::score_retrieval(&queries, &greda);
+            let u = harness::score_retrieval(&queries, &up);
+            checks.push(check(
+                "ndcg-ge-upstream",
+                g >= u,
+                format!("greda nDCG@10 {g:.3} vs upstream {u:.3} (must be ≥)"),
+            ));
+        }
+        (Ok(_), Ok(_)) => checks.push(pending(
+            "ndcg-ge-upstream",
+            "lane E + referee: write bench/results/s5-retrieval.json and s5-upstream.json",
+        )),
+        (Err(e), _) | (_, Err(e)) => {
+            checks.push(check("ndcg-ge-upstream", false, format!("malformed: {e}")));
+        }
+    }
+
+    // 3-signal ablation: every signal contributes > +1 pt nDCG@10 or is deleted
+    // (ADR-0005; benchmark-corpus.md §2). The lane submits raw per-signal
+    // rankings; the referee fuses with RRF and computes the deltas itself.
+    match result::<AblationRun>("s5-ablation.json") {
+        Ok(Some(run)) if !queries.is_empty() => {
+            let a = harness::score_ablation(&queries, &run);
+            let (v, b, g) = a.contributions();
+            let ok = v > 0.01 && b > 0.01 && g > 0.01;
+            checks.push(check(
+                "ablation-3-signals",
+                ok,
+                format!(
+                    "full {:.3} | Δ nDCG@10 vector={v:+.3} bm25={b:+.3} graph={g:+.3} (each > +0.01)",
+                    a.full
+                ),
+            ));
+        }
+        Ok(_) => checks.push(pending(
+            "ablation-3-signals",
+            "lane E: write bench/results/s5-ablation.json (per-query vector/bm25/graph rankings)",
+        )),
+        Err(e) => checks.push(check(
+            "ablation-3-signals",
+            false,
+            format!("malformed: {e}"),
+        )),
+    }
+
+    checks
+}
+
+// ---------------------------------------------------------------------------
+// S6 — watcher / artefact / blast-radius (structural).
+// ---------------------------------------------------------------------------
+
+fn gate_s6() -> Vec<Check> {
+    let mut checks = Vec::new();
+
+    // Incremental reparse of a one-line edit touches O(1) files (build-plan S6).
+    match result::<serde_json::Value>("s6-incremental.json") {
+        Ok(Some(v)) => {
+            let touched = v
+                .get("files_touched")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(u64::MAX);
+            checks.push(check(
+                "incremental-o1",
+                touched <= 2,
+                format!("{touched} files touched by a one-line edit (O(1): ≤2)"),
+            ));
+        }
+        Ok(None) => checks.push(pending(
+            "incremental-o1",
+            "lane (S6): write bench/results/s6-incremental.json {files_touched}",
+        )),
+        Err(e) => checks.push(check("incremental-o1", false, format!("malformed: {e}"))),
+    }
+
+    // Artefact export → import reproduces node/edge counts exactly (build-plan S6).
+    match result::<serde_json::Value>("s6-artefact-roundtrip.json") {
+        Ok(Some(v)) => {
+            let g = |k: &str| v.get(k).and_then(serde_json::Value::as_u64);
+            let ok = matches!(
+                (g("nodes_before"), g("nodes_after"), g("edges_before"), g("edges_after")),
+                (Some(nb), Some(na), Some(eb), Some(ea)) if nb == na && eb == ea
+            );
+            checks.push(check(
+                "artefact-roundtrip",
+                ok,
+                format!("before/after node+edge counts equal = {ok}"),
+            ));
+        }
+        Ok(None) => checks.push(pending(
+            "artefact-roundtrip",
+            "lane (S6): write bench/results/s6-artefact-roundtrip.json {nodes_before,nodes_after,edges_before,edges_after}",
+        )),
+        Err(e) => checks.push(check("artefact-roundtrip", false, format!("malformed: {e}"))),
+    }
+
+    // blast_radius reports the correct test-coverage intersection on a fixture
+    // (build-plan S6). The referee compares expected vs reported sets.
+    checks.push(compare_dumps(
+        "blast-radius-fixture",
+        "s6-blast-expected.json",
+        "s6-blast-reported.json",
+        "lane (S6): write expected + reported blast-radius test sets on the fixture",
+    ));
+
+    checks
+}
+
+// ---------------------------------------------------------------------------
+// S7 — macOS app + WASM web UI (structural).
+// ---------------------------------------------------------------------------
+
+fn gate_s7() -> Vec<Check> {
+    let mut checks = Vec::new();
+
+    // Native canvas and WASM web UI produce the same Sugiyama positions for the
+    // same subgraph — shared Rust layout (build-plan S7).
+    checks.push(compare_dumps(
+        "native-wasm-parity",
+        "s7-native-positions.json",
+        "s7-wasm-positions.json",
+        "lane (S7): write native + wasm position dumps of the same subgraph",
+    ));
+
+    // 60 fps pan/zoom on the call-chain canvas at fixture scale (build-plan S7).
+    match result::<serde_json::Value>("s7-fps.json") {
+        Ok(Some(v)) => {
+            let min_fps = v
+                .get("min_fps")
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(0.0);
+            checks.push(check(
+                "60fps-pan-zoom",
+                min_fps >= 60.0,
+                format!("min sustained {min_fps:.0} fps (≥60)"),
+            ));
+        }
+        Ok(None) => checks.push(pending(
+            "60fps-pan-zoom",
+            "lane (S7): write bench/results/s7-fps.json {min_fps}",
+        )),
+        Err(e) => checks.push(check("60fps-pan-zoom", false, format!("malformed: {e}"))),
+    }
+
+    checks
+}
+
+// ---------------------------------------------------------------------------
+// S8 — Spotlight / App Intents / Connect pane (structural, security-critical).
+// ---------------------------------------------------------------------------
+
+fn gate_s8() -> Vec<Check> {
+    let mut checks = Vec::new();
+
+    // Connect pane / `greda connect <agent> --print` mutates no file (ADR-0006).
+    match result::<serde_json::Value>("s8-connect-print.json") {
+        Ok(Some(v)) => {
+            let mutated = v
+                .get("files_mutated")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(u64::MAX);
+            checks.push(check(
+                "connect-print-no-write",
+                mutated == 0,
+                format!("{mutated} files mutated by --print (must be 0)"),
+            ));
+        }
+        Ok(None) => checks.push(pending(
+            "connect-print-no-write",
+            "lane (S8): write bench/results/s8-connect-print.json {files_mutated}",
+        )),
+        Err(e) => checks.push(check(
+            "connect-print-no-write",
+            false,
+            format!("malformed: {e}"),
+        )),
+    }
+
+    // No PreToolUse hook ever written; MCP bearer token only in the OS keystore,
+    // never a dotfile (build-plan S8; ADR-0006).
+    match result::<serde_json::Value>("s8-secret-hygiene.json") {
+        Ok(Some(v)) => {
+            let hooks = v
+                .get("pretooluse_hooks_written")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(u64::MAX);
+            let dotfile = v
+                .get("token_in_dotfile")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true);
+            checks.push(check(
+                "secret-hygiene",
+                hooks == 0 && !dotfile,
+                format!("pretooluse_hooks_written={hooks} (0), token_in_dotfile={dotfile} (false)"),
+            ));
+        }
+        Ok(None) => checks.push(pending(
+            "secret-hygiene",
+            "lane (S8): write bench/results/s8-secret-hygiene.json {pretooluse_hooks_written, token_in_dotfile}",
+        )),
+        Err(e) => checks.push(check("secret-hygiene", false, format!("malformed: {e}"))),
+    }
+
+    checks
+}
+
+// ---------------------------------------------------------------------------
+// S9 — ship (structural).
+// ---------------------------------------------------------------------------
+
+/// The five cross-compile targets that must build in CI (build-plan S9; ADR-0007).
+const REQUIRED_TARGETS: [&str; 5] = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "x86_64-pc-windows-msvc",
+];
+
+fn gate_s9() -> Vec<Check> {
+    let mut checks = Vec::new();
+
+    // All five cross-compile targets build (build-plan S9).
+    match result::<serde_json::Value>("s9-cross-build.json") {
+        Ok(Some(v)) => {
+            let built: Vec<&str> = v
+                .get("targets")
+                .and_then(serde_json::Value::as_array)
+                .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
+                .unwrap_or_default();
+            let missing: Vec<&str> = REQUIRED_TARGETS
+                .iter()
+                .copied()
+                .filter(|t| !built.contains(t))
+                .collect();
+            checks.push(check(
+                "cross-compile-targets",
+                missing.is_empty(),
+                if missing.is_empty() {
+                    "all 5 required targets built".to_string()
+                } else {
+                    format!("missing targets: {}", missing.join(", "))
+                },
+            ));
+        }
+        Ok(None) => checks.push(pending(
+            "cross-compile-targets",
+            "lane (S9): write bench/results/s9-cross-build.json {targets:[..]}",
+        )),
+        Err(e) => checks.push(check(
+            "cross-compile-targets",
+            false,
+            format!("malformed: {e}"),
+        )),
+    }
+
+    // Release artefacts carry checksums + provenance + signature (build-plan S9).
+    match result::<Vec<serde_json::Value>>("s9-artifacts.json") {
+        Ok(Some(arts)) => {
+            let all_signed = !arts.is_empty()
+                && arts.iter().all(|a| {
+                    let f = |k: &str| a.get(k).and_then(serde_json::Value::as_bool).unwrap_or(false);
+                    f("has_checksum") && f("has_signature") && f("has_provenance")
+                });
+            checks.push(check(
+                "release-provenance",
+                all_signed,
+                format!(
+                    "{} artefacts, all with checksum+signature+provenance = {all_signed}",
+                    arts.len()
+                ),
+            ));
+        }
+        Ok(None) => checks.push(pending(
+            "release-provenance",
+            "lane (S9): write bench/results/s9-artifacts.json [{has_checksum,has_signature,has_provenance}]",
+        )),
+        Err(e) => checks.push(check("release-provenance", false, format!("malformed: {e}"))),
+    }
+
+    // Benchmark page publishes reproducible numbers for every measured gate
+    // (build-plan S9).
+    match result::<serde_json::Value>("s9-benchmark-page.json") {
+        Ok(Some(v)) => {
+            let published: Vec<&str> = v
+                .get("gates_published")
+                .and_then(serde_json::Value::as_array)
+                .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
+                .unwrap_or_default();
+            let missing: Vec<&str> = ["S1", "S2", "S3", "S4", "S5"]
+                .iter()
+                .copied()
+                .filter(|g| !published.contains(g))
+                .collect();
+            checks.push(check(
+                "benchmark-page",
+                missing.is_empty(),
+                if missing.is_empty() {
+                    "benchmark page publishes every measured gate".to_string()
+                } else {
+                    format!("gates not published: {}", missing.join(", "))
+                },
+            ));
+        }
+        Ok(None) => checks.push(pending(
+            "benchmark-page",
+            "lane (S9): write bench/results/s9-benchmark-page.json {gates_published:[..]}",
+        )),
+        Err(e) => checks.push(check("benchmark-page", false, format!("malformed: {e}"))),
+    }
+
+    checks
 }
