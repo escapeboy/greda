@@ -8,11 +8,21 @@ repository.workspace = true
 description = "Greda MCP server (rmcp): 6 tools, resources, prompts, progress, elicitation."
 
 [dependencies]
+axum = "0.8.9"
 greda-core.workspace = true
+keyring = "4"
+rmcp = { version = "2.2.0", features = ["server", "macros", "transport-io", "transport-streamable-http-server", "server-side-http", "schemars", "elicitation"] }
+schemars = "1.2.1"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "io-std", "io-util", "net", "signal"] }
+tower = { version = "0.5.3", features = ["util"] }
 tracing.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+rmcp = { version = "2.2.0", features = ["client"] }
+tokio = { version = "1.52.3", features = ["rt", "macros", "io-util", "time"] }

@@ -1,8 +1,22 @@
-//! `greda-mcp` — the MCP server surface (lane C), built on `rmcp`.
+//! `greda-mcp` — the MCP server surface (lane C), built on `rmcp` 2.2.
 //!
-//! Exactly six tools (mcp-surface.md). Adding a seventh requires an ADR. S0
-//! fixes the tool identifiers so lane C and the CLI agree on names; the `rmcp`
-//! server, resources, prompts, progress and elicitation land in lane C.
+//! Exactly six tools (mcp-surface.md). Adding a seventh requires an ADR. The
+//! [`server::GredaServer`] handler exposes those tools with their MCP
+//! annotations, the four [`prompts`], the `greda://` [`resources`], progress
+//! plumbing, and ambiguity [elicitation](server). Two transports serve it:
+//! stdio and loopback Streamable HTTP (`127.0.0.1:7749`) with a Bearer token
+//! from the OS keystore (ADR-0006).
+
+pub mod inputs;
+pub mod keystore;
+pub mod prompts;
+pub mod query_schema;
+pub mod resources;
+pub mod server;
+pub mod tooldefs;
+pub mod transport;
+
+pub use server::GredaServer;
 
 /// The six — and only six — MCP tools Greda exposes.
 pub mod tools {

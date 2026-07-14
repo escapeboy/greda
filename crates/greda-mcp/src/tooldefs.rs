@@ -1,0 +1,169 @@
+//! The six tool definitions with their MCP annotations (mcp-surface.md).
+//!
+//! Annotation contract (Lattice classifies from these with no hand-written
+//! rule): `greda_search` / `trace` / `read` / `architecture` / `query` are
+//! `readOnlyHint: true`; `greda_projects` is **not** read-only and its `delete`
+//! action is `destructiveHint: true`. All six are `idempotentHint: true`.
+
+use std::sync::Arc;
+
+use rmcp::model::{Tool, ToolAnnotations};
+use schemars::JsonSchema;
+
+use crate::inputs::{ArchitectureArgs, ProjectsArgs, ReadArgs, SearchArgs, TraceArgs};
+use crate::query_schema::pattern_schema;
+use crate::tools;
+
+/// Build the `inputSchema` for a `schemars`-derived args type, using rmcp's own
+/// schema pipeline so the JSON Schema dialect matches the SDK exactly.
+fn schema_for<T: JsonSchema + 'static>() -> Tool {
+    // Placeholder name/desc are overwritten by the caller; only the schema side
+    // effect matters here.
+    Tool::new("", "", Arc::new(serde_json::Map::new())).with_input_schema::<T>()
+}
+
+fn read_only() -> ToolAnnotations {
+    ToolAnnotations::new().read_only(true).idempotent(true)
+}
+
+/// The six — and only six — Greda tools, fully annotated.
+///
+/// Order matches [`crate::tools::ALL`].
+pub fn all_tools() -> Vec<Tool> {
+    vec![
+        projects_tool(),
+        search_tool(),
+        trace_tool(),
+        read_tool(),
+        architecture_tool(),
+        query_tool(),
+    ]
+}
+
+fn projects_tool() -> Tool {
+    // Not read-only (index/delete mutate). `delete` is destructive → mark the
+    // tool destructive so a policy engine escalates it. Idempotent overall.
+    let annotations = ToolAnnotations::new()
+        .read_only(false)
+        .destructive(true)
+        .idempotent(true);
+    Tool::new(
+        tools::PROJECTS,
+        "Index, list, inspect, delete, or forget a project graph. \
+         `index` streams progress and returns a job id; `delete` is destructive.",
+        schema_for::<ProjectsArgs>().input_schema,
+    )
+    .annotate(annotations)
+}
+
+fn search_tool() -> Tool {
+    Tool::new(
+        tools::SEARCH,
+        "Fusion retrieval over structural + lexical + semantic signals. \
+         `auto` runs RRF and returns one ranked list; every result carries a \
+         resource_uri for a zero-extra-call escalation to a full read.",
+        schema_for::<SearchArgs>().input_schema,
+    )
+    .annotate(read_only())
+}
+
+fn trace_tool() -> Tool {
+    Tool::new(
+        tools::TRACE,
+        "Traverse the graph: callers, callees, paths_between, blast_radius \
+         (changed symbols intersected with test coverage), or orphans. \
+         min_provenance filters textually-guessed edges out of impact analysis.",
+        schema_for::<TraceArgs>().input_schema,
+    )
+    .annotate(read_only())
+}
+
+fn read_tool() -> Tool {
+    Tool::new(
+        tools::READ,
+        "The symbol card: signature, body, docblock, callers, callees, and \
+         LSP-resolved types. An ambiguous symbol triggers elicitation rather \
+         than a guess.",
+        schema_for::<ReadArgs>().input_schema,
+    )
+    .annotate(read_only())
+}
+
+fn architecture_tool() -> Tool {
+    Tool::new(
+        tools::ARCHITECTURE,
+        "One-call project overview: languages, packages, entry points, routes, \
+         hotspots, boundaries, layers, and Louvain clusters (optionally named \
+         via client sampling).",
+        schema_for::<ArchitectureArgs>().input_schema,
+    )
+    .annotate(read_only())
+}
+
+fn query_tool() -> Tool {
+    // The inline JSON Schema IS the grammar (replaces get_graph_schema).
+    Tool::new(
+        tools::QUERY,
+        "Run a total, typed JSON graph pattern (from → walk → where → return). \
+         Every schema-valid pattern executes; there is no parser and no error \
+         path. The full grammar is this tool's inputSchema.",
+        Arc::new(pattern_schema()),
+    )
+    .annotate(read_only())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exactly_six_tools_with_matching_names() {
+        let defs = all_tools();
+        assert_eq!(
+            defs.len(),
+            6,
+            "must expose exactly six tools (ADR to add a 7th)"
+        );
+        let names: Vec<&str> = defs.iter().map(|t| t.name.as_ref()).collect();
+        assert_eq!(names, tools::ALL);
+    }
+
+    #[test]
+    fn five_tools_are_read_only_one_is_not() {
+        let defs = all_tools();
+        let read_only_count = defs
+            .iter()
+            .filter(|t| {
+                t.annotations
+                    .as_ref()
+                    .and_then(|a| a.read_only_hint)
+                    .unwrap_or(false)
+            })
+            .count();
+        assert_eq!(
+            read_only_count, 5,
+            "exactly five tools are readOnlyHint:true"
+        );
+    }
+
+    #[test]
+    fn projects_delete_is_destructive() {
+        let projects = projects_tool();
+        let ann = projects.annotations.expect("projects has annotations");
+        assert_eq!(ann.read_only_hint, Some(false));
+        assert_eq!(ann.destructive_hint, Some(true));
+    }
+
+    #[test]
+    fn all_tool_definitions_serialise() {
+        // list_tools must serialise cleanly over the wire.
+        for t in all_tools() {
+            let v = serde_json::to_value(&t).expect("tool serialises");
+            assert!(
+                v.get("inputSchema").is_some(),
+                "{} has an inputSchema",
+                t.name
+            );
+        }
+    }
+}

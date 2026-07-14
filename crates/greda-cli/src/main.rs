@@ -1,8 +1,13 @@
 //! `greda` — CLI + daemon entrypoint (lane C).
 //!
-//! S0 wires the command surface; subcommand bodies land with their lanes.
+//! Command surface: `index` / `search` / `trace` (data-plane; dispatch to the
+//! engine lanes), `serve` (start the MCP daemon over stdio or loopback HTTP),
+//! and `connect` (ADR-0006 agent configuration — never writes without a flag).
+
+mod connect;
 
 use clap::{Parser, Subcommand};
+use serde_json::json;
 
 #[derive(Parser)]
 #[command(name = "greda", version, about = "Greda — code intelligence engine")]
@@ -22,15 +27,39 @@ enum Cmd {
     Search {
         /// Query string.
         query: String,
+        /// Project name to search within.
+        #[arg(long)]
+        project: Option<String>,
     },
     /// Trace call chains / blast radius for a symbol.
     Trace {
         /// Fully-qualified symbol name.
         symbol: String,
+        /// Project name.
+        #[arg(long)]
+        project: Option<String>,
+    },
+    /// Start the MCP daemon (stdio by default, or loopback HTTP with `--http`).
+    Serve {
+        /// Serve Streamable HTTP on 127.0.0.1:7749/mcp (Bearer token from the
+        /// OS keystore). Without this flag, serve MCP over stdio.
+        #[arg(long)]
+        http: bool,
+    },
+    /// Print (or, with --write, apply) the MCP config for a coding agent.
+    Connect {
+        /// Agent name, e.g. `claude-code`.
+        agent: String,
+        /// Print the exact JSON to stdout and write nothing.
+        #[arg(long)]
+        print: bool,
+        /// Print a diff, then write the merged config file.
+        #[arg(long)]
+        write: bool,
     },
 }
 
-fn main() {
+fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -40,14 +69,65 @@ fn main() {
 
     let cli = Cli::parse();
     match cli.cmd {
-        Cmd::Index { path } => not_yet("index", &path),
-        Cmd::Search { query } => not_yet("search", &query),
-        Cmd::Trace { symbol } => not_yet("trace", &symbol),
+        Cmd::Index { path } => pending("index", json!({ "path": path }), "A (parse)"),
+        Cmd::Search { query, project } => pending(
+            "search",
+            json!({ "q": query, "project": project }),
+            "B/E (query/embed)",
+        ),
+        Cmd::Trace { symbol, project } => pending(
+            "trace",
+            json!({ "symbol": symbol, "project": project }),
+            "B/D (query/semantics)",
+        ),
+        Cmd::Serve { http } => serve(http),
+        Cmd::Connect {
+            agent,
+            print,
+            write,
+        } => {
+            if print && write {
+                anyhow::bail!("choose one of --print or --write, not both");
+            }
+            if write {
+                connect::write(&agent)
+            } else if print {
+                connect::print(&agent)
+            } else {
+                anyhow::bail!(
+                    "specify --print (dump JSON, write nothing) or --write (apply after a diff)"
+                );
+            }
+        }
     }
 }
 
-fn not_yet(cmd: &str, arg: &str) {
-    // Honest placeholder — the command surface exists; behaviour lands per lane.
-    eprintln!("greda {cmd}: not yet implemented (arg: {arg})");
-    std::process::exit(1);
+/// Start the daemon on the chosen transport.
+fn serve(http: bool) -> anyhow::Result<()> {
+    let rt = tokio::runtime::Runtime::new()?;
+    rt.block_on(async move {
+        if http {
+            let token = greda_mcp::transport::serve_http().await?;
+            tracing::info!(
+                "greda daemon on http://{}{} (Bearer token in OS keystore, len {})",
+                greda_mcp::transport::HTTP_ADDR,
+                greda_mcp::transport::HTTP_PATH,
+                token.len()
+            );
+            Ok::<(), anyhow::Error>(())
+        } else {
+            greda_mcp::transport::serve_stdio().await?;
+            Ok(())
+        }
+    })
+}
+
+/// Honest data-plane placeholder: the command surface exists and validates its
+/// arguments; the engine lane that produces results has not landed yet. Emits a
+/// structured `pending` record to stdout (exit 0 — recognised, not an error).
+fn pending(cmd: &str, args: serde_json::Value, lane: &str) -> anyhow::Result<()> {
+    let record = json!({ "command": cmd, "status": "pending", "lane": lane, "args": args });
+    println!("{}", serde_json::to_string_pretty(&record)?);
+    eprintln!("greda {cmd}: pending — backing engine lands with lane {lane}");
+    Ok(())
 }
