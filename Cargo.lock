@@ -172,6 +172,7 @@ dependencies = [
  "anyhow",
  "clap",
  "greda-core",
+ "greda-mcp",
  "rusqlite",
  "serde",
  "serde_json",
