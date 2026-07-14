@@ -5,6 +5,7 @@
 //! and `connect` (ADR-0006 agent configuration — never writes without a flag).
 
 mod connect;
+mod emit_s4;
 
 use clap::{Parser, Subcommand};
 use serde_json::json;
@@ -46,6 +47,11 @@ enum Cmd {
         #[arg(long)]
         http: bool,
     },
+    /// Emit S4 call-edge predictions over `bench/php-callsites.jsonl` by driving
+    /// the real resolver, to `bench/results/s4-callsite-eval.json` (the engine
+    /// produces predictions; the referee scores them). Requires intelephense.
+    #[command(name = "emit-s4")]
+    EmitS4,
     /// Print (or, with --write, apply) the MCP config for a coding agent.
     Connect {
         /// Agent name, e.g. `claude-code`.
@@ -80,6 +86,7 @@ fn main() -> anyhow::Result<()> {
             json!({ "symbol": symbol, "project": project }),
             "B/D (query/semantics)",
         ),
+        Cmd::EmitS4 => emit_s4::run(),
         Cmd::Serve { http } => serve(http),
         Cmd::Connect {
             agent,

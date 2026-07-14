@@ -1086,6 +1086,7 @@ dependencies = [
  "clap",
  "greda-core",
  "greda-mcp",
+ "greda-semantics",
  "serde",
  "serde_json",
  "tokio",
@@ -1099,7 +1100,6 @@ version = "0.0.0"
 dependencies = [
  "crossbeam-channel",
  "ctor",
- "lsp-types",
  "memmap2",
  "ort",
  "rayon",
@@ -1134,6 +1134,17 @@ dependencies = [
  "thiserror",
  "tokio",
  "tower",
+ "tracing",
+]
+
+[[package]]
+name = "greda-semantics"
+version = "0.0.0"
+dependencies = [
+ "greda-core",
+ "lsp-types",
+ "serde",
+ "serde_json",
  "tracing",
 ]
 

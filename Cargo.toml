@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/greda-core",
+    "crates/greda-semantics",
     "crates/greda-mcp",
     "crates/greda-cli",
     "crates/greda-bench",
@@ -17,6 +18,7 @@ authors = ["Greda contributors"]
 # Shared dependency versions. Pinned once here; crates opt in via `workspace = true`.
 [workspace.dependencies]
 greda-core = { path = "crates/greda-core" }
+greda-semantics = { path = "crates/greda-semantics" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

@@ -17,7 +17,9 @@ use greda_core::layout::Layout;
 use greda_core::parse::Extractor;
 use greda_core::query::{Pattern, QueryEngine};
 use greda_core::schema;
-use greda_core::semantics::Resolver;
+// NOTE: greda-bench (the referee) deliberately does NOT depend on greda-semantics.
+// The system under test may not produce its own ground truth (M0 integrity
+// boundary). `Resolver` object-safety is verified in greda-semantics' own tests.
 
 use crate::corpus::Lock;
 use crate::dataset::{self, CallSite, Query, Stratum};
@@ -168,7 +170,7 @@ fn gate_s0() -> Vec<Check> {
     checks.push(check(
         "core-traits",
         core_traits_present(),
-        "Extractor, Resolver, Encoder, QueryEngine, Layout are object-safe",
+        "Extractor, Encoder, QueryEngine, Layout are object-safe (Resolver: greda-semantics)",
     ));
 
     checks
@@ -193,10 +195,11 @@ fn core_traits_present() -> bool {
     use greda_core::layout::UnimplementedLayout;
     use greda_core::parse::UnimplementedExtractor;
     use greda_core::query::UnimplementedQueryEngine;
-    use greda_core::semantics::UnimplementedResolver;
 
+    // `Resolver` is intentionally NOT checked here: it lives in greda-semantics,
+    // which the referee must not depend on. Its object-safety is asserted by
+    // greda-semantics' own `resolver_is_object_safe` test.
     let _e: &dyn Extractor = &UnimplementedExtractor;
-    let _r: &dyn Resolver = &UnimplementedResolver;
     let _n: &dyn Encoder = &UnimplementedEncoder;
     let _q: &dyn QueryEngine = &UnimplementedQueryEngine;
     let _l: &dyn Layout = &UnimplementedLayout;

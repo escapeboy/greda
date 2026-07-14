@@ -17,7 +17,7 @@
 //! - [`pool`] — a bounded, idle-reaped pool of those children (max 3, 90 s).
 //! - [`resolver`] — [`LspResolver`], the [`Resolver`] impl with a content-hash cache.
 
-use crate::model::EdgeRecord;
+use greda_core::model::EdgeRecord;
 
 pub mod client;
 pub mod jsonrpc;
@@ -63,8 +63,8 @@ pub struct NodeRef {
 /// the S0 gate depends on this.
 pub trait Resolver {
     /// Return provenance-tagged edges for `node`. Type-resolved edges are emitted
-    /// at [`Provenance::Lsp`](crate::model::Provenance::Lsp); the long-tail
-    /// textual fallback at [`Provenance::Heuristic`](crate::model::Provenance::Heuristic).
+    /// at [`Provenance::Lsp`](greda_core::model::Provenance::Lsp); the long-tail
+    /// textual fallback at [`Provenance::Heuristic`](greda_core::model::Provenance::Heuristic).
     /// Never panics and never blocks unboundedly — failure yields an empty (or
     /// heuristic) result, not a hang.
     fn resolve(&self, node: &NodeRef) -> Vec<EdgeRecord>;

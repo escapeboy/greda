@@ -17,7 +17,7 @@ use std::sync::Mutex;
 
 use lsp_types::{GotoDefinitionResponse, Hover, HoverContents, MarkedString, Position};
 
-use crate::model::{EdgeRecord, EdgeType, Provenance};
+use greda_core::model::{EdgeRecord, EdgeType, Provenance};
 
 use super::client::REQUEST_TIMEOUT;
 use super::{LspPool, NodeRef, Resolver};

@@ -4,9 +4,9 @@
 //! `parse` · `graph` · `query` · `semantics` · `embed` · `index` · `layout`.
 //!
 //! S0 fixes the schema (with `edges.provenance` + `edges.confidence` present)
-//! and the trait boundaries — [`parse::Extractor`], [`semantics::Resolver`],
-//! [`embed::Encoder`], [`query::QueryEngine`], [`layout::Layout`] — so lanes A–F
-//! build against a stable contract. Implementations arrive per lane.
+//! and the trait boundaries — [`parse::Extractor`], [`embed::Encoder`],
+//! [`query::QueryEngine`], [`layout::Layout`] (and `Resolver`, in the separate
+//! `greda-semantics` crate) — so lanes A–F build against a stable contract.
 
 pub mod embed;
 pub mod error;
@@ -17,7 +17,9 @@ pub mod model;
 pub mod parse;
 pub mod query;
 pub mod schema;
-pub mod semantics;
+// `semantics` (real-LSP resolution) lives in its own crate, `greda-semantics`,
+// so the referee crate (`greda-bench`) cannot depend on it — the system under
+// test may never produce its own ground truth (M0 integrity boundary, ADR-0004).
 
 pub use error::{Error, Result};
 pub use model::{EdgeRecord, EdgeType, GraphOp, NodeLabel, NodeRecord, Provenance};

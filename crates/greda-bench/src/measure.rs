@@ -55,16 +55,15 @@ pub fn run(target: &str) -> Result<()> {
         "s1rss" => s1_rss(),
         "s2" => s2(),
         "s3" => s3(),
-        "s4" => s4(),
         "all" => {
             s1()?;
             s2()?;
-            s3()?;
-            s4()
+            s3()
         }
-        other => {
-            anyhow::bail!("unknown measure target `{other}` (expected s1|s1rss|s2|s3|s4|all)")
-        }
+        // NOTE: S4 predictions are produced by the ENGINE (`greda emit-s4`), not
+        // the referee — greda-bench must not drive greda's resolver (M0 boundary).
+        // `gate S4` here only SCORES the engine's artefact against the oracle.
+        other => anyhow::bail!("unknown measure target `{other}` (expected s1|s1rss|s2|s3|all)"),
     }
 }
 
@@ -182,105 +181,6 @@ fn pin_expected_fixture(nodes: u64, edges: u64) -> Result<()> {
     std::fs::write(&path, serde_json::to_string_pretty(&v)?)?;
     println!("  pinned expected fixture {}", path.display());
     Ok(())
-}
-
-/// Map a label's `corpus` field to its checkout directory under `$GREDA_CORPORA`.
-fn corpus_dir(corpus: &str) -> String {
-    let c = corpus.to_ascii_lowercase();
-    if c.contains("laravel") {
-        "laravel-framework".into()
-    } else if c.contains("firefly") {
-        "firefly-iii".into()
-    } else if c.contains("django") {
-        "django".into()
-    } else {
-        corpus.to_string()
-    }
-}
-
-// ---------------------------------------------------------------------------
-// S4 — PHP call-edge precision: drive the real LSP resolver over the labelled set.
-// ---------------------------------------------------------------------------
-
-fn s4() -> Result<()> {
-    use std::collections::BTreeMap;
-
-    use greda_core::semantics::{LspResolver, NodeRef, Resolver};
-
-    use crate::dataset::CallSite;
-    use crate::results::CallSitePrediction;
-
-    println!("measure S4:");
-    let sites = dataset::parse_jsonl::<CallSite>(&bench_path("php-callsites.jsonl"))?;
-
-    // One resolver (and intelephense server) per corpus root.
-    let mut by_corpus: BTreeMap<String, Vec<&CallSite>> = BTreeMap::new();
-    for s in &sites {
-        by_corpus.entry(corpus_dir(&s.corpus)).or_default().push(s);
-    }
-
-    let mut predictions: Vec<CallSitePrediction> = Vec::new();
-    for (dir, group) in &by_corpus {
-        let root = corpus_root(dir);
-        eprintln!(
-            "  resolving {} sites via intelephense in {} …",
-            group.len(),
-            dir
-        );
-        let resolver = LspResolver::new(root.clone());
-        for s in group {
-            // Resolve at the *invoked method* token, not the receiver. A call like
-            // `Str::studly` or `$this->repo->getRoleByUser` must be probed at the
-            // method identifier for the LSP to return `Class::method`; anchoring at
-            // the receiver yields only the class. The label's (file,line,symbol)
-            // identify *which* call; this picks the right character within it.
-            let col = method_col(&root, &s.file, s.line, &s.symbol).unwrap_or(s.col);
-            let node = NodeRef {
-                id: 0,
-                qname: s.symbol.clone(),
-                file: s.file.clone(),
-                start_line: s.line,
-                start_col: col,
-                content_hash: None,
-            };
-            // Only a real type-resolved (lsp) edge counts as a prediction; a
-            // heuristic fallback is deliberately reported as "unresolved" (a
-            // recall miss), never a precision claim.
-            let predicted = resolver
-                .resolve(&node)
-                .into_iter()
-                .find(|e| e.provenance == Provenance::Lsp)
-                .map(|e| e.dst_qname);
-            predictions.push(CallSitePrediction {
-                file: s.file.clone(),
-                line: s.line,
-                col: s.col,
-                predicted_decl_symbol: predicted,
-            });
-        }
-    }
-
-    write_artefact(
-        "s4-callsite-eval.json",
-        &json!({ "engine": "greda", "predictions": predictions }),
-    )
-}
-
-/// Column (0-based, byte offset — PHP source is ASCII here) of the invoked method
-/// identifier on `line` for a call `symbol`. The method is the identifier after
-/// the last `::` or `->`; we locate its occurrence on the source line. `None`
-/// (→ caller keeps the label's own column) if the file/line/token isn't found.
-fn method_col(root: &Path, file: &str, line: u32, symbol: &str) -> Option<u32> {
-    let method = symbol
-        .rsplit("::")
-        .next()
-        .and_then(|s| s.rsplit("->").next())?;
-    if method.is_empty() {
-        return None;
-    }
-    let text = std::fs::read_to_string(root.join(file)).ok()?;
-    let src_line = text.lines().nth(line.saturating_sub(1) as usize)?;
-    src_line.find(method).map(|byte| byte as u32)
 }
 
 // ---------------------------------------------------------------------------
