@@ -12,7 +12,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-rusqlite.workspace = true
+rusqlite = { workspace = true, features = ["functions"] }
 tree-sitter = "0.26.11"
 memmap2 = "0.9.11"
 crossbeam-channel = "0.5.16"
@@ -23,6 +23,8 @@ tree-sitter-typescript = "0.23.2"
 tree-sitter-python = "0.25.0"
 tree-sitter-go = "0.25.0"
 streaming-iterator = "0.1.9"
+regex = "1"
+ctor = "0.2"
 
 [lints]
 workspace = true

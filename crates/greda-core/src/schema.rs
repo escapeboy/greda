@@ -10,7 +10,7 @@ use rusqlite::Connection;
 use crate::error::{Error, Result};
 
 /// Highest schema version this binary can produce.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 /// Forward-only migrations. Index `i` is the SQL that lifts the database from
 /// `user_version = i` to `user_version = i + 1`. Never edit a released entry;
@@ -59,6 +59,16 @@ const MIGRATIONS: &[&str] = &[
     -- (camelCase / snake_case / PascalCase aware) is registered by lane B; this
     -- v1 table uses the built-in tokenizer as a placeholder until then.
     CREATE VIRTUAL TABLE symbols_fts USING fts5(qname, file, tokenize = 'unicode61');
+    "#,
+    // V1 -> V2 : swap the unicode61 placeholder for the camelCase/snake_case/
+    // PascalCase-aware `greda_split` tokenizer (lane B). The tokenizer is
+    // registered process-globally by `query::tokenizer` at load time, so this
+    // migration succeeds on the normal `schema::open` path; see that module's
+    // coordinator wiring note. No rows are lost (v1 `symbols_fts` is empty until
+    // the streaming writer populates it).
+    r#"
+    DROP TABLE symbols_fts;
+    CREATE VIRTUAL TABLE symbols_fts USING fts5(qname, file, tokenize = 'greda_split');
     "#,
 ];
 
