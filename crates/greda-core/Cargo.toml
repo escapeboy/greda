@@ -12,8 +12,10 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-rusqlite.workspace = true
+rusqlite = { workspace = true, features = ["functions"] }
 tree-sitter = "0.26.11"
+regex = "1"
+ctor = "0.2"
 
 [lints]
 workspace = true
