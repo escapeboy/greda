@@ -20,3 +20,6 @@ Cargo.lock.orig
 .idea/
 .vscode/
 *.swp
+
+# Agent worktrees (claude-code)
+.claude/
