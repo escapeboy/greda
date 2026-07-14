@@ -14,6 +14,15 @@ thiserror.workspace = true
 tracing.workspace = true
 rusqlite.workspace = true
 tree-sitter = "0.26.11"
+memmap2 = "0.9.11"
+crossbeam-channel = "0.5.16"
+rayon = "1.12.0"
+string-interner = "0.20.0"
+tree-sitter-php = "0.24.2"
+tree-sitter-typescript = "0.23.2"
+tree-sitter-python = "0.25.0"
+tree-sitter-go = "0.25.0"
+streaming-iterator = "0.1.9"
 
 [lints]
 workspace = true
