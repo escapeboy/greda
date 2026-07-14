@@ -3,11 +3,14 @@
 //! S0 provides open + schema application + basic counts. The streaming
 //! bounded-channel writer (architecture.md) lands with lane A.
 
+use std::collections::HashMap;
 use std::path::Path;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, params};
+use string_interner::{DefaultSymbol, StringInterner, backend::StringBackend};
 
 use crate::error::Result;
+use crate::model::{EdgeType, GraphOp, NodeLabel, NodeRecord};
 use crate::schema;
 
 /// A handle to one project's graph database.
@@ -53,5 +56,181 @@ impl Store {
     /// Schema version of this database.
     pub fn schema_version(&self) -> Result<i64> {
         schema::user_version(&self.conn)
+    }
+}
+
+/// Streaming, batch-committing graph writer — the write half of the index
+/// pipeline (architecture.md `index`).
+///
+/// It is driven op-by-op off the bounded parse→write channel and **never**
+/// accumulates the node/edge stream: each [`GraphOp`] is inserted and dropped.
+/// The one piece of retained state is a symbol table (`qname` → row id) needed to
+/// wire edges by name; qnames are interned so its footprint is bounded by the
+/// count of *distinct symbols*, not by total nodes+edges (which edges dominate).
+/// RSS therefore stays flat with respect to corpus size — the S1 invariant.
+///
+/// A syntactic-tier edge may name an endpoint that has no definition node yet (an
+/// unresolved call target, a superclass in another file). Such endpoints get a
+/// located-nowhere **stub** node so the edge is preserved; when the real
+/// definition later arrives under the same qname, its row is upgraded in place.
+///
+/// The writer owns no connection: each method takes `&Connection`, so the caller
+/// (the pipeline's single writer thread) holds the `Store` and the writer stays
+/// `Send`.
+pub struct GraphWriter {
+    interner: StringInterner<StringBackend>,
+    ids: HashMap<DefaultSymbol, i64>,
+    pending: u64,
+    batch_size: u64,
+    in_txn: bool,
+}
+
+impl Default for GraphWriter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GraphWriter {
+    /// A fresh writer. `batch_size` is the number of ops per transaction.
+    pub fn new() -> Self {
+        Self {
+            interner: StringInterner::new(),
+            ids: HashMap::new(),
+            pending: 0,
+            batch_size: 2048,
+            in_txn: false,
+        }
+    }
+
+    /// Apply one graph op, inserting inside the current batch transaction.
+    pub fn apply(&mut self, conn: &Connection, op: &GraphOp) -> Result<()> {
+        self.ensure_txn(conn)?;
+        match op {
+            GraphOp::Node(rec) => {
+                self.upsert_node(conn, rec)?;
+            }
+            GraphOp::Edge(rec) => {
+                let src = self.resolve_or_stub(conn, &rec.src_qname, NodeLabel::Function)?;
+                let dst = self.resolve_or_stub(conn, &rec.dst_qname, stub_label(rec.edge_type))?;
+                let mut st = conn.prepare_cached(
+                    "INSERT OR IGNORE INTO edges(src, dst, edge_type, provenance, confidence)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                )?;
+                st.execute(params![
+                    src,
+                    dst,
+                    rec.edge_type.as_str(),
+                    rec.provenance.as_str(),
+                    rec.confidence,
+                ])?;
+            }
+        }
+        self.pending += 1;
+        if self.pending >= self.batch_size {
+            self.commit(conn)?;
+        }
+        Ok(())
+    }
+
+    /// Commit any open batch. Call once after the op stream ends.
+    pub fn finish(&mut self, conn: &Connection) -> Result<()> {
+        self.commit(conn)
+    }
+
+    fn ensure_txn(&mut self, conn: &Connection) -> Result<()> {
+        if !self.in_txn {
+            conn.execute_batch("BEGIN")?;
+            self.in_txn = true;
+        }
+        Ok(())
+    }
+
+    fn commit(&mut self, conn: &Connection) -> Result<()> {
+        if self.in_txn {
+            conn.execute_batch("COMMIT")?;
+            self.in_txn = false;
+        }
+        self.pending = 0;
+        Ok(())
+    }
+
+    /// Insert a definition node, or upgrade a previously stubbed row of the same
+    /// qname to its real label/location. Returns the row id.
+    fn upsert_node(&mut self, conn: &Connection, rec: &NodeRecord) -> Result<i64> {
+        let sym = self.interner.get_or_intern(&rec.qname);
+        if let Some(&id) = self.ids.get(&sym) {
+            // Upgrade a stub (empty file) once its real definition arrives.
+            conn.prepare_cached(
+                "UPDATE nodes SET label = ?1, file = ?2, start_line = ?3, end_line = ?4
+                 WHERE id = ?5 AND file = ''",
+            )?
+            .execute(params![
+                rec.label.as_str(),
+                rec.file,
+                rec.start_line,
+                rec.end_line,
+                id,
+            ])?;
+            return Ok(id);
+        }
+        conn.prepare_cached(
+            "INSERT OR IGNORE INTO nodes(qname, label, file, start_line, end_line, content_hash)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )?
+        .execute(params![
+            rec.qname,
+            rec.label.as_str(),
+            rec.file,
+            rec.start_line,
+            rec.end_line,
+            rec.content_hash,
+        ])?;
+        let id = if conn.changes() > 0 {
+            conn.last_insert_rowid()
+        } else {
+            conn.prepare_cached(
+                "SELECT id FROM nodes WHERE qname = ?1 AND file = ?2 AND start_line = ?3",
+            )?
+            .query_row(params![rec.qname, rec.file, rec.start_line], |r| r.get(0))?
+        };
+        self.ids.insert(sym, id);
+        Ok(id)
+    }
+
+    /// Resolve a qname to a row id, creating a located-nowhere stub node if no
+    /// definition has been written for it.
+    fn resolve_or_stub(&mut self, conn: &Connection, qname: &str, label: NodeLabel) -> Result<i64> {
+        let sym = self.interner.get_or_intern(qname);
+        if let Some(&id) = self.ids.get(&sym) {
+            return Ok(id);
+        }
+        conn.prepare_cached(
+            "INSERT OR IGNORE INTO nodes(qname, label, file, start_line, end_line)
+             VALUES (?1, ?2, '', 0, 0)",
+        )?
+        .execute(params![qname, label.as_str()])?;
+        let id = if conn.changes() > 0 {
+            conn.last_insert_rowid()
+        } else {
+            conn.prepare_cached(
+                "SELECT id FROM nodes WHERE qname = ?1 AND file = '' AND start_line = 0",
+            )?
+            .query_row(params![qname], |r| r.get(0))?
+        };
+        self.ids.insert(sym, id);
+        Ok(id)
+    }
+}
+
+/// The label to give a stub node standing in for an unresolved edge endpoint,
+/// inferred from what the edge relates.
+fn stub_label(edge_type: EdgeType) -> NodeLabel {
+    match edge_type {
+        EdgeType::Inherits => NodeLabel::Class,
+        EdgeType::Implements => NodeLabel::Interface,
+        EdgeType::Imports => NodeLabel::Module,
+        EdgeType::UsesType => NodeLabel::Type,
+        _ => NodeLabel::Function,
     }
 }
