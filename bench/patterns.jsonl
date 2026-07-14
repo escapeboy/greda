@@ -1,0 +1,18 @@
+# Fixture set of typed JSON query Patterns (greda_core::query::Pattern).
+# Used by the S2 totality gate and the S3 greda_query-grammar gate. Every line
+# must deserialize into a Pattern — the surface is TOTAL (ADR-0003), so a
+# schema-valid pattern is by construction executable with no parse-error path.
+# Covers: empty predicate (match-all), each direction, hop ranges, min_provenance,
+# regex match values, and every walk edge type the design's examples use.
+{"from":{},"return":["qname"],"limit":10}
+{"from":{"label":"Route","match":{"path":"~^/api/orders"}},"walk":[{"edge":"HANDLES","dir":"out"},{"edge":"CALLS","dir":"out","hops":"1..5","min_provenance":"lsp"}],"where":{"label":"Function","file":"~Repository"},"return":["qname","file","line","provenance"],"limit":50}
+{"from":{"label":"Class","match":{"qname":"Illuminate\\Cache\\CacheManager"}},"walk":[{"edge":"DEFINES_METHOD","dir":"out"}],"return":["qname","line"]}
+{"from":{"label":"Method","file":"~app/Services/"},"walk":[{"edge":"CALLS","dir":"in","hops":"1..3"}],"return":["qname","file","provenance"],"limit":25}
+{"from":{"label":"Interface"},"walk":[{"edge":"IMPLEMENTS","dir":"in"}],"return":["qname"]}
+{"from":{"label":"Function","match":{"qname":"~recalculate"}},"walk":[{"edge":"CALLS","dir":"out","hops":"1..10","min_provenance":"syntactic"}],"return":["qname","file","line"],"limit":100}
+{"from":{"label":"Route","match":{"method":"POST"}},"walk":[{"edge":"HANDLES","dir":"out"}],"return":["qname","file"]}
+{"from":{"label":"Class","file":"~app/Models/"},"walk":[{"edge":"INHERITS","dir":"out","hops":"1..4"}],"return":["qname","provenance"]}
+{"from":{"label":"Method"},"walk":[{"edge":"USES_TYPE","dir":"out"}],"where":{"label":"Class"},"return":["qname","file"],"limit":40}
+{"from":{"label":"File","file":"~routes/"},"walk":[{"edge":"CONTAINS_FILE","dir":"in"}],"return":["qname"]}
+{"from":{"label":"Function"},"walk":[{"edge":"TESTS","dir":"in","min_provenance":"lsp"}],"return":["qname","file","provenance"],"limit":30}
+{"from":{"match":{"qname":"~OrderService"}},"return":["qname","file","line","provenance"]}
