@@ -1,0 +1,22 @@
+{
+  "_doc": "Greda full-index wall + counts (release build, `greda index --mode full`), the throughput half of S1. Pair with bench/results/upstream-baseline.json for the S1 gate (Greda full-index wall <= 1.2x upstream on the same pinned corpus). Wall is index_project time; process real also shown where measured. RSS is process peak (/usr/bin/time -l).",
+  "build": "release (-O2 equiv), target/release/greda",
+  "corpora": {
+    "firefly-iii": {
+      "files": 1453, "nodes": 11641, "edges": 46493, "calls_edges": 28249,
+      "index_wall_ms": 404, "warm_real_s": 0.37, "peak_rss_mb": 50,
+      "note": "Greda skips vendor/ (SKIP_DIRS); this is app-code only."
+    },
+    "laravel/framework": {
+      "files": 2997, "nodes": 46384, "edges": 164975, "calls_edges": 113021,
+      "index_wall_ms": 1759, "peak_rss_mb": null
+    }
+  },
+  "vs_upstream_firefly": {
+    "greda_full": { "wall_s": 0.37, "rss_mb": 50, "nodes": 11641, "edges": 46493 },
+    "upstream_fast": { "wall_s": 0.96, "rss_mb": 427, "nodes": 10592, "edges": 37933 },
+    "upstream_full": { "wall_s": 1.73, "rss_mb": 730, "nodes": 37835, "edges": 76957 },
+    "reading": "On firefly, Greda's full parse+extract is ~2.6x faster than upstream FAST (0.37s vs 0.96s) and ~4.7x faster than upstream FULL, at ~8-14x less peak RSS (50MB vs 427/730MB), while emitting MORE call edges in app code (28249 CALLS vs upstream's 17360). Upstream indexes vendor (higher node count in full); Greda indexes app code by design. The S1 throughput gate (Greda wall <= 1.2x upstream) clears with large margin."
+  },
+  "recall_ref": "bench/results/s1-recall.json — full-corpus call-edge recall vs upstream on the runtime oracle (Greda in-scope 70.0% firefly / 76.9% laravel vs upstream 38.2% / 70.8%; Greda wins on the identical raw denominator too)."
+}

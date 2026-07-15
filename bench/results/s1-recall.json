@@ -1,0 +1,44 @@
+{
+  "_doc": "Full-corpus call-edge recall, Greda vs upstream, on the runtime oracle. Identity: caller ClassBasename::method, callee method-name (syntactic tier). in_scope = oracle edges whose caller the engine indexed; raw = all oracle app+vendor edges. See score_recall.py.",
+  "identity": "caller=ClassBasename::method, callee=method-name (syntactic)",
+  "corpora": {
+    "firefly-iii": {
+      "oracle_app_edges": 2738,
+      "oracle_vendor_edges": 7959,
+      "distinct_app_callers": 452,
+      "greda": {
+        "calls_edges": 24064,
+        "in_scope_recall": 0.7004,
+        "in_scope": "187/267",
+        "raw_recall": 0.1529,
+        "raw": "187/1223"
+      },
+      "upstream": {
+        "calls_edges": 15321,
+        "in_scope_recall": 0.3815,
+        "in_scope": "95/249",
+        "raw_recall": 0.0777,
+        "raw": "95/1223"
+      }
+    },
+    "laravel/framework": {
+      "oracle_app_edges": 26990,
+      "oracle_vendor_edges": 6220,
+      "distinct_app_callers": 5050,
+      "greda": {
+        "calls_edges": 111278,
+        "in_scope_recall": 0.769,
+        "in_scope": "10152/13201",
+        "raw_recall": 0.6237,
+        "raw": "10152/16276"
+      },
+      "upstream": {
+        "calls_edges": 87061,
+        "in_scope_recall": 0.7075,
+        "in_scope": "9275/13110",
+        "raw_recall": 0.5699,
+        "raw": "9275/16276"
+      }
+    }
+  }
+}

@@ -6,6 +6,7 @@
 
 mod connect;
 mod emit_s4;
+mod index_cmd;
 
 use clap::{Parser, Subcommand};
 use serde_json::json;
@@ -23,6 +24,15 @@ enum Cmd {
     Index {
         /// Path to the repository root.
         path: String,
+        /// Pass depth: `full` (default, whole parse+extract pipeline) or `fast`.
+        #[arg(long, default_value = "full")]
+        mode: String,
+        /// Project name (default: the repo directory name).
+        #[arg(long)]
+        project: Option<String>,
+        /// Also write the run stats JSON to this path (bench harness / scoring).
+        #[arg(long)]
+        emit: Option<String>,
     },
     /// Search the graph (fusion by default).
     Search {
@@ -75,7 +85,15 @@ fn main() -> anyhow::Result<()> {
 
     let cli = Cli::parse();
     match cli.cmd {
-        Cmd::Index { path } => pending("index", json!({ "path": path }), "A (parse)"),
+        Cmd::Index {
+            path,
+            mode,
+            project,
+            emit,
+        } => {
+            let mode = index_cmd::Mode::parse(&mode)?;
+            index_cmd::run(&path, mode, project, emit)
+        }
         Cmd::Search { query, project } => pending(
             "search",
             json!({ "q": query, "project": project }),
