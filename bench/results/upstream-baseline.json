@@ -1,0 +1,55 @@
+{
+  "_doc": "S-1 upstream baseline (build-plan). Upstream = DeusData/codebase-memory-mcp, the installed static binary (not a from-source build; see note). Measured on this dev machine, fast mode (call/usage resolution, no similarity/semantic edges — the closest analog to Greda's parse+extract). Reproduce: /usr/bin/time -l codebase-memory-mcp cli index_repository '{\"repo_path\":\"<corpus>\",\"mode\":\"fast\",\"name\":\"...\"}'.",
+  "upstream_version": "codebase-memory-mcp 0.9.0",
+  "build_provenance": "installed static binary at ~/.local/bin/codebase-memory-mcp (2026-07-14); NOT a pinned from-source build — build-plan asks for from-source at a pinned SHA, recorded here as a known deviation to reconcile.",
+  "mode": "fast",
+  "time_to_queryable_semantics": "Upstream's graph is queryable ONLY when the full index completes (single-shot). time_to_queryable == full_index_wall. This is the inverted metric Greda targets: Greda answers at t0 (first useful query) well before its full index completes.",
+  "corpora": {
+    "laravel/framework": {
+      "full_index_wall_s": 3.65,
+      "time_to_queryable_s": 3.65,
+      "peak_rss_bytes": 998408192,
+      "peak_rss_mb": 952,
+      "nodes": 41427,
+      "edges": 226459
+    },
+    "django": {
+      "full_index_wall_s": 3.86,
+      "time_to_queryable_s": 3.86,
+      "peak_rss_bytes": 1456766976,
+      "peak_rss_mb": 1389,
+      "nodes": 44584,
+      "edges": 302411
+    },
+    "symfony": {
+      "status": "not measured — corpus not yet cloned. Needed for S1's throughput row (laravel/django/symfony)."
+    }
+  },
+  "query_latency": {
+    "p50_ms_coldstart": 238,
+    "p99_ms_coldstart": 377,
+    "caveat": "CLI spawns a fresh process per call, so these are dominated by binary-load + db-open cold-start, NOT query time. A warm in-process (MCP session) measure would be far lower and is the fair comparison to Greda's in-process p99 (81us). Recorded honestly rather than as a false query-latency number."
+  },
+  "php_oracle_predictions": {
+    "set": "bench/php-callsites.jsonl (107/200 labelled sites)",
+    "result_file": "bench/results/s4-upstream.json",
+    "scoring": "class-basename::method identity (fair to both engines; see docs/blockers/s4.md)",
+    "overall_precision": 0.627,
+    "overall_recall": 0.299,
+    "vs_greda": "greda P0.57/R0.53 — greda's recall ~1.8x upstream; on direct_static greda P83/R83 vs upstream P38/R10.",
+    "note": "Both engines fail facade/eloquent (P0) — no static analyser crosses Laravel runtime indirection. Validates ADR-0004 (real>hybrid on resolvable strata + honest nulls)."
+  },
+  "token_cost": {
+    "tool_definitions": 14,
+    "note": "Upstream ships 14 MCP tool definitions (index_repository, search_graph, query_graph, trace_path, get_code_snippet, get_graph_schema, get_architecture, search_code, list_projects, delete_project, index_status, detect_changes, manage_adr, ingest_traces). Greda ships exactly 6 (mcp-surface.md). Precise per-session token cost not yet metered; the 14-vs-6 tool-surface ratio is the headline S9 claim."
+  },
+  "readme_sanity": {
+    "status": "PENDING — needs the upstream README's published index-time/RSS figures to confirm these land within ~20%. The numbers above are reproducible on this machine; README cross-check is the remaining S-1 gate criterion.",
+    "internal_consistency": "laravel 41k nodes/226k edges in 3.65s = ~62k edges/s; django 44k/302k in 3.86s = ~78k edges/s — consistent throughput across corpora, no anomaly suggesting a broken environment."
+  },
+  "greda_comparison_context": {
+    "greda_t0_laravel_ms": 1793,
+    "greda_t0_django_ms": 1984,
+    "reading": "Greda is queryable (first useful query) at ~1.8-2.0s while upstream is not queryable until ~3.7-3.9s (full index). Greda's incremental-queryable model is ~0.5x upstream's time-to-queryable — the inverted metric. Full parse+extract throughput comparison for the S1 gate (<=1.2x upstream) needs Greda's full-index wall (M1 emits it)."
+  }
+}
