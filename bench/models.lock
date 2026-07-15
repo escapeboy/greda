@@ -17,18 +17,24 @@
     "checkouts_dir": "/Users/katsarov/htdocs/greda-corpora-s5/",
     "laravel_app_primary": {
       "_doc": "Real Laravel applications — Eloquent models, controllers, jobs, events, service providers, domain services. Bug PRs written in USER/problem language. Mined labelless (POS_TITLE bug-title filter) because app repos label the ISSUE, not the fixing PR. Windows probed alive before pinning.",
-      "pixelfed/pixelfed":     { "checkout": "pixelfed-app",  "tag": "v0.12.5",          "sha": "9e34cfe9df56b24c64925de90a208ceacfc07ce0", "date": "2025-03-24", "mine_since": "2025-03-25", "mode": "labelless" },
-      "akaunting/akaunting":   { "checkout": "akaunting-app", "tag": "3.1.18",           "sha": "62315c98b5f8f47bb4abc8f26a07775c6be476f1", "date": "2025-04-29", "mine_since": "2025-04-30", "mode": "labelless", "note": "has a real 'Bug' label (on issues); labelless title-mode catches the superset" },
-      "monicahq/monica":       { "checkout": "monica-app",    "tag": "v5.0.0-beta.5",    "sha": "0c9a7dd1405f71fc46ea97f87b6c4ae67a423df3", "date": "2025-04-21", "mine_since": "2025-04-22", "mode": "labelless", "note": "EARLIER pin than the dropped 2025-08-30 one — its alive window is 2025-06..08 (dead after 2025-09)" },
-      "koel/koel":             { "checkout": "koel-app",      "tag": "v7.2.2",           "sha": "fa765a0b0ab0a6f7fa0f2270fdbe3ecb6724d820", "date": "2025-03-17", "mine_since": "2025-03-18", "mode": "labelless", "note": "hyperactive tracker but PHP-thin (API backend + Vue SPA) — most fixes are frontend, low app-code yield" }
+      "_breadth_ruling": "2026-07-15 referee: no single corpus may exceed 35% of the app tier — 2 apps at 28 each is the same single-repo collapse as symfony-only. Widened to 7 real Laravel apps of varied style (social, music, accounting, CRM, e-commerce, asset-mgmt, personal-finance) so the app-semantic claim generalizes across app conventions, not fits one. Breadth > depth: thin 5-each corpora are fine.",
+      "pixelfed/pixelfed":     { "checkout": "pixelfed-app",  "tag": "v0.12.5",          "sha": "9e34cfe9df56b24c64925de90a208ceacfc07ce0", "date": "2025-03-24", "mine_since": "2025-03-25", "mode": "labelless", "style": "federated social" },
+      "koel/koel":             { "checkout": "koel-app",      "tag": "v7.2.2",           "sha": "fa765a0b0ab0a6f7fa0f2270fdbe3ecb6724d820", "date": "2025-03-17", "mine_since": "2025-03-18", "mode": "labelless", "style": "music streaming", "note": "Vue-SPA + Laravel-API — frontend-audited (audit-koel-frontend.md): kept only PHP-backend targets w/ PHP-level symptoms, dropped 2 view-mode-preference (frontend) candidates" },
+      "grokability/snipe-it":  { "checkout": "snipeit-app",   "tag": "v8.0.4",           "sha": "91f3e07b8333", "date": "2025-03-05", "mine_since": "2025-03-06", "mode": "labelless", "style": "asset management", "note": "repo renamed snipe/snipe-it -> grokability/snipe-it (the rename 422'd the old repo: search qualifier)" },
+      "bagisto/bagisto":       { "checkout": "bagisto-app",   "tag": "v2.2.5",           "sha": "6a4961dcebe7", "date": "2025-03-28", "mine_since": "2025-03-29", "mode": "labelless", "style": "e-commerce" },
+      "firefly-iii/firefly-iii": { "checkout": "firefly-app", "tag": "v6.2.10",         "sha": "3bf1c0075e51", "date": "2025-03-22", "mine_since": "2025-03-23", "mode": "labelless", "style": "personal finance", "note": "EARLIER pin than the dropped v6.4.8 — v6.2.10 has an alive labelless window (659 merged since 2025-06); the v6.4.8 attempt failed on labelled-only mining, not a dead repo" },
+      "akaunting/akaunting":   { "checkout": "akaunting-app", "tag": "3.1.18",           "sha": "62315c98b5f8f47bb4abc8f26a07775c6be476f1", "date": "2025-04-29", "mine_since": "2025-04-30", "mode": "labelless", "style": "accounting", "note": "has a real 'Bug' label (on issues); labelless title-mode catches the superset" },
+      "monicahq/monica":       { "checkout": "monica-app",    "tag": "v5.0.0-beta.5",    "sha": "0c9a7dd1405f71fc46ea97f87b6c4ae67a423df3", "date": "2025-04-21", "mine_since": "2025-04-22", "mode": "labelless", "style": "personal CRM", "note": "EARLIER pin than the dropped 2025-08-30 one — its alive window is 2025-06..08 (dead after 2025-09)" }
     },
     "framework_secondary": {
-      "_doc": "PHP framework code — kept as a secondary data point, NOT the headline. Framework-maintainer bug PRs are expert-language.",
+      "_doc": "PHP framework code — kept as a secondary data point, NOT the headline. Framework-maintainer bug PRs are expert-language. Reported by-corpus-type; the S5 headline is the LARAVEL-APP semantic stratum.",
       "symfony/symfony": { "checkout": "symfony", "tag": "v7.2.0", "sha": "fd9802a48e0e275bf5cfc1af3dca6f8295d4f754", "mine_since": "2025-11-15", "bug_label": "Bug" }
     },
     "dropped": {
-      "firefly-iii/firefly-iii@v6.4.8": "bot-heavy tracker, no usable bug label (only 'needs-moar-debug', 0 merged) — 1 candidate; not worth a tier",
-      "monicahq/monica@2025-08-30": "post-pin window dead (0 merged PRs after 2025-09) — superseded by the earlier v5.0.0-beta.5 pin above"
+      "firefly-iii/firefly-iii@v6.4.8": "superseded by the earlier v6.2.10 pin above (labelless mode + earlier live window works; the v6.4.8 miss was labelled-only mode, not a dead repo)",
+      "monicahq/monica@2025-08-30": "post-pin window dead (0 merged PRs after 2025-09) — superseded by the earlier v5.0.0-beta.5 pin above",
+      "cachethq/cachet": "near-dormant (5 merged PRs since 2025-09) — thin/dead window",
+      "invoiceninja/invoiceninja": "alive window but does not cut GitHub releases in the pin era — deferred to avoid an unpinned checkout; 7 apps already give the needed breadth"
     }
   },
   "ane_spike_tooling": {
