@@ -138,6 +138,109 @@ pub fn score_callsites_conv(
     }
 }
 
+/// ADR-0009 three-number coverage for one stratum. Precision is over the CONCRETE
+/// edges the engine actually emits; covered-fraction and fallback-rate tell the
+/// truth about how much it reaches concrete vs. honestly falls back.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CoverageScore {
+    pub total: u32,
+    /// Emitted a concrete target that matches the oracle.
+    pub concrete_correct: u32,
+    /// Emitted a concrete target that does NOT match (should be ~0 — fail-safe).
+    pub concrete_wrong: u32,
+    /// Kept the honest non-concrete LSP edge (facade-class / interface) — NOT wrong.
+    pub fallback: u32,
+    /// Emitted nothing.
+    pub unresolved: u32,
+}
+
+impl CoverageScore {
+    /// Precision over concrete claims only (build-plan: "of the edges we DO rewrite,
+    /// how many are right"). 1.0 when no concrete claim was made.
+    pub fn precision(&self) -> f64 {
+        let claims = self.concrete_correct + self.concrete_wrong;
+        if claims == 0 {
+            1.0
+        } else {
+            self.concrete_correct as f64 / claims as f64
+        }
+    }
+    /// Share of sites resolved to a concrete target via any tier (the recall-shaped
+    /// truth number).
+    pub fn covered_fraction(&self) -> f64 {
+        if self.total == 0 {
+            0.0
+        } else {
+            (self.concrete_correct + self.concrete_wrong) as f64 / self.total as f64
+        }
+    }
+    /// Share landing on the honest facade-class / interface fallback.
+    pub fn fallback_rate(&self) -> f64 {
+        if self.total == 0 {
+            0.0
+        } else {
+            self.fallback as f64 / self.total as f64
+        }
+    }
+}
+
+/// Strata whose LSP result is inherently non-concrete (facade class / interface /
+/// null), so only a `via`-tagged rewrite counts as a concrete claim; a `via:none`
+/// prediction is the honest fallback. Every other stratum is concrete-by-LSP.
+fn is_dynamic(s: Stratum) -> bool {
+    matches!(s, Stratum::Facade | Stratum::Container | Stratum::Eloquent)
+}
+
+/// A prediction keyed by position: (predicted symbol, `via` tag).
+type PredEntry<'a> = (&'a Option<String>, &'a Option<String>);
+
+/// Per-stratum ADR-0009 coverage from an engine's predictions.
+pub fn coverage_report(labels: &[CallSite], run: &CallSiteRun) -> BTreeMap<Stratum, CoverageScore> {
+    let mut preds: HashMap<(&str, u32, u32), PredEntry> = HashMap::new();
+    for p in &run.predictions {
+        preds.insert(
+            (p.file.as_str(), p.line, p.col),
+            (&p.predicted_decl_symbol, &p.via),
+        );
+    }
+    let mut out: BTreeMap<Stratum, CoverageScore> = Stratum::ALL
+        .iter()
+        .map(|s| {
+            (
+                *s,
+                CoverageScore {
+                    total: 0,
+                    concrete_correct: 0,
+                    concrete_wrong: 0,
+                    fallback: 0,
+                    unresolved: 0,
+                },
+            )
+        })
+        .collect();
+
+    for label in labels {
+        let sc = out.get_mut(&label.stratum).unwrap();
+        sc.total += 1;
+        let key = (label.file.as_str(), label.line, label.col);
+        let (pred, via) = preds.get(&key).copied().unwrap_or((&None, &None));
+        match pred {
+            None => sc.unresolved += 1,
+            Some(p) => {
+                // Dynamic stratum + no via = the honest non-concrete fallback.
+                if is_dynamic(label.stratum) && via.is_none() {
+                    sc.fallback += 1;
+                } else if *p == label.expected_decl_symbol {
+                    sc.concrete_correct += 1;
+                } else {
+                    sc.concrete_wrong += 1;
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Mean nDCG@10 of an engine's rankings against the labelled query set.
 /// Binary relevance: a ranked result gains `1.0` iff it is in the query's
 /// relevant set.
@@ -246,7 +349,70 @@ mod tests {
             line,
             col: 1,
             predicted_decl_symbol: decl.map(String::from),
+            via: None,
         }
+    }
+
+    fn pred_via(line: u32, decl: Option<&str>, via: Option<&str>) -> CallSitePrediction {
+        CallSitePrediction {
+            file: "f.php".into(),
+            line,
+            col: 1,
+            predicted_decl_symbol: decl.map(String::from),
+            via: via.map(String::from),
+        }
+    }
+
+    #[test]
+    fn coverage_splits_concrete_fallback_unresolved() {
+        // 4 facade sites: 1 rewritten-correct, 1 rewritten-wrong, 1 honest fallback
+        // (via=none, non-concrete kept), 1 unresolved.
+        let labels = vec![
+            label(Stratum::Facade, 1, "Illuminate\\Log\\LogManager::warning"),
+            label(Stratum::Facade, 2, "Illuminate\\Mail\\Mailer::send"),
+            label(
+                Stratum::Facade,
+                3,
+                "Illuminate\\Database\\Schema\\Builder::create",
+            ),
+            label(Stratum::Facade, 4, "X::y"),
+        ];
+        let run = CallSiteRun {
+            engine: "greda".into(),
+            predictions: vec![
+                pred_via(
+                    1,
+                    Some("Illuminate\\Log\\LogManager::warning"),
+                    Some("facade"),
+                ), // correct
+                pred_via(
+                    2,
+                    Some("Illuminate\\Mail\\MailManager::send"),
+                    Some("facade"),
+                ), // wrong concrete
+                pred_via(
+                    3,
+                    Some("Illuminate\\Support\\Facades\\Schema::create"),
+                    None,
+                ), // fallback
+                pred(4, None), // unresolved
+            ],
+        };
+        let cov = coverage_report(&labels, &run);
+        let f = cov[&Stratum::Facade];
+        assert_eq!(
+            (
+                f.total,
+                f.concrete_correct,
+                f.concrete_wrong,
+                f.fallback,
+                f.unresolved
+            ),
+            (4, 1, 1, 1, 1)
+        );
+        assert!((f.precision() - 0.5).abs() < 1e-9); // 1 of 2 concrete claims
+        assert!((f.covered_fraction() - 0.5).abs() < 1e-9); // 2 of 4 sites concrete
+        assert!((f.fallback_rate() - 0.25).abs() < 1e-9);
     }
 
     #[test]

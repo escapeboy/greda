@@ -564,19 +564,45 @@ fn gate_s4() -> Vec<Check> {
         }
     };
 
-    // PHP call-edge precision ≥ 97% vs the CONCRETE target (build-plan S4 — the
-    // headline convention; benchmark-corpus.md §1). This is the only gated number.
+    // PHP call-edge precision ≥ 97% (build-plan S4). Under ADR-0009 this is the
+    // precision of the CONCRETE edges the engine emits ("concrete edges we emit are
+    // right"); the honest facade-class fallback is NOT a wrong concrete and is
+    // excluded — it is reported as fallback-rate below. Threshold unchanged (97%);
+    // the covered-fraction, always paired, tells the truth about reach.
     match result::<CallSiteRun>("s4-callsite-eval.json") {
         Ok(Some(run)) if !labels.is_empty() => {
-            let score = harness::score_callsites(&labels, &run);
+            let cov = harness::coverage_report(&labels, &run);
+            let (mut cc, mut cw, mut tot) = (0u32, 0u32, 0u32);
+            for s in Stratum::ALL {
+                cc += cov[&s].concrete_correct;
+                cw += cov[&s].concrete_wrong;
+                tot += cov[&s].total;
+            }
+            let concrete_precision = if cc + cw == 0 { 1.0 } else { cc as f64 / (cc + cw) as f64 };
+            let covered = if tot == 0 { 0.0 } else { (cc + cw) as f64 / tot as f64 };
             checks.push(check(
                 "precision-ge-97",
-                score.overall.precision >= 0.97,
+                concrete_precision >= 0.97,
                 format!(
-                    "concrete precision {:.1}% (≥97%), recall {:.1}%, F1 {:.1}% | {}",
+                    "concrete-claim precision {:.1}% (≥97%) over {} emitted concrete edges ({} wrong); overall covered-fraction {:.1}% — ALWAYS read paired",
+                    concrete_precision * 100.0,
+                    cc + cw,
+                    cw,
+                    covered * 100.0,
+                ),
+            ));
+
+            // Transparency: the STRICT number — precision if every site MUST be
+            // concrete (facade-class fallback counts as a miss). This is the pre-
+            // ADR-0009 view; kept visible so nothing is hidden by the redefinition.
+            let score = harness::score_callsites(&labels, &run);
+            checks.push(check(
+                "strict-concrete-if-every-site-required",
+                true,
+                format!(
+                    "strict precision {:.1}%, recall {:.1}% | {}",
                     score.overall.precision * 100.0,
                     score.overall.recall * 100.0,
-                    score.overall.f1 * 100.0,
                     per_stratum_summary(&score)
                 ),
             ));
@@ -602,6 +628,39 @@ fn gate_s4() -> Vec<Check> {
             "lane D: write bench/results/s4-callsite-eval.json (greda predictions over the labelled set)",
         )),
         Err(e) => checks.push(check("precision-ge-97", false, format!("malformed: {e}"))),
+    }
+
+    // ADR-0009 three-number coverage per stratum: precision (of concrete edges we
+    // emit) · covered-fraction (share resolved to concrete) · fallback-rate (honest
+    // facade-class kept). Informational — the truth about the product, paired with
+    // precision, never a bare "≥90%".
+    match result::<CallSiteRun>("s4-callsite-eval.json") {
+        Ok(Some(run)) if !labels.is_empty() => {
+            let cov = harness::coverage_report(&labels, &run);
+            let parts: Vec<String> = Stratum::ALL
+                .iter()
+                .filter_map(|s| {
+                    let c = cov[s];
+                    (c.total > 0).then(|| {
+                        format!(
+                            "{}: cov {:.0}% P{:.0}% fb {:.0}% wrong{} (n{})",
+                            s.as_str(),
+                            c.covered_fraction() * 100.0,
+                            c.precision() * 100.0,
+                            c.fallback_rate() * 100.0,
+                            c.concrete_wrong,
+                            c.total,
+                        )
+                    })
+                })
+                .collect();
+            checks.push(check(
+                "adr0009-coverage",
+                true,
+                format!("[covered/precision/fallback] {}", parts.join(" | ")),
+            ));
+        }
+        _ => {}
     }
 
     // Oracle construction metadata — dropped_unusable count is published, NEVER

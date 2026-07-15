@@ -21,9 +21,11 @@ use greda_core::model::EdgeRecord;
 
 pub mod client;
 pub mod jsonrpc;
+pub mod laravel;
 pub mod pool;
 pub mod resolver;
 
+pub use laravel::{LaravelMaps, Via};
 pub use pool::LspPool;
 pub use resolver::LspResolver;
 

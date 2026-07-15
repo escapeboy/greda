@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use greda_core::model::Provenance;
-use greda_semantics::{LspResolver, NodeRef, Resolver};
+use greda_semantics::{LaravelMaps, LspResolver, NodeRef, Resolver};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -33,6 +33,12 @@ struct Prediction {
     line: u32,
     col: u32,
     predicted_decl_symbol: Option<String>,
+    /// The ADR-0009 tier that produced a CONCRETE rewrite (`facade`/`container`/
+    /// `eloquent`), or `None` when the prediction is the honest LSP fallback
+    /// (facade-class / interface) or unresolved. Lets the referee split
+    /// covered-fraction from fallback-rate.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    via: Option<String>,
 }
 
 fn repo_root() -> PathBuf {
@@ -107,6 +113,12 @@ pub fn run() -> Result<()> {
             group.len()
         );
         let resolver = LspResolver::new(croot.clone());
+        // ADR-0009: parse the app's Laravel DI wiring once per corpus for the
+        // post-LSP concrete rewrite. Independent of the runtime oracle (parsed
+        // from source), so the referee boundary holds.
+        let maps = LaravelMaps::build(&croot);
+        let (nc, nf, nm) = maps.stats();
+        eprintln!("  laravel maps: {nc} container bindings, {nf} facades, {nm} models");
         for s in group {
             // Probe the invoked-method token, not the receiver (see method_col).
             let col = method_col(&croot, &s.file, s.line, &s.symbol).unwrap_or(s.col);
@@ -118,17 +130,24 @@ pub fn run() -> Result<()> {
                 start_col: col,
                 content_hash: None,
             };
-            // Only a real lsp-tier edge is a prediction; heuristic → unresolved.
-            let predicted = resolver
+            // Only a real lsp-tier edge counts as the LSP result; heuristic → none.
+            let lsp_dst = resolver
                 .resolve(&node)
                 .into_iter()
                 .find(|e| e.provenance == Provenance::Lsp)
                 .map(|e| e.dst_qname);
+            // Post-LSP rewrite to the concrete (tagged via), else honest fallback to
+            // the LSP facade-class/interface edge — never a guessed concrete.
+            let (predicted, via) = match maps.rewrite(&s.symbol, lsp_dst.as_deref()) {
+                Some((concrete, v)) => (Some(concrete), Some(v.as_str().to_string())),
+                None => (lsp_dst, None),
+            };
             predictions.push(Prediction {
                 file: s.file.clone(),
                 line: s.line,
                 col: s.col,
                 predicted_decl_symbol: predicted,
+                via,
             });
         }
     }

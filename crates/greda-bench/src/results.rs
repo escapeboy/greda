@@ -65,6 +65,11 @@ pub struct CallSitePrediction {
     /// The declaration the engine resolved the call to; `None` = no resolution.
     #[serde(default)]
     pub predicted_decl_symbol: Option<String>,
+    /// ADR-0009 rewrite tier that produced a CONCRETE target (`facade`/`container`/
+    /// `eloquent`); `None` = the honest LSP fallback (facade-class/interface) or
+    /// unresolved. Splits covered-fraction from fallback-rate in the S4 report.
+    #[serde(default)]
+    pub via: Option<String>,
 }
 
 /// S4 — an engine's predictions over the labelled call-site set.
