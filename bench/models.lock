@@ -1,0 +1,22 @@
+{
+  "_doc": "S5 encoder + ANE-spike model/tooling provenance (ADR-0008). Models live OUTSIDE the repo (never bundled — ADR-0005) at /Users/katsarov/htdocs/greda-models/. Not committed; recorded here for reproducibility.",
+  "encoder": {
+    "model": "jinaai/jina-embeddings-v2-base-code",
+    "params": "161M",
+    "dim": 768,
+    "note": "matches EMBED_DIM / symbol_vec schema — no migration",
+    "onnx_fp16": "/Users/katsarov/htdocs/greda-models/jina/onnx/model_fp16.onnx",
+    "onnx_fp16_bytes": 321072580,
+    "tokenizer": "/Users/katsarov/htdocs/greda-models/jina/tokenizer.json",
+    "downloaded": "2026-07-15 via huggingface-cli",
+    "used_by": "OrtEncoder (ort + CoreML-EP) — the S5 gate path"
+  },
+  "ane_spike_tooling": {
+    "venv": "/Users/katsarov/htdocs/greda-models/ane-venv",
+    "coremltools": "9.0",
+    "torch": "2.13.0",
+    "transformers": "5.13.1",
+    "xctrace": "/Applications/Xcode.app/Contents/Developer/usr/bin/xctrace (present — CLI ANE profiling feasible)",
+    "note": "PARALLEL, non-blocking (ADR-0008). S5 gates on the ort path; ANE residency is a backend/throughput question verified separately in xctrace, not MLComputeUnits.all."
+  }
+}
