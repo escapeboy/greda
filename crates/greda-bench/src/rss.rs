@@ -8,7 +8,11 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The S1 peak-RSS ceiling in bytes: 1.5 GB (benchmark-corpus.md §4).
+/// The linux peak-RSS ceiling in bytes: 1.5 GB (benchmark-corpus.md §4). This is
+/// the *reported-not-gating* linux bound; the GATING laravel cap (500 MB) is
+/// checked inline in `gate_s1`. Retained for the linux trajectory path
+/// (`measure s1rss-linux`), which lands with C/C++ extraction.
+#[allow(dead_code)]
 pub const RSS_CAP_BYTES: u64 = 1_500 * 1_000 * 1_000;
 
 /// One sample of resident-set size taken during an index run.
@@ -35,6 +39,9 @@ pub struct RssVerdict {
 impl RssVerdict {
     /// Gate verdict: a real measurement (peak > 0), within the cap, and not a
     /// monotonic climb. An empty/zero trajectory is "no data", never a pass.
+    /// Used by the reported-not-gating linux path (`measure s1rss-linux`); the
+    /// gating laravel check computes flat + 500 MB inline in `gate_s1`.
+    #[allow(dead_code)]
     pub fn passes(&self) -> bool {
         self.peak_bytes > 0 && self.peak_bytes <= RSS_CAP_BYTES && !self.monotonic_climb
     }

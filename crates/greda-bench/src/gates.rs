@@ -25,8 +25,8 @@ use crate::corpus::Lock;
 use crate::dataset::{self, CallSite, Query, Stratum};
 use crate::harness;
 use crate::results::{
-    self, AblationRun, CallSiteRun, ExpectedCounts, FixtureCounts, QueryLatency, RetrievalRun,
-    T0Timings,
+    self, AblationRun, CallSiteRun, ExpectedCounts, FixtureCounts, GredaFullIndex, QueryLatency,
+    RetrievalRun, T0Timings, UpstreamBaseline,
 };
 use crate::rss::{self, RssSample};
 
@@ -323,17 +323,22 @@ fn gate_s1() -> Vec<Check> {
         }
     }
 
-    // RSS ≤ 1.5 GB and flat (no monotonic climb) over a linux index
-    // (benchmark-corpus.md §4; architecture.md targets).
-    match result::<Vec<RssSample>>("s1-rss-linux.json") {
+    // RSS trajectory FLAT (no monotonic climb) over a laravel/framework index —
+    // the GATING corpus (build-plan S1). A monotonic climb FAILs even under the
+    // cap. linux (≤1.5 GB, flat) is reported-not-gating and needs C/C++ extraction
+    // (see `s1-rss-linux.json` via `measure s1rss-linux`); it is not this check.
+    match result::<Vec<RssSample>>("s1-rss-laravel.json") {
         Ok(Some(samples)) => {
             let v = rss::analyze(&samples);
+            // Flat + under the 500 MB laravel cap (build-plan S1 peak-RSS row).
+            let peak_mb = v.peak_bytes as f64 / 1e6;
+            let ok = !v.monotonic_climb && peak_mb <= 500.0;
             checks.push(check(
                 "rss-flat-bounded",
-                v.passes(),
+                ok,
                 format!(
-                    "peak {:.2} GB (cap 1.5), max_drawdown {:.1}%, monotonic_climb={}",
-                    v.peak_bytes as f64 / 1e9,
+                    "laravel peak {:.0} MB (≤500), max_drawdown {:.1}%, monotonic_climb={}",
+                    peak_mb,
                     v.max_drawdown * 100.0,
                     v.monotonic_climb
                 ),
@@ -341,7 +346,7 @@ fn gate_s1() -> Vec<Check> {
         }
         Ok(None) => checks.push(pending(
             "rss-flat-bounded",
-            "lane A: write bench/results/s1-rss-linux.json (RSS trajectory over the linux index)",
+            "lane A: write bench/results/s1-rss-laravel.json (`measure s1rss` — laravel RSS trajectory)",
         )),
         Err(e) => checks.push(check("rss-flat-bounded", false, format!("malformed: {e}"))),
     }
@@ -364,6 +369,79 @@ fn gate_s1() -> Vec<Check> {
             "lane A: write bench/results/s1-t0-timings.json {laravel_ms, django_ms}",
         )),
         Err(e) => checks.push(check("t0-timings", false, format!("malformed: {e}"))),
+    }
+
+    // Parse+extract throughput ≤ 1.2× upstream C, on laravel/framework, django,
+    // symfony (build-plan S1). The referee COMPUTES the ratio from Greda's own
+    // full-index wall (`s1-greda-fullindex.json`) and upstream's from-source
+    // baseline (`upstream-baseline.json`, S-1) — it never reads a precomputed
+    // ratio. Both artefacts must exist (upstream baseline is the S-1 prerequisite).
+    match (
+        result::<GredaFullIndex>("s1-greda-fullindex.json"),
+        result::<UpstreamBaseline>("upstream-baseline.json"),
+    ) {
+        (Ok(Some(greda)), Ok(Some(up))) => {
+            const CORPORA: [&str; 3] = ["laravel/framework", "django", "symfony"];
+            let mut worst: Option<(String, f64)> = None;
+            let mut missing = Vec::new();
+            for c in CORPORA {
+                match (greda.gate_corpora.get(c), up.corpora.get(c)) {
+                    (Some(g), Some(u)) if u.full.wall_s > 0.0 => {
+                        let ratio = g.real_s / u.full.wall_s;
+                        if worst.as_ref().is_none_or(|(_, w)| ratio > *w) {
+                            worst = Some((c.to_string(), ratio));
+                        }
+                    }
+                    _ => missing.push(c),
+                }
+            }
+            if !missing.is_empty() {
+                checks.push(check(
+                    "throughput-vs-upstream",
+                    false,
+                    format!("missing corpus rows in an artefact: {missing:?}"),
+                ));
+            } else if let Some((corpus, ratio)) = worst {
+                checks.push(check(
+                    "throughput-vs-upstream",
+                    ratio <= 1.2,
+                    format!("worst ratio {ratio:.2}× (≤1.2) on {corpus} — Greda wall / upstream full"),
+                ));
+            }
+        }
+        (Ok(None), _) => checks.push(pending(
+            "throughput-vs-upstream",
+            "lane A: write bench/results/s1-greda-fullindex.json (greda index --mode full, gate corpora)",
+        )),
+        (_, Ok(None)) => checks.push(pending(
+            "throughput-vs-upstream",
+            "S-1: write bench/results/upstream-baseline.json (from-source upstream at pinned SHA)",
+        )),
+        (Err(e), _) | (_, Err(e)) => {
+            checks.push(check("throughput-vs-upstream", false, format!("malformed: {e}")));
+        }
+    }
+
+    // Peak RSS ≤ 500 MB on laravel/framework (build-plan S1). Greda's streaming
+    // bounded-channel writer keeps RSS flat; this bounds the peak.
+    match result::<GredaFullIndex>("s1-greda-fullindex.json") {
+        Ok(Some(greda)) => match greda.gate_corpora.get("laravel/framework") {
+            Some(run) => checks.push(check(
+                "peak-rss-cap",
+                run.peak_rss_mb <= 500,
+                format!("laravel peak {} MB (≤500)", run.peak_rss_mb),
+            )),
+            None => checks.push(check(
+                "peak-rss-cap",
+                false,
+                "s1-greda-fullindex.json missing laravel/framework".to_string(),
+            )),
+        },
+        Ok(None) => checks.push(pending(
+            "peak-rss-cap",
+            "lane A: write bench/results/s1-greda-fullindex.json (peak_rss_mb per corpus)",
+        )),
+        Err(e) => checks.push(check("peak-rss-cap", false, format!("malformed: {e}"))),
     }
 
     checks

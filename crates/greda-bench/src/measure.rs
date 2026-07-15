@@ -52,18 +52,26 @@ fn write_artefact(name: &str, value: &Value) -> Result<()> {
 pub fn run(target: &str) -> Result<()> {
     match target.to_ascii_lowercase().as_str() {
         "s1" => s1(),
-        "s1rss" => s1_rss(),
+        // The GATING RSS-flat trajectory is laravel/framework (build-plan S1);
+        // linux is reported-not-gating (and needs C/C++ extraction, not yet built).
+        "s1rss" => rss_trajectory("laravel-framework", "s1-rss-laravel.json"),
+        "s1rss-linux" => rss_trajectory("linux", "s1-rss-linux.json"),
         "s2" => s2(),
         "s3" => s3(),
         "all" => {
             s1()?;
+            rss_trajectory("laravel-framework", "s1-rss-laravel.json")?;
             s2()?;
             s3()
         }
         // NOTE: S4 predictions are produced by the ENGINE (`greda emit-s4`), not
         // the referee — greda-bench must not drive greda's resolver (M0 boundary).
         // `gate S4` here only SCORES the engine's artefact against the oracle.
-        other => anyhow::bail!("unknown measure target `{other}` (expected s1|s1rss|s2|s3|all)"),
+        other => {
+            anyhow::bail!(
+                "unknown measure target `{other}` (expected s1|s1rss|s1rss-linux|s2|s3|all)"
+            )
+        }
     }
 }
 
@@ -90,18 +98,19 @@ fn s1() -> Result<()> {
     pin_expected_fixture(lar_nodes, lar_edges)
 }
 
-/// RSS trajectory over a full linux-kernel index. Samples process RSS on a
-/// background thread while the streaming pipeline runs; the referee checks the
-/// series is peak ≤ 1.5 GB and not a monotonic climb (benchmark-corpus.md §4).
-fn s1_rss() -> Result<()> {
+/// RSS trajectory over a full index of `dir`, written to `out_name`. Samples
+/// process RSS on a background thread while the streaming pipeline runs; the
+/// referee checks the series is not a monotonic climb (benchmark-corpus.md §4).
+/// laravel/framework is the GATING corpus (build-plan S1); linux is reported.
+fn rss_trajectory(dir: &str, out_name: &str) -> Result<()> {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
 
-    println!("measure S1 (RSS trajectory over linux):");
-    let root = corpus_root("linux");
+    println!("measure S1 (RSS trajectory over {dir}):");
+    let root = corpus_root(dir);
     if !root.exists() {
         anyhow::bail!(
-            "linux corpus missing at {} — run `cargo run -p greda-bench -- corpus fetch linux`",
+            "{dir} corpus missing at {} — run `cargo run -p greda-bench -- corpus fetch {dir}`",
             root.display()
         );
     }
@@ -133,7 +142,7 @@ fn s1_rss() -> Result<()> {
     stop.store(true, Ordering::Relaxed);
     let _ = sampler.join();
     eprintln!(
-        "  linux: {} files, {} nodes, {} edges in {} ms",
+        "  {dir}: {} files, {} nodes, {} edges in {} ms",
         stats.files,
         stats.nodes,
         stats.edges,
@@ -141,7 +150,7 @@ fn s1_rss() -> Result<()> {
     );
 
     let series = std::mem::take(&mut *samples.lock().unwrap());
-    write_artefact("s1-rss-linux.json", &Value::Array(series))
+    write_artefact(out_name, &Value::Array(series))
 }
 
 /// Resident set size in KB for `pid` via `ps` (portable across macOS/Linux).

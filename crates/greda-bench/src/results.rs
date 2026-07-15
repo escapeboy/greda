@@ -49,6 +49,42 @@ pub struct T0Timings {
     pub django_ms: u64,
 }
 
+/// S1 — Greda's full-index wall + peak RSS per gate corpus (`greda index
+/// --mode full`, release). The referee joins this against [`UpstreamBaseline`]
+/// and computes the throughput ratio itself (never trusts a precomputed one).
+#[derive(Debug, Clone, Deserialize)]
+pub struct GredaFullIndex {
+    pub gate_corpora: std::collections::BTreeMap<String, GredaCorpusRun>,
+}
+
+/// One Greda full-index run.
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct GredaCorpusRun {
+    /// Process wall in seconds (the figure comparable to upstream's `/usr/bin/time`).
+    pub real_s: f64,
+    pub peak_rss_mb: u64,
+}
+
+/// S-1 — upstream's from-source baseline (`bench/results/upstream-baseline.json`).
+/// Only the fields the S1 gate needs are modelled; unknown fields are ignored.
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpstreamBaseline {
+    pub corpora: std::collections::BTreeMap<String, UpstreamCorpus>,
+}
+
+/// One upstream corpus entry; the S1 throughput gate uses `full` (same edge-pass
+/// scope as Greda's full index).
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct UpstreamCorpus {
+    pub full: UpstreamModeRun,
+}
+
+/// One upstream index run (a mode).
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct UpstreamModeRun {
+    pub wall_s: f64,
+}
+
 /// S2 — query latencies in microseconds (architecture.md performance targets).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueryLatency {

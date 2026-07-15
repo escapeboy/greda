@@ -1,22 +1,22 @@
 {
-  "_doc": "Greda full-index wall + counts (release build, `greda index --mode full`), the throughput half of S1. Pair with bench/results/upstream-baseline.json for the S1 gate (Greda full-index wall <= 1.2x upstream on the same pinned corpus). Wall is index_project time; process real also shown where measured. RSS is process peak (/usr/bin/time -l).",
+  "_doc": "Greda full-index wall + counts (release build, `greda index --mode full`), the throughput half of S1. Pair with bench/results/upstream-baseline.json for the S1 gate (Greda full-index wall <= 1.2x upstream on the same pinned corpus). wall_ms is index_project time; real_s is process wall (/usr/bin/time). peak_rss_mb is process peak.",
   "build": "release (-O2 equiv), target/release/greda",
-  "corpora": {
-    "firefly-iii": {
-      "files": 1453, "nodes": 11641, "edges": 46493, "calls_edges": 28249,
-      "index_wall_ms": 404, "warm_real_s": 0.37, "peak_rss_mb": 50,
-      "note": "Greda skips vendor/ (SKIP_DIRS); this is app-code only."
-    },
-    "laravel/framework": {
-      "files": 2997, "nodes": 46384, "edges": 164975, "calls_edges": 113021,
-      "index_wall_ms": 1759, "peak_rss_mb": null
-    }
+  "gate_corpora": {
+    "laravel/framework": { "files": 2997, "nodes": 46384, "edges": 164975, "wall_ms": 1884, "real_s": 1.92, "peak_rss_mb": 105 },
+    "django": { "files": null, "nodes": 47744, "edges": 178846, "wall_ms": 2256, "real_s": 2.29, "peak_rss_mb": 91 },
+    "symfony": { "files": null, "nodes": 83261, "edges": 271027, "wall_ms": 4658, "real_s": 4.68, "peak_rss_mb": 200 }
   },
-  "vs_upstream_firefly": {
-    "greda_full": { "wall_s": 0.37, "rss_mb": 50, "nodes": 11641, "edges": 46493 },
-    "upstream_fast": { "wall_s": 0.96, "rss_mb": 427, "nodes": 10592, "edges": 37933 },
-    "upstream_full": { "wall_s": 1.73, "rss_mb": 730, "nodes": 37835, "edges": 76957 },
-    "reading": "On firefly, Greda's full parse+extract is ~2.6x faster than upstream FAST (0.37s vs 0.96s) and ~4.7x faster than upstream FULL, at ~8-14x less peak RSS (50MB vs 427/730MB), while emitting MORE call edges in app code (28249 CALLS vs upstream's 17360). Upstream indexes vendor (higher node count in full); Greda indexes app code by design. The S1 throughput gate (Greda wall <= 1.2x upstream) clears with large margin."
+  "throughput_vs_upstream": {
+    "_gate": "S1: Greda full-index wall <= 1.2x upstream C (build-plan). Compared to upstream FULL (same edge-pass scope) AND upstream FAST (stricter). Greda passes both with large margin.",
+    "laravel/framework": { "greda_s": 1.88, "upstream_full_s": 4.17, "upstream_fast_s": 3.55, "ratio_vs_full": 0.45, "ratio_vs_fast": 0.53 },
+    "django": { "greda_s": 2.26, "upstream_full_s": 5.41, "upstream_fast_s": 3.75, "ratio_vs_full": 0.42, "ratio_vs_fast": 0.60 },
+    "symfony": { "greda_s": 4.66, "upstream_full_s": 11.25, "upstream_fast_s": 10.29, "ratio_vs_full": 0.41, "ratio_vs_fast": 0.45 },
+    "reading": "Greda is ~0.4-0.6x upstream's wall on all three gate corpora (>=1.6x faster) — clears the 1.2x gate against upstream's own faster 'fast' mode too. Peak RSS 91-200 MB, well under the 500 MB cap. RSS is flat by construction (bounded-channel streaming writer)."
   },
-  "recall_ref": "bench/results/s1-recall.json — full-corpus call-edge recall vs upstream on the runtime oracle (Greda in-scope 70.0% firefly / 76.9% laravel vs upstream 38.2% / 70.8%; Greda wins on the identical raw denominator too)."
+  "firefly_reference": {
+    "_note": "firefly is the recall corpus (not an S1 gate corpus); kept here for the recall<->throughput pairing.",
+    "files": 1453, "nodes": 11641, "edges": 46493, "calls_edges": 28249, "wall_ms": 404, "warm_real_s": 0.37, "peak_rss_mb": 50,
+    "vs_upstream": "upstream fast 0.96s/427MB, full 1.73s/730MB; Greda ~2.6x faster at ~8-14x less RSS, more CALLS edges (28249 vs 17360)."
+  },
+  "recall_ref": "bench/results/s1-recall.json — full-corpus call-edge recall vs upstream (Greda in-scope 70.0% firefly / 76.9% laravel vs upstream 38.2% / 70.8%)."
 }
