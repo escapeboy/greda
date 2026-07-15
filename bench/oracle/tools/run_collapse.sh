@@ -7,7 +7,7 @@
 set -uo pipefail
 ORACLE="$(cd "$(dirname "$0")/.." && pwd)"
 CORPUS_DIR="$1"; IMAGE="$2"; LABEL="$3"; OUT="$4"; shift 4
-TRACES="$ORACLE/traces"; DISP="$ORACLE/dispatch-frames.json"
+TRACES="$ORACLE/traces"; DISP="$ORACLE/dispatch-frames.json"; RW="$ORACLE/name-rewrites.json"
 mkdir -p "$TRACES"
 : > "$OUT"
 
@@ -19,13 +19,13 @@ for scope in "$@"; do
     -v "$CORPUS_DIR":/app -v "$TRACES":/traces \
     "$IMAGE" \
     php -d xdebug.mode=trace -d xdebug.start_with_request=yes \
-        -d xdebug.trace_format=1 -d xdebug.output_dir=/traces \
-        -d xdebug.trace_output_name="$name" \
+        -d xdebug.trace_format=1 -d xdebug.collect_params=3 \
+        -d xdebug.output_dir=/traces -d xdebug.trace_output_name="$name" \
         vendor/bin/phpunit --no-coverage "$scope" >/dev/null 2>&1
   xt="$TRACES/$name.xt"
   [ -f "$xt.gz" ] && gunzip -f "$xt.gz"
   if [ -f "$xt" ]; then
-    python3 "$ORACLE/tools/collapse_trace.py" "$xt" "$LABEL" /app "$DISP" >> "$OUT" 2>>"$TRACES/collapse.stats"
+    python3 "$ORACLE/tools/collapse_trace.py" "$xt" "$LABEL" /app "$DISP" "$RW" >> "$OUT" 2>>"$TRACES/collapse.stats"
     rm -f "$xt"
   else
     echo "  (no trace produced for $scope)" >&2

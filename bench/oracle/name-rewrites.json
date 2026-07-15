@@ -1,0 +1,18 @@
+{
+  "_doc": "Per-via method-name rewrites for SEMANTIC dispatch collapse. The label is the subtree frame whose method basename equals the originally-invoked name (from arg0), after these rewrites. Candidates are tried in order; the closest (fewest dispatch hops) match wins. If NO frame matches any candidate, the site is dropped_unusable — never a positional fallback.",
+  "rewrites": {
+    "facade":    { "candidates": ["{name}"] },
+    "eloquent":  { "candidates": ["{name}", "scope{Name}"],
+                   "note": "User::active() -> Model::__call('active'); a scope resolves to Builder/Model::scopeActive. Try the raw name (real relation/attribute methods) then the scope form." },
+    "macro":     { "candidates": ["{name}"], "closure_fallback": true,
+                   "note": "A macro forwards to a registered Closure with no method name. If no named frame matches, the label is the forwarded Closure's DEFINITION SITE (file:line) — a legitimate node." },
+    "container": { "candidates": ["{name}"],
+                   "note": "Container::call([$obj,'method']) — name parsed from the callable arg. If unparseable, drop." },
+    "pipeline":  { "candidates": ["{name}"], "closure_fallback": true },
+    "callable":  { "candidates": ["{name}"], "closure_fallback": true }
+  },
+  "_transforms": {
+    "{name}": "the invoked name verbatim",
+    "scope{Name}": "'scope' + ucfirst(name), e.g. active -> scopeActive"
+  }
+}

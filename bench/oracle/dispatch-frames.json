@@ -1,20 +1,17 @@
 {
-  "_doc": "Dispatch-frame collapse policy (AUTHORITATIVE, build-plan S4). When the immediate runtime callee is a dispatch frame, walk CONSECUTIVE dispatch frames down to the first non-dispatch frame, MAX 4. That frame is the label (the concrete target). One rule for the whole oracle: facades, container, macros, Eloquent are the same problem. Chain > 4 or unstable => site is UNUSABLE (drop + publish count), NOT a miss. Greda emits CALLS to the concrete with `via`, so 'which calls go through a facade' stays queryable.",
+  "_doc": "Dispatch-frame collapse policy (AUTHORITATIVE, build-plan S4). A dispatch frame FORWARDS a call to a target chosen at runtime; the label is the target. Collapse is SEMANTIC (method-name identity), not positional: within the dispatch subtree, the label is the frame whose METHOD NAME equals the originally-invoked method name (from __call/__callStatic arg0), after per-via rewrites in name-rewrites.json. Consecutive dispatch frames on the path: MAX 4. No name match (even after rewrites), or chain>4, or unstable across runs => the site is UNUSABLE (drop + publish count), NEVER a positional fallback and NEVER a miss.",
+  "_removed": "Container::make|resolve|build are NOT dispatch frames — they CONSTRUCT an instance and return it; the subsequent method call is already a DIRECT edge in the trace (probe-verified). The container stratum's real test is receiver-type inference (does Greda infer app(Foo::class) yields a Foo), which the oracle answers directly via the direct edge. Only Container::call([$obj,'method']) actually dispatches.",
   "max_chain": 4,
   "frames": [
-    { "match": "Illuminate\\Support\\Facades\\Facade::__callStatic", "via": "facade" },
-    { "match": "Illuminate\\Support\\Traits\\Macroable::__call", "via": "macro" },
-    { "match": "Illuminate\\Support\\Traits\\Macroable::__callStatic", "via": "macro" },
-    { "match": "Illuminate\\Database\\Eloquent\\Model::__call", "via": "eloquent" },
-    { "match": "Illuminate\\Database\\Eloquent\\Model::__callStatic", "via": "eloquent" },
-    { "match": "Illuminate\\Database\\Eloquent\\Builder::__call", "via": "eloquent" },
-    { "match": "Illuminate\\Container\\Container::make", "via": "container" },
-    { "match": "Illuminate\\Container\\Container::call", "via": "container" },
-    { "match": "Illuminate\\Container\\Container::resolve", "via": "container" },
-    { "match": "Illuminate\\Container\\Container::build", "via": "container" },
-    { "match": "Illuminate\\Pipeline\\Pipeline::then", "via": "pipeline" },
-    { "match": "call_user_func", "via": "callable" },
-    { "match": "call_user_func_array", "via": "callable" },
-    { "match": "Closure::__invoke", "via": "closure", "only_when_bound_through_dispatch": true }
+    { "match": "Illuminate\\Support\\Facades\\Facade::__callStatic", "via": "facade", "name_from": "arg0" },
+    { "match": "Illuminate\\Support\\Traits\\Macroable::__call", "via": "macro", "name_from": "arg0" },
+    { "match": "Illuminate\\Support\\Traits\\Macroable::__callStatic", "via": "macro", "name_from": "arg0" },
+    { "match": "Illuminate\\Database\\Eloquent\\Model::__call", "via": "eloquent", "name_from": "arg0" },
+    { "match": "Illuminate\\Database\\Eloquent\\Model::__callStatic", "via": "eloquent", "name_from": "arg0" },
+    { "match": "Illuminate\\Database\\Eloquent\\Builder::__call", "via": "eloquent", "name_from": "arg0" },
+    { "match": "Illuminate\\Container\\Container::call", "via": "container", "name_from": "callable" },
+    { "match": "Illuminate\\Pipeline\\Pipeline::then", "via": "pipeline", "name_from": "callable" },
+    { "match": "call_user_func", "via": "callable", "name_from": "callable" },
+    { "match": "call_user_func_array", "via": "callable", "name_from": "callable" }
   ]
 }
