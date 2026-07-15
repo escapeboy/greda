@@ -9,7 +9,9 @@ description = "Greda MCP server (rmcp): 6 tools, resources, prompts, progress, e
 
 [dependencies]
 axum = "0.8.9"
-greda-core.workspace = true
+# `schemars` feature: lane C verifies its inline `greda_query` schema against the
+# JsonSchema derived on `greda_core::query::Pattern` (one source of truth).
+greda-core = { workspace = true, features = ["schemars"] }
 keyring = "4"
 rmcp = { version = "2.2.0", features = ["server", "macros", "transport-io", "transport-streamable-http-server", "server-side-http", "schemars", "elicitation"] }
 schemars = "1.2.1"

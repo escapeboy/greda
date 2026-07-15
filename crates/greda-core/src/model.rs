@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 /// filtering directly (`edge.provenance >= floor`). `Heuristic` (a textual
 /// guess) is least trustworthy; `Runtime` (an observed OTel trace) is most.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Provenance {
     /// Textual name matching. The long-tail fallback; explicitly untrustworthy.
@@ -41,6 +42,7 @@ impl Provenance {
 
 /// Node labels — the kinds of thing that live in the graph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub enum NodeLabel {
     Project,
     Package,
@@ -81,6 +83,7 @@ impl NodeLabel {
 /// Edge types — the relationships between nodes. Adopted from upstream, plus the
 /// cross-repo `CROSS_*` family which lives in a separate `fleet.db`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum EdgeType {
     ContainsPackage,

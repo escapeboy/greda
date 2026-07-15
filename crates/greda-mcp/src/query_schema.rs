@@ -2,11 +2,14 @@
 //!
 //! mcp-surface.md: "The JSON Schema is inline in the tool definition, so the
 //! agent has the full grammar in context at zero warm-up cost." The schema here
-//! mirrors [`greda_core::query::Pattern`] exactly. We cannot `derive` it from
-//! the core type (that type lives in a crate lane C does not edit — see the
-//! coordinator note about adding a `schemars` derive there), so it is
-//! hand-authored and guarded by [`tests`], which round-trips representative
-//! patterns through the real `Pattern` deserialiser.
+//! is hand-authored to stay flat and inline (schemars emits `$ref`/`$defs` that
+//! would fragment the grammar). It is NOT a free-floating copy, though: since the
+//! coordinator wired a `schemars` derive onto `greda_core::query::Pattern` and
+//! the model enums (feature `schemars`), [`tests`] now verifies the hand-authored
+//! `NodeLabel`/`EdgeType`/`Provenance`/`Direction` value sets against the DERIVED
+//! schema — so the enums have one source of truth and drift fails the build.
+//! Representative patterns are still round-tripped through the real `Pattern`
+//! deserialiser as a second guard.
 
 use rmcp::model::JsonObject;
 use serde_json::{Value, json};
@@ -160,6 +163,73 @@ mod tests {
                 p.err()
             );
         }
+    }
+
+    /// Collect every string in an `enum` array or `const` anywhere in a schema
+    /// JSON tree — the derived enum's value set, regardless of how schemars nests
+    /// it (top-level `enum`, `oneOf`/`anyOf` of `const`s, `$defs`).
+    fn string_consts(v: &Value, out: &mut std::collections::BTreeSet<String>) {
+        match v {
+            Value::Object(map) => {
+                if let Some(Value::Array(items)) = map.get("enum") {
+                    for it in items {
+                        if let Value::String(s) = it {
+                            out.insert(s.clone());
+                        }
+                    }
+                }
+                if let Some(Value::String(s)) = map.get("const") {
+                    out.insert(s.clone());
+                }
+                for val in map.values() {
+                    string_consts(val, out);
+                }
+            }
+            Value::Array(arr) => arr.iter().for_each(|e| string_consts(e, out)),
+            _ => {}
+        }
+    }
+
+    fn derived_values<T: schemars::JsonSchema>() -> std::collections::BTreeSet<String> {
+        let schema = serde_json::to_value(schemars::schema_for!(T)).unwrap();
+        let mut set = std::collections::BTreeSet::new();
+        string_consts(&schema, &mut set);
+        set
+    }
+
+    fn authored_values(v: Value) -> std::collections::BTreeSet<String> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s.as_str().unwrap().to_string())
+            .collect()
+    }
+
+    /// The hand-authored enum lists MUST equal the sets schemars derives from the
+    /// core types. This is the "one source of truth" guard: add an `EdgeType` in
+    /// `greda_core::model` and forget it here → this test fails.
+    #[test]
+    fn authored_enums_match_derived() {
+        assert_eq!(
+            authored_values(node_labels()),
+            derived_values::<greda_core::model::NodeLabel>(),
+            "NodeLabel enum drift between inline schema and derived JsonSchema"
+        );
+        assert_eq!(
+            authored_values(edge_types()),
+            derived_values::<greda_core::model::EdgeType>(),
+            "EdgeType enum drift between inline schema and derived JsonSchema"
+        );
+        assert_eq!(
+            authored_values(provenance()),
+            derived_values::<greda_core::model::Provenance>(),
+            "Provenance enum drift between inline schema and derived JsonSchema"
+        );
+        assert_eq!(
+            authored_values(json!(["out", "in"])),
+            derived_values::<greda_core::query::Direction>(),
+            "Direction enum drift between inline schema and derived JsonSchema"
+        );
     }
 
     #[test]

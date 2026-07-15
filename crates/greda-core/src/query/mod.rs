@@ -27,6 +27,7 @@ use crate::model::{EdgeType, NodeLabel, Provenance};
 
 /// Direction to traverse an edge in a [`WalkStep`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum Direction {
     /// Follow edges where the current node is `src`.
@@ -37,6 +38,7 @@ pub enum Direction {
 
 /// A node predicate: any subset constrains; an empty predicate matches all.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct NodeMatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<NodeLabel>,
@@ -51,6 +53,7 @@ pub struct NodeMatch {
 
 /// One hop (or bounded range of hops) along an edge type.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct WalkStep {
     pub edge: EdgeType,
     pub dir: Direction,
@@ -64,6 +67,7 @@ pub struct WalkStep {
 
 /// The typed query pattern. Compiles 1:1 to a recursive CTE.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct Pattern {
     pub from: NodeMatch,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

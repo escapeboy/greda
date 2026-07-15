@@ -22,16 +22,23 @@ impl Store {
     /// Open (creating if needed) the project database at `path`, applying
     /// pending migrations.
     pub fn open(path: &Path) -> Result<Self> {
-        Ok(Self {
-            conn: schema::open(path)?,
-        })
+        // sqlite-vec is an auto-extension: it only applies to connections opened
+        // *after* registration, so register_vec0() must precede schema::open's
+        // Connection::open (embed/mod.rs coordinator note). Once-guarded, so the
+        // cost is paid once per process; the vec table stays out of schema.rs
+        // migrations to avoid a cross-lane schema merge.
+        crate::embed::vec_store::register_vec0();
+        let conn = schema::open(path)?;
+        crate::embed::vec_store::ensure_vec_table(&conn)?;
+        Ok(Self { conn })
     }
 
     /// Open an in-memory project database — tests and gates.
     pub fn open_in_memory() -> Result<Self> {
-        Ok(Self {
-            conn: schema::open_in_memory()?,
-        })
+        crate::embed::vec_store::register_vec0();
+        let conn = schema::open_in_memory()?;
+        crate::embed::vec_store::ensure_vec_table(&conn)?;
+        Ok(Self { conn })
     }
 
     /// Borrow the underlying connection.

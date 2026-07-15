@@ -26,6 +26,7 @@ streaming-iterator = "0.1.9"
 regex = "1"
 ctor = "0.2"
 sqlite-vec = "0.1.9"
+schemars = { version = "1.2.1", optional = true }
 ort = { version = "2.0.0-rc.12", features = ["coreml"], optional = true }
 tokenizers = { version = "0.23.1", default-features = false, features = ["onig"], optional = true }
 
@@ -39,3 +40,7 @@ ort = ["dep:ort", "dep:tokenizers"]
 # Core ML / ANE Swift shim (`greda-compute-macos`) — off by default; the dylib
 # and its `build.rs` link glue only exist when this is enabled on macOS.
 compute-coreml = []
+# Derive `schemars::JsonSchema` on the query pattern + model enums so the
+# `greda_query` MCP tool schema has ONE source of truth (lane C verifies its
+# inline hand-authored schema against the derive rather than drifting).
+schemars = ["dep:schemars"]
