@@ -50,7 +50,7 @@ pub fn embed_after_index(root: &Path, store: &Store) -> Result<usize> {
     search::populate_fts(store.conn()).context("populate symbols_fts")?;
     if let Some(enc) = build_encoder()? {
         let n =
-            search::embed_symbols(store.conn(), enc.as_ref(), root, 64).context("embed symbols")?;
+            search::embed_symbols(store.conn(), enc.as_ref(), root, 16).context("embed symbols")?;
         eprintln!("greda index: embedded {n} symbols");
         return Ok(n);
     }

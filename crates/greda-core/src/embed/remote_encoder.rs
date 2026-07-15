@@ -48,15 +48,34 @@ impl Encoder for RemoteEncoder {
             return Ok(Vec::new());
         }
         let body = serde_json::json!({ "model": self.model, "input": texts });
-        let mut req = self
-            .agent
-            .post(&self.endpoint)
-            .set("Content-Type", "application/json");
-        if let Some(key) = &self.api_key {
-            req = req.set("Authorization", &format!("Bearer {key}"));
+        // Retry with linear backoff: hosted endpoints under concurrent load return
+        // transient 429/503/timeouts. A single request failure must not abort a whole
+        // index — try a few times before giving up.
+        let mut last_err = String::new();
+        let mut resp = None;
+        for attempt in 0..5u32 {
+            let mut req = self
+                .agent
+                .post(&self.endpoint)
+                .set("Content-Type", "application/json");
+            if let Some(key) = &self.api_key {
+                req = req.set("Authorization", &format!("Bearer {key}"));
+            }
+            match req.send_json(body.clone()) {
+                Ok(r) => {
+                    resp = Some(r);
+                    break;
+                }
+                Err(e) => {
+                    last_err = e.to_string();
+                    std::thread::sleep(std::time::Duration::from_millis(
+                        500 * u64::from(attempt + 1),
+                    ));
+                }
+            }
         }
-        let resp = req.send_json(body).map_err(|e| {
-            tracing::error!(error = %e, endpoint = %self.endpoint, "remote embeddings request failed");
+        let resp = resp.ok_or_else(|| {
+            tracing::error!(error = %last_err, endpoint = %self.endpoint, "remote embeddings request failed after retries");
             Error::NotImplemented("remote: embeddings request failed")
         })?;
         let parsed: EmbeddingsResponse = resp.into_json().map_err(|e| {
