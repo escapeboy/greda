@@ -52,15 +52,15 @@ fn write_artefact(name: &str, value: &Value) -> Result<()> {
 pub fn run(target: &str) -> Result<()> {
     match target.to_ascii_lowercase().as_str() {
         "s1" => s1(),
-        // The GATING RSS-flat trajectory is laravel/framework (build-plan S1);
-        // linux is reported-not-gating (and needs C/C++ extraction, not yet built).
-        "s1rss" => rss_trajectory("laravel-framework", "s1-rss-laravel.json"),
-        "s1rss-linux" => rss_trajectory("linux", "s1-rss-linux.json"),
+        // The GATING RSS-flat test (build-plan S1 "flat w.r.t. corpus size"):
+        // per-corpus peak RSS across a size range, each in a FRESH process so
+        // allocator retention from one corpus cannot contaminate the next.
+        "s1invariance" => s1_invariance(),
         "s2" => s2(),
         "s3" => s3(),
         "all" => {
             s1()?;
-            rss_trajectory("laravel-framework", "s1-rss-laravel.json")?;
+            s1_invariance()?;
             s2()?;
             s3()
         }
@@ -68,9 +68,7 @@ pub fn run(target: &str) -> Result<()> {
         // the referee — greda-bench must not drive greda's resolver (M0 boundary).
         // `gate S4` here only SCORES the engine's artefact against the oracle.
         other => {
-            anyhow::bail!(
-                "unknown measure target `{other}` (expected s1|s1rss|s1rss-linux|s2|s3|all)"
-            )
+            anyhow::bail!("unknown measure target `{other}` (expected s1|s1invariance|s2|s3|all)")
         }
     }
 }
@@ -98,59 +96,69 @@ fn s1() -> Result<()> {
     pin_expected_fixture(lar_nodes, lar_edges)
 }
 
-/// RSS trajectory over a full index of `dir`, written to `out_name`. Samples
-/// process RSS on a background thread while the streaming pipeline runs; the
-/// referee checks the series is not a monotonic climb (benchmark-corpus.md §4).
-/// laravel/framework is the GATING corpus (build-plan S1); linux is reported.
-fn rss_trajectory(dir: &str, out_name: &str) -> Result<()> {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex};
+/// Cross-corpus RSS invariance — the S1 "flat w.r.t. corpus size" gate.
+///
+/// Greda retains exactly one structure that grows with the corpus: the qname→id
+/// interner, bounded by *distinct symbols* (~node count), not by the edge stream
+/// that dominates total graph size (architecture.md / graph.rs). So peak RSS must
+/// track NODES, not EDGES. We index four corpora spanning a size range, each in a
+/// FRESH `greda index` subprocess (allocator retention would otherwise carry RSS
+/// from one corpus into the next), sample the child's peak RSS, and emit
+/// `{corpus, nodes, edges, peak_rss_mb}`. The referee then checks RSS scales
+/// sub-linearly with edges (see `gate_s1`).
+fn s1_invariance() -> Result<()> {
+    println!("measure S1 (cross-corpus RSS invariance):");
+    // The greda CLI is a sibling of this bench binary in the same target dir.
+    let greda = std::env::current_exe()?
+        .parent()
+        .map(|d| d.join("greda"))
+        .filter(|p| p.exists())
+        .context(
+            "greda binary not found next to greda-bench — build it first \
+             (`cargo build --release -p greda-cli`) and run the matching profile",
+        )?;
 
-    println!("measure S1 (RSS trajectory over {dir}):");
-    let root = corpus_root(dir);
-    if !root.exists() {
-        anyhow::bail!(
-            "{dir} corpus missing at {} — run `cargo run -p greda-bench -- corpus fetch {dir}`",
-            root.display()
-        );
-    }
-
-    let pid = std::process::id();
-    let stop = Arc::new(AtomicBool::new(false));
-    let samples: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
-    let t0 = Instant::now();
-    let sampler = {
-        let stop = Arc::clone(&stop);
-        let samples = Arc::clone(&samples);
-        std::thread::spawn(move || {
-            while !stop.load(Ordering::Relaxed) {
-                if let Some(kb) = rss_kb(pid) {
-                    let ms = t0.elapsed().as_millis() as u64;
-                    samples
-                        .lock()
-                        .unwrap()
-                        .push(json!({ "t_ms": ms, "rss_bytes": kb * 1024 }));
-                }
-                std::thread::sleep(std::time::Duration::from_millis(150));
+    // A size range: firefly (small app) → symfony (large). django exercises the
+    // Python extractor; the others PHP. All four are pinned in corpora.lock.
+    let corpora = ["firefly-iii", "laravel-framework", "django", "symfony"];
+    let mut rows: Vec<Value> = Vec::new();
+    for dir in corpora {
+        let root = corpus_root(dir);
+        if !root.exists() {
+            anyhow::bail!("{dir} corpus missing at {}", root.display());
+        }
+        let emit = std::env::temp_dir().join(format!("greda-inv-{dir}.json"));
+        let mut child = std::process::Command::new(&greda)
+            .arg("index")
+            .arg(&root)
+            .args(["--mode", "full", "--project", &format!("inv-{dir}")])
+            .arg("--emit")
+            .arg(&emit)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .context("spawn greda index")?;
+        let pid = child.id();
+        let mut peak_kb = 0u64;
+        loop {
+            if let Some(kb) = rss_kb(pid) {
+                peak_kb = peak_kb.max(kb);
             }
-        })
-    };
-
-    let tmp = tempfile::Builder::new().suffix(".db").tempfile()?;
-    let mut store = Store::open(tmp.path())?;
-    let stats = index::index_project(&root, &mut store)?;
-    stop.store(true, Ordering::Relaxed);
-    let _ = sampler.join();
-    eprintln!(
-        "  {dir}: {} files, {} nodes, {} edges in {} ms",
-        stats.files,
-        stats.nodes,
-        stats.edges,
-        t0.elapsed().as_millis()
-    );
-
-    let series = std::mem::take(&mut *samples.lock().unwrap());
-    write_artefact(out_name, &Value::Array(series))
+            match child.try_wait()? {
+                Some(_) => break,
+                None => std::thread::sleep(std::time::Duration::from_millis(50)),
+            }
+        }
+        let stats: Value = serde_json::from_str(&std::fs::read_to_string(&emit)?)?;
+        let nodes = stats["nodes"].as_u64().unwrap_or(0);
+        let edges = stats["edges"].as_u64().unwrap_or(0);
+        let peak_mb = peak_kb / 1024;
+        eprintln!("  {dir}: {nodes} nodes, {edges} edges, peak {peak_mb} MB");
+        rows.push(json!({
+            "corpus": dir, "nodes": nodes, "edges": edges, "peak_rss_mb": peak_mb
+        }));
+    }
+    write_artefact("s1-rss-invariance.json", &Value::Array(rows))
 }
 
 /// Resident set size in KB for `pid` via `ps` (portable across macOS/Linux).

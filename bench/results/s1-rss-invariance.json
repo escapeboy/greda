@@ -1,0 +1,26 @@
+[
+  {
+    "corpus": "firefly-iii",
+    "edges": 46493,
+    "nodes": 11641,
+    "peak_rss_mb": 48
+  },
+  {
+    "corpus": "laravel-framework",
+    "edges": 164975,
+    "nodes": 46384,
+    "peak_rss_mb": 95
+  },
+  {
+    "corpus": "django",
+    "edges": 178846,
+    "nodes": 47744,
+    "peak_rss_mb": 85
+  },
+  {
+    "corpus": "symfony",
+    "edges": 271027,
+    "nodes": 83261,
+    "peak_rss_mb": 204
+  }
+]

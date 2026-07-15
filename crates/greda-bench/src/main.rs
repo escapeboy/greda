@@ -22,7 +22,6 @@ mod harness;
 mod measure;
 mod metrics;
 mod results;
-mod rss;
 mod tokens;
 
 #[derive(Parser)]

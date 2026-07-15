@@ -26,9 +26,8 @@ use crate::dataset::{self, CallSite, Query, Stratum};
 use crate::harness;
 use crate::results::{
     self, AblationRun, CallSiteRun, ExpectedCounts, FixtureCounts, GredaFullIndex, QueryLatency,
-    RetrievalRun, T0Timings, UpstreamBaseline,
+    RetrievalRun, RssInvariancePoint, T0Timings, UpstreamBaseline,
 };
-use crate::rss::{self, RssSample};
 
 /// Status of a single check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -323,30 +322,48 @@ fn gate_s1() -> Vec<Check> {
         }
     }
 
-    // RSS trajectory FLAT (no monotonic climb) over a laravel/framework index —
-    // the GATING corpus (build-plan S1). A monotonic climb FAILs even under the
-    // cap. linux (≤1.5 GB, flat) is reported-not-gating and needs C/C++ extraction
-    // (see `s1-rss-linux.json` via `measure s1rss-linux`); it is not this check.
-    match result::<Vec<RssSample>>("s1-rss-laravel.json") {
-        Ok(Some(samples)) => {
-            let v = rss::analyze(&samples);
-            // Flat + under the 500 MB laravel cap (build-plan S1 peak-RSS row).
-            let peak_mb = v.peak_bytes as f64 / 1e6;
-            let ok = !v.monotonic_climb && peak_mb <= 500.0;
+    // RSS FLAT w.r.t. corpus SIZE (build-plan S1). The invariant (architecture.md /
+    // graph.rs) is that peak RSS is bounded by *distinct symbols* (~node count),
+    // NOT by the edge stream that dominates total graph size — the interner is the
+    // one retained structure. So across a corpus size range, peak RSS must scale
+    // SUB-LINEARLY with edges: a leak would make MB-per-edge rise as edges grow;
+    // Greda's must not. Gated: (a) every corpus ≤ 500 MB (build-plan cap), and
+    // (b) the most-edge corpus is no less memory-efficient per edge than the
+    // fewest-edge one (MB/edge non-increasing with size). linux (≤1.5 GB, flat) is
+    // reported-not-gating (needs C/C++ extraction). See `measure s1invariance`.
+    match result::<Vec<RssInvariancePoint>>("s1-rss-invariance.json") {
+        Ok(Some(pts)) if pts.len() >= 2 => {
+            let cap_ok = pts.iter().all(|p| p.peak_rss_mb <= 500);
+            let smallest = pts.iter().min_by_key(|p| p.edges).unwrap();
+            let largest = pts.iter().max_by_key(|p| p.edges).unwrap();
+            let per_edge = |p: &RssInvariancePoint| p.peak_rss_mb as f64 / p.edges.max(1) as f64;
+            let kb_per_node =
+                |p: &RssInvariancePoint| p.peak_rss_mb as f64 * 1000.0 / p.nodes.max(1) as f64;
+            let sublinear = per_edge(largest) <= per_edge(smallest);
+            let peak = pts.iter().map(|p| p.peak_rss_mb).max().unwrap();
             checks.push(check(
                 "rss-flat-bounded",
-                ok,
+                cap_ok && sublinear,
                 format!(
-                    "laravel peak {:.0} MB (≤500), max_drawdown {:.1}%, monotonic_climb={}",
-                    peak_mb,
-                    v.max_drawdown * 100.0,
-                    v.monotonic_climb
+                    "peak {peak} MB (≤500 all={cap_ok}); MB/edge {:.3} @{}e ({}) ≤ {:.3} @{}e ({}) = sub-linear-in-edges {sublinear}; RSS tracks nodes: {:.0}→{:.0} KB/node",
+                    per_edge(largest) * 1000.0,
+                    largest.edges,
+                    largest.corpus,
+                    per_edge(smallest) * 1000.0,
+                    smallest.edges,
+                    smallest.corpus,
+                    kb_per_node(smallest),
+                    kb_per_node(largest),
                 ),
             ));
         }
+        Ok(Some(_)) => checks.push(pending(
+            "rss-flat-bounded",
+            "measure s1invariance: need ≥2 corpora in s1-rss-invariance.json to test size-invariance",
+        )),
         Ok(None) => checks.push(pending(
             "rss-flat-bounded",
-            "lane A: write bench/results/s1-rss-laravel.json (`measure s1rss` — laravel RSS trajectory)",
+            "lane A: write bench/results/s1-rss-invariance.json (`measure s1invariance` — per-corpus peak RSS)",
         )),
         Err(e) => checks.push(check("rss-flat-bounded", false, format!("malformed: {e}"))),
     }

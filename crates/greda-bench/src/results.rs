@@ -65,6 +65,17 @@ pub struct GredaCorpusRun {
     pub peak_rss_mb: u64,
 }
 
+/// S1 — one corpus's peak RSS + graph size, for the cross-corpus RSS-invariance
+/// gate (`measure s1invariance`). RSS must track `nodes` (~distinct symbols), not
+/// `edges` (the corpus-size dimension).
+#[derive(Debug, Clone, Deserialize)]
+pub struct RssInvariancePoint {
+    pub corpus: String,
+    pub nodes: u64,
+    pub edges: u64,
+    pub peak_rss_mb: u64,
+}
+
 /// S-1 — upstream's from-source baseline (`bench/results/upstream-baseline.json`).
 /// Only the fields the S1 gate needs are modelled; unknown fields are ignored.
 #[derive(Debug, Clone, Deserialize)]
