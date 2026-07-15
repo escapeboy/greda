@@ -1,10 +1,39 @@
 # ADR-0009 — Framework-aware post-LSP rewrite for Laravel runtime indirection
 
-**Status:** Proposed (awaiting approval) · **Date:** 2026-07-15
+**Status:** Accepted (2026-07-15) · **Date:** 2026-07-15
 **Supersedes:** the *specific* facade/container/Eloquent-magic claim in
 [[0004-real-lsp-not-hybrid-lsp]] — **not** its core. ADR-0004's real-LSP-over-hybrid
 decision, its four provenance tiers, and its honesty/treadmill/lazy arguments all
 **stand** and are validated by the evidence below.
+
+## ⟢ 2026-07-15 reframe (post-S4-green) — the differentiator, stated honestly
+
+After S4 went green (concrete-claim precision 97.8%) the container evidence sharpened
+the claim. The reframe is a **documentation change, not a redesign** — the code in
+`greda-semantics::laravel` already implements exactly this (facade resolution routes
+*through* the container map; they were never two independent mechanisms):
+
+- **The differentiator is "we model the DI wiring that powers *facade* resolution"
+  (the common case) — NOT "we resolve `app(X::class)->m()` calls no one else does"
+  (the rare one).** More modest, still unique versus upstream, and *true*: the
+  `app(X::class)->m()` syntax is empirically almost absent in real code (firefly-iii
+  0 sites, monica 1 unresolved). A "container" stratum standing on that syntax is a
+  phantom. What is *not* a phantom is the container-binding **map**: every facade call
+  (`Log::…`, `Auth::…`, `Cache::…` — ubiquitous) resolves to its concrete only by
+  looking the accessor key up in that map. Same mechanism, common entry point.
+- **Facade-map and container-map are ONE documented layer** — one DI model seen from
+  two entry points: a facade accessor (`getFacadeAccessor()` → key) or an explicit
+  `app('key')` / `app(Interface::class)`. Both terminate in the same
+  `key|abstract → concrete` lookup. Below they are described together as the
+  **DI-resolution layer**; the split into "bullet 1 container / bullet 2 facade" is
+  retained only to show the two entry points, not two subsystems.
+- **"container" is dropped as a separate benchmark stratum.** Container-binding
+  coverage is reported as a *property of the facade stratum* (facade P94 IS the
+  container map working on real DI wiring). `benchmark-corpus.md` records the
+  `app(X::class)->m()` rarity with the corpus counts as evidence.
+
+The rest of this ADR is the original approved text; read bullets 1–2 of the Decision
+as the two entry points into the single DI-resolution layer described above.
 
 ## Context — the evidence that forces this
 
@@ -96,20 +125,28 @@ It is Laravel-specific by design (facades/container/Eloquent are Laravel's
 indirections). The same pattern — parse the framework's declared DI wiring, rewrite
 post-LSP — generalises to other frameworks later; it is not per-facade hardcoding.
 
-### Honest split of the justification (the two halves are not equal)
+### Honest split of the justification (one layer, two entry points)
 
-- The **container-binding map** earns the "runtime structure no static resolver
-  models" claim. Interface→concrete DI wiring is registered in providers and is
-  invisible to intelephense, upstream's Hybrid-LSP, phpactor, and ide-helper alike.
-- The **facade map does NOT** earn that claim on its own: `getFacadeAccessor()`
-  returns a static literal and `config/app.php` aliases are static. Its only power is
-  routing that literal *through* the container map. If Laravel bound every facade key
-  to a `new Concrete`, ide-helper-style `@mixin` generation could in principle codify
-  it — **but measurement shows Laravel does not**: `Schema`/`Mail`-class bindings go
-  through runtime closures/delegation that neither a static map nor ide-helper
-  resolves (H2 confirmed ide-helper adds no `@mixin` and reaches no concrete). So the
-  facade map is justified *empirically* (it recovers ~55% statically, more via the
-  runtime tier), not by a blanket "no one models this" claim.
+*(Reframed 2026-07-15 — see the note at the top. The two bullets are the two entry
+points into the single DI-resolution layer, not two subsystems with unequal claims.)*
+
+- The **container-binding map** is the load-bearing structure and earns the "runtime
+  structure no static resolver models" claim. Interface→concrete DI wiring is
+  registered in providers and is invisible to intelephense, upstream's Hybrid-LSP,
+  phpactor, and ide-helper alike. Its value shows up **overwhelmingly through the
+  facade entry point** (`Log`/`Auth`/`Cache` are everywhere), not through the rare
+  explicit `app(X::class)->m()` call.
+- The **facade accessor** is the *common entry point* into that map, not a second
+  claim: `getFacadeAccessor()` returns a static literal and `config/app.php` aliases
+  are static; the resolution power is entirely the container lookup that literal keys
+  into. If Laravel bound every facade key to a `new Concrete`, ide-helper-style
+  `@mixin` generation could in principle codify it — **but measurement shows Laravel
+  does not**: `Schema`/`Mail`-class bindings go through runtime closures/delegation
+  that neither a static map nor ide-helper resolves (H2 confirmed ide-helper adds no
+  `@mixin` and reaches no concrete). So the layer is justified *empirically* (it
+  recovers ~55–60% of facade sites statically at P94, more via the runtime tier), not
+  by a blanket "no one models this" claim — and specifically **not** by the phantom
+  `app(X::class)->m()` stratum, which the corpora show is vanishingly rare.
 
 ## Costs, stated plainly
 

@@ -38,11 +38,21 @@ Own repos (private, secondary — regression only, never in a published number):
 |---|---:|---|
 | Direct static call `Foo::bar()` | 30 | Baseline; everyone gets these right |
 | Instance method on a typed property | 40 | Import + type resolution |
-| Laravel **facade** (`Cache::get()`) | 30 | `__callStatic` → real class. Upstream's weak point. |
-| Service-container resolution (`app(Foo::class)->bar()`) | 25 | The hardest realistic case |
+| Laravel **facade** (`Cache::get()`) | 30 | `__callStatic` → real class, resolved via the DI-binding map (ADR-0009). Upstream's weak point. **Container-binding coverage is reported here** — facade precision *is* the container map working on real DI wiring. |
 | **Trait** method + late static binding | 25 | Upstream explicitly claims this; verify |
 | Eloquent magic (scopes, relations) | 25 | Dynamic; expect *both* tools to struggle — report honestly |
 | Interface dispatch → single impl | 25 | Should resolve |
+
+> **Dropped stratum — `app(X::class)->m()` container resolution (2026-07-15).** The
+> original set reserved 25 sites for explicit service-container resolution as "the
+> hardest realistic case." Measurement retired it as a *standalone* stratum: the
+> `app(X::class)->m()` syntax is empirically almost absent in real code — **firefly-iii
+> 0 sites, monica 1** (unresolved). It is a phantom stratum. The mechanism it was meant
+> to test — the container-binding map (ADR-0009's differentiator) — is instead exercised
+> and reported through the **facade** stratum, which is where DI resolution actually
+> happens at scale (`Log`/`Auth`/`Cache`/`DB` are ubiquitous; each resolves *only* by
+> the container lookup). Container-binding coverage is therefore a property of the
+> facade number, not a separate row. The counts above are the evidence.
 
 Labelled once, by hand, against what PhpStorm's "Go to Declaration" resolves to. Stored as `bench/php-callsites.jsonl` in the repo. **Committed. Auditable. Anyone can re-run it.**
 
