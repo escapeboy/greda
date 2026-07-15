@@ -72,23 +72,35 @@ pub fn embed_symbols(
     repo_root: &Path,
     batch: usize,
 ) -> Result<usize> {
-    let rows: Vec<(i64, String, u32, u32)> = {
+    let rows: Vec<(i64, String, String, u32, u32)> = {
         let mut st = conn.prepare(
-            "SELECT id, file, start_line, end_line FROM nodes
+            "SELECT id, qname, file, start_line, end_line FROM nodes
              WHERE file != '' AND qname NOT LIKE '%/%' ORDER BY id",
         )?;
-        let it = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        let it = st.query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?;
         it.collect::<std::result::Result<_, _>>()?
     };
     let mut done = 0usize;
     for chunk in rows.chunks(batch.max(1)) {
         let summaries: Vec<String> = chunk
             .iter()
-            .map(|(_, file, s, e)| summary_of(repo_root, file, *s, *e))
+            .map(|(_, qname, file, s, e)| {
+                let sum = summary_of(repo_root, file, *s, *e);
+                // Never feed the encoder an empty string — an empty tokenization
+                // makes ONNX Runtime's Expand node fail ("invalid expand shape").
+                // Fall back to the qname (always non-empty).
+                if sum.trim().is_empty() {
+                    qname.clone()
+                } else {
+                    sum
+                }
+            })
             .collect();
         let refs: Vec<&str> = summaries.iter().map(|s| s.as_str()).collect();
         let vecs = encoder.embed(&refs)?;
-        for ((id, _, _, _), v) in chunk.iter().zip(vecs.iter()) {
+        for ((id, _, _, _, _), v) in chunk.iter().zip(vecs.iter()) {
             upsert_vector(conn, *id, v)?;
         }
         done += chunk.len();
