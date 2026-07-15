@@ -1,0 +1,73 @@
+{"query": "restrict an asset query to only hardware that has been retired from service", "corpus": "snipeit", "target": "scopeArchived", "kind": "scope", "pattern": "eloquent-scope"}
+{"query": "narrow the asset listing down to a single building or physical site", "corpus": "snipeit", "target": "scopeAssetsByLocation", "kind": "scope", "pattern": "eloquent-scope"}
+{"query": "get only the equipment that is currently issued out to someone", "corpus": "snipeit", "target": "scopeDeployed", "kind": "scope", "pattern": "eloquent-scope"}
+{"query": "find gear handed to members of one particular department", "corpus": "snipeit", "target": "scopeCheckedOutToTargetInDepartment", "kind": "scope", "pattern": "eloquent-scope"}
+{"query": "filter ledgers to a chosen group of account kinds like asset or expense", "corpus": "firefly", "target": "scopeAccountTypeIn", "kind": "scope", "pattern": "eloquent-scope"}
+{"query": "select the entries that are in effect on a particular calendar day", "corpus": "firefly", "target": "scopeRelevantOnDate", "kind": "scope", "pattern": "eloquent-scope"}
+{"query": "keep only the rows dated earlier than a given cutoff moment", "corpus": "firefly", "target": "scopeBefore", "kind": "scope", "pattern": "eloquent-scope"}
+{"query": "list revenue that is earned but not yet collected", "corpus": "akaunting", "target": "scopeAccrued", "kind": "scope", "pattern": "eloquent-scope"}
+{"query": "show only the to-dos a person has already finished", "corpus": "monica", "target": "scopeCompleted", "kind": "scope", "pattern": "eloquent-scope"}
+{"query": "return just the records that are still enabled and in use", "corpus": "monica", "target": "scopeActive", "kind": "scope", "pattern": "eloquent-scope"}
+{"query": "product attributes that shoppers can narrow the storefront catalog by", "corpus": "bagisto", "target": "scopeFilterableAttributes", "kind": "scope", "pattern": "eloquent-scope"}
+{"query": "all the saved report layouts that belong to a user", "corpus": "snipeit", "target": "reportTemplates", "kind": "relation", "pattern": "eloquent-relation"}
+{"query": "the running balance snapshots tied to one ledger", "corpus": "firefly", "target": "accountBalances", "kind": "relation", "pattern": "eloquent-relation"}
+{"query": "the reason label attached to a logged phone call", "corpus": "monica", "target": "callReason", "kind": "relation", "pattern": "eloquent-relation"}
+{"query": "the category a postal address is classified under", "corpus": "monica", "target": "addressType", "kind": "relation", "pattern": "eloquent-relation"}
+{"query": "the extra key and value settings stored alongside a ledger", "corpus": "firefly", "target": "accountMeta", "kind": "relation", "pattern": "eloquent-relation"}
+{"query": "the user account that originally created this record", "corpus": "snipeit", "target": "creator", "kind": "relation", "pattern": "eloquent-relation"}
+{"query": "upload a media file to cloud storage and retry automatically if it fails", "corpus": "pixelfed", "target": "handleResilientStore", "kind": "method", "pattern": "facade-storage"}
+{"query": "read a notification from the backing store when it is not in the cache", "corpus": "pixelfed", "target": "coldGet", "kind": "method", "pattern": "facade-cache"}
+{"query": "restore the single-sign-on response that was saved during login", "corpus": "snipeit", "target": "loadDataFromSession", "kind": "method", "pattern": "facade-session"}
+{"query": "pick a fallback storage disk when the primary one is unavailable", "corpus": "pixelfed", "target": "getAltDriver", "kind": "method", "pattern": "facade-storage"}
+{"query": "recompute how many posts an account has after they change", "corpus": "pixelfed", "target": "AccountPostCountStatUpdate", "kind": "class", "pattern": "queued-job"}
+{"query": "queue the work to block an entire remote domain for a user", "corpus": "pixelfed", "target": "AddUserDomainBlock", "kind": "class", "pattern": "queued-job"}
+{"query": "email the administrators when the spam detector flags something", "corpus": "pixelfed", "target": "AutospamNotifyAdminViaEmail", "kind": "class", "pattern": "queued-job"}
+{"query": "return every software seat that is currently assigned to users", "corpus": "snipeit", "target": "CheckinLicensesFromAllUsers", "kind": "class", "pattern": "queued-job"}
+{"query": "hand a software seat to every user in the system at once", "corpus": "snipeit", "target": "CheckoutLicenseToAllUsers", "kind": "class", "pattern": "queued-job"}
+{"query": "create an API token a user can use for scripted access", "corpus": "snipeit", "target": "GeneratePersonalAccessToken", "kind": "class", "pattern": "queued-job"}
+{"query": "turn off directory-server authentication entirely", "corpus": "snipeit", "target": "DisableLDAP", "kind": "class", "pattern": "queued-job"}
+{"query": "run the user's automation rules across their transactions", "corpus": "firefly", "target": "ApplyRules", "kind": "class", "pattern": "queued-job"}
+{"query": "fix the ordering of accounts after they get out of sequence", "corpus": "firefly", "target": "CorrectsAccountOrder", "kind": "class", "pattern": "queued-job"}
+{"query": "repair transaction amounts that were stored incorrectly", "corpus": "firefly", "target": "CorrectsAmounts", "kind": "class", "pattern": "queued-job"}
+{"query": "clear the precomputed catalog pricing-rule index", "corpus": "bagisto", "target": "DeleteCatalogRuleIndex", "kind": "class", "pattern": "queued-job"}
+{"query": "notify a user about bills that are coming due soon", "corpus": "akaunting", "target": "BillReminder", "kind": "class", "pattern": "queued-job"}
+{"query": "void an invoice or bill so it no longer counts", "corpus": "akaunting", "target": "CancelDocument", "kind": "class", "pattern": "queued-job"}
+{"query": "send the stay-in-touch reminders a user scheduled for a contact", "corpus": "monica", "target": "ProcessScheduledContactReminders", "kind": "class", "pattern": "queued-job"}
+{"query": "remove the stored vCard file that mirrors a contact", "corpus": "monica", "target": "DeleteLocalVCard", "kind": "class", "pattern": "queued-job"}
+{"query": "report a finished track play to last.fm in the background", "corpus": "koel", "target": "ScrobbleJob", "kind": "class", "pattern": "queued-job"}
+{"query": "record an entry whenever a sign-in attempt is rejected", "corpus": "pixelfed", "target": "LogFailedLogin", "kind": "class", "pattern": "event-listener"}
+{"query": "the handler that runs when an account is banned", "corpus": "pixelfed", "target": "BanUser", "kind": "class", "pattern": "event-listener"}
+{"query": "fire when one user is mentioned in another user's post", "corpus": "pixelfed", "target": "NewMention", "kind": "class", "pattern": "event-listener"}
+{"query": "react to changes on a user's recurring bills", "corpus": "firefly", "target": "BillEventHandler", "kind": "class", "pattern": "event-listener"}
+{"query": "write to the audit trail when watched data changes", "corpus": "firefly", "target": "AuditEventHandler", "kind": "class", "pattern": "event-listener"}
+{"query": "the hook that runs right before a bank account is removed", "corpus": "akaunting", "target": "AccountDeleting", "kind": "class", "pattern": "event-listener"}
+{"query": "follow-up work triggered after a bank account's details are saved", "corpus": "akaunting", "target": "AccountUpdated", "kind": "class", "pattern": "event-listener"}
+{"query": "run follow-up work once a brand-new bank account is added", "corpus": "akaunting", "target": "AccountCreated", "kind": "class", "pattern": "event-listener"}
+{"query": "the moment a user finishes authenticating successfully", "corpus": "pixelfed", "target": "AuthLogin", "kind": "class", "pattern": "event-listener"}
+{"query": "trigger when a new direct-message comment arrives", "corpus": "pixelfed", "target": "NewChatComment", "kind": "class", "pattern": "event-listener"}
+{"query": "the validation rules for handing a software license to a user", "corpus": "snipeit", "target": "LicenseCheckoutRequest", "kind": "class", "pattern": "form-request"}
+{"query": "the checks applied when adding a new consumable item", "corpus": "snipeit", "target": "StoreConsumableRequest", "kind": "class", "pattern": "form-request"}
+{"query": "the constraints enforced on an uploaded picture", "corpus": "snipeit", "target": "ImageUploadRequest", "kind": "class", "pattern": "form-request"}
+{"query": "validation for saving the security configuration settings", "corpus": "snipeit", "target": "StoreSecuritySettings", "kind": "class", "pattern": "form-request"}
+{"query": "the rules that guard the sign-in form submission", "corpus": "monica", "target": "LoginRequest", "kind": "class", "pattern": "form-request"}
+{"query": "validation for creating or editing a tax percentage", "corpus": "bagisto", "target": "TaxRateRequest", "kind": "class", "pattern": "form-request"}
+{"query": "the checks run on a submitted customer mailing address", "corpus": "bagisto", "target": "AddressRequest", "kind": "class", "pattern": "form-request"}
+{"query": "validation for a shopping-cart discount promotion", "corpus": "bagisto", "target": "CartRuleRequest", "kind": "class", "pattern": "form-request"}
+{"query": "decide whether a user may see which items they are allowed to request", "corpus": "snipeit", "target": "viewRequestable", "kind": "method", "pattern": "policy"}
+{"query": "authorize whether a user is permitted to run an inventory audit", "corpus": "snipeit", "target": "audit", "kind": "method", "pattern": "policy"}
+{"query": "check permission to see the balances belonging to a ledger", "corpus": "firefly", "target": "viewAccountBalances", "kind": "method", "pattern": "policy"}
+{"query": "authorize a user to look at another person's ledgers", "corpus": "firefly", "target": "viewAccounts", "kind": "method", "pattern": "policy"}
+{"query": "gather up the amounts a customer still owes for a billing period", "corpus": "akaunting", "target": "scopeCollect", "kind": "scope", "pattern": "eloquent-scope"}
+{"query": "only the ledger lines already matched against a bank statement", "corpus": "akaunting", "target": "scopeReconciled", "kind": "scope", "pattern": "eloquent-scope"}
+{"query": "amounts held back from a payment for tax remittance", "corpus": "akaunting", "target": "scopeWithholding", "kind": "scope", "pattern": "eloquent-scope"}
+{"query": "records dated later than today", "corpus": "akaunting", "target": "scopeFuture", "kind": "scope", "pattern": "eloquent-scope"}
+{"query": "invoices that are still awaiting settlement", "corpus": "akaunting", "target": "scopeNotPaid", "kind": "scope", "pattern": "eloquent-scope"}
+{"query": "prices where the tax is already contained in the amount", "corpus": "akaunting", "target": "scopeInclusive", "kind": "scope", "pattern": "eloquent-scope"}
+{"query": "restrict who is allowed to see a post to a chosen circle", "corpus": "pixelfed", "target": "scopeToAudience", "kind": "scope", "pattern": "eloquent-scope"}
+{"query": "posts that staff have already reviewed and actioned", "corpus": "pixelfed", "target": "scopeModerated", "kind": "scope", "pattern": "eloquent-scope"}
+{"query": "match records that fall on any of several given days", "corpus": "firefly", "target": "scopeOnDates", "kind": "scope", "pattern": "eloquent-scope"}
+{"query": "the items a person still has outstanding and unfinished", "corpus": "monica", "target": "scopeNotCompleted", "kind": "scope", "pattern": "eloquent-scope"}
+{"query": "recurring charges that are past their expected payment day", "corpus": "akaunting", "target": "scopeOverdue", "kind": "scope", "pattern": "eloquent-scope"}
+{"query": "the pipeline step that processes an inbound federation activity", "corpus": "pixelfed", "target": "HandleUpdateActivity", "kind": "class", "pattern": "queued-job"}
+{"query": "put a freshly uploaded photo onto durable object storage", "corpus": "pixelfed", "target": "ResilientMediaStorageService", "kind": "class", "pattern": "facade-storage"}
+{"query": "the background worker that recomputes a user's follower tally", "corpus": "pixelfed", "target": "AccountFollowerPipeline", "kind": "class", "pattern": "queued-job"}
