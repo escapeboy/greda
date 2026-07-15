@@ -73,6 +73,7 @@ pub fn run(path: &str, mode: Mode, name: Option<String>, emit: Option<String>) -
         "project": name,
         "db": db_path.display().to_string(),
         "files": stats.files,
+        "skipped_oversized": stats.skipped_oversized,
         "nodes": stats.nodes,
         "edges": stats.edges,
         "wall_ms": wall_ms,
