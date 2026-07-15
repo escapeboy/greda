@@ -26,7 +26,16 @@ CORPORA = "/Users/katsarov/htdocs/greda-corpora-s5"
 BIN = "target/aarch64-apple-darwin/release/greda"
 MODEL = "/Users/katsarov/htdocs/greda-models/jina/onnx/model_fp16.onnx"
 TOK = "/Users/katsarov/htdocs/greda-models/jina/tokenizer.json"
-ENV = {"GREDA_MODEL": MODEL, "GREDA_TOKENIZER": TOK, "RUST_LOG": "error"}
+# Remote backend (ADR-0010) wins when GREDA_EMBED_ENDPOINT is exported; otherwise
+# local ort (jina) via GREDA_MODEL/TOKENIZER. Same jina model either way -> S5 valid.
+import os as _os
+if _os.environ.get("GREDA_EMBED_ENDPOINT"):
+    ENV = {k: _os.environ[k] for k in
+           ("GREDA_EMBED_ENDPOINT", "GREDA_EMBED_MODEL", "GREDA_EMBED_KEY")
+           if k in _os.environ}
+    ENV["RUST_LOG"] = "error"
+else:
+    ENV = {"GREDA_MODEL": MODEL, "GREDA_TOKENIZER": TOK, "RUST_LOG": "error"}
 
 # repo -> (checkout dir, project name)
 REPO_DIR = {
