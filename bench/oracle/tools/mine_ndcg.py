@@ -51,17 +51,23 @@ CLASS = re.compile(r"^[+\- ].*?\b(?:class|trait|interface)\s+(\w+)", re.M)
 LINKED = re.compile(r"\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?)\s+#(\d+)", re.I)
 
 
-def symbols_in_checkout(corpus_dir, names):
-    """Keep only symbols whose `function NAME(` exists in the pinned checkout."""
-    present = []
-    for n in names:
-        r = subprocess.run(
-            ["grep", "-rlq", "--include=*.php", f"function {n}(", corpus_dir],
-            capture_output=True,
-        )
-        if r.returncode == 0:
-            present.append(n)
-    return present
+def build_symbol_set(corpus_dir):
+    """One pass: every `function NAME(` defined in the pre-fix checkout."""
+    out = subprocess.run(
+        ["grep", "-rhoE", r"function [a-zA-Z_][a-zA-Z0-9_]*\(",
+         "--include=*.php", corpus_dir],
+        capture_output=True, text=True,
+    )
+    return {
+        line[len("function "):-1]
+        for line in out.stdout.splitlines()
+        if line.startswith("function ")
+    }
+
+
+def symbols_in_checkout(symset, names):
+    """Keep only symbols defined in the pre-fix checkout (in-memory lookup)."""
+    return [n for n in names if n in symset]
 
 
 BOT = re.compile(r"(\[bot\]|dependabot|github-actions|renovate)", re.I)
@@ -85,10 +91,16 @@ def main() -> int:
         if not batch:
             break
         items.extend(batch)
+    symset = build_symbol_set(corpus_dir)
+    print(f"# {repo}: {len(items)} bug PRs after {since}, {len(symset)} symbols in checkout",
+          file=sys.stderr)
     emitted = 0
-    for pr in items:
+    for i, pr in enumerate(items):
         if emitted >= max_prs:
             break
+        if i % 25 == 0:
+            print(f"#   examined {i}/{len(items)} PRs, emitted {emitted}",
+                  file=sys.stderr, flush=True)
         title = pr.get("title", "")
         if SKIP_TITLE.search(title) or len(title) < 15:
             continue
@@ -118,7 +130,7 @@ def main() -> int:
         # >6 production symbols → too diffuse to have a precise symptom target; drop.
         if not (1 <= len(names) <= 6):
             continue
-        present = symbols_in_checkout(corpus_dir, names)
+        present = symbols_in_checkout(symset, names)
         if not present:
             continue
         # Guardrail 2: only symbols present in the PRE-FIX checkout are candidates;
@@ -154,7 +166,7 @@ def main() -> int:
             "difficulty": None,  # referee assigns: lexical | semantic
             "audited": False,
         }
-        print(json.dumps(cand))
+        print(json.dumps(cand), flush=True)
         emitted += 1
     print(f"# emitted {emitted} candidates from {repo}", file=sys.stderr)
     return 0
