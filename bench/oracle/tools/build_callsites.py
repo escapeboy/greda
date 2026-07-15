@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+r"""Build bench/php-callsites.jsonl — the 200-site stratified S4 set — from the
+INDEPENDENT runtime oracle (php-collapsed-calls.jsonl) plus the corpus source.
+
+Ground truth is ALWAYS the runtime oracle: every emitted site carries the
+concrete target the runtime trace actually recorded at that (file,line). The
+corpus source is read only to (a) classify the site's stratum by its syntax and
+(b) recover the surface `symbol` as written. We never invent a target.
+
+Two label conventions per site (build-plan S4 correction #6):
+  expected_decl_symbol   — the CONCRETE forwarded target (headline).
+  immediate_decl_symbol  — the dispatch frame an LSP lands on (secondary);
+                           equals the concrete target for direct (non-dispatch)
+                           sites.
+
+Source-per-stratum (build-plan): facade/container/eloquent from firefly-iii;
+trait_lsb from laravel/framework; direct_static / instance_typed_property /
+interface_dispatch from either. A stratum is NEVER padded from the wrong source.
+
+Usage: build_callsites.py <oracle.jsonl> <corpora-root> <out.jsonl>  (stats→stderr)
+"""
+import collections
+import json
+import os
+import re
+import sys
+
+# Per-stratum targets (dataset.rs Stratum::target — sum 200).
+TARGETS = {
+    "direct_static": 30,
+    "instance_typed_property": 40,
+    "facade": 30,
+    "container": 25,
+    "trait_lsb": 25,
+    "eloquent": 25,
+    "interface_dispatch": 25,
+}
+# Which corpus each stratum is allowed to draw from (build-plan discipline).
+ALLOWED_CORPUS = {
+    "facade": {"firefly-iii"},
+    "container": {"firefly-iii"},
+    "eloquent": {"firefly-iii"},
+    "trait_lsb": {"laravel-framework"},
+    "direct_static": {"firefly-iii", "laravel-framework"},
+    "instance_typed_property": {"firefly-iii", "laravel-framework"},
+    "interface_dispatch": {"firefly-iii", "laravel-framework"},
+}
+CORPUS_DIR = {"firefly-iii": "firefly-iii", "laravel/framework": "laravel-framework",
+              "laravel-framework": "laravel-framework"}
+
+FACADE_IMMEDIATE = "Illuminate\\Support\\Facades\\Facade::__callStatic"
+
+STATIC_CALL = re.compile(r"\b([A-Za-z_\\][\w\\]*)::(\w+)\s*\(")
+APP_CALL = re.compile(r"\bapp\(\s*([\w\\]+)::class\s*\)\s*->\s*(\w+)\s*\(")
+THIS_PROP_CALL = re.compile(r"\$this->(\w+)->(\w+)\s*\(")
+LSB_CALL = re.compile(r"\b(?:static|self)::(\w+)\s*\(")
+
+
+def line_at(root, relfile, line):
+    path = os.path.join(root, relfile)
+    try:
+        with open(path, errors="replace") as fh:
+            for i, txt in enumerate(fh, 1):
+                if i == line:
+                    return txt.rstrip("\n")
+    except OSError:
+        return None
+    return None
+
+
+def col_of(src_line, method):
+    """0-based column of the invoked method token on the line, else 0."""
+    if not src_line:
+        return 0
+    idx = src_line.find(method)
+    return idx if idx >= 0 else 0
+
+
+def basename(fqn):
+    if "::" in fqn:
+        return fqn.rsplit("::", 1)[-1]
+    return fqn.rsplit("\\", 1)[-1]
+
+
+def index_types(root):
+    """Map declared `interface X` and `trait Y` short-names across a corpus, so we
+    can tell interface_dispatch from instance_typed_property and spot trait methods."""
+    interfaces, traits = set(), set()
+    for dirpath, _dirs, files in os.walk(root):
+        if "/vendor/" in dirpath or "/node_modules/" in dirpath:
+            continue
+        for f in files:
+            if not f.endswith(".php"):
+                continue
+            try:
+                with open(os.path.join(dirpath, f), errors="replace") as fh:
+                    txt = fh.read()
+            except OSError:
+                continue
+            for m in re.finditer(r"\binterface\s+(\w+)", txt):
+                interfaces.add(m.group(1))
+            for m in re.finditer(r"\btrait\s+(\w+)", txt):
+                traits.add(m.group(1))
+    return interfaces, traits
+
+
+def prop_type(root, relfile, prop):
+    """Declared type of `$this->$prop` in its class file, or None."""
+    path = os.path.join(root, relfile)
+    try:
+        with open(path, errors="replace") as fh:
+            txt = fh.read()
+    except OSError:
+        return None
+    # `private Foo $prop;` / `protected ?Foo $prop` / `public Foo\Bar $prop`
+    m = re.search(r"(?:private|protected|public|readonly)\s+\??([\w\\]+)\s+\$" + re.escape(prop) + r"\b", txt)
+    if m:
+        return m.group(1)
+    # constructor promotion / docblock @var
+    m = re.search(r"@var\s+\??([\w\\]+)\s+\$" + re.escape(prop) + r"\b", txt)
+    return m.group(1) if m else None
+
+
+def main():
+    oracle_path, corpora_root, out_path = sys.argv[1:4]
+    interfaces = {}
+    traits = {}
+
+    # candidate[stratum] = list of site dicts
+    cand = collections.defaultdict(list)
+    # dedup identical (corpus,file,line)
+    seen = set()
+
+    def roots_for(corpus):
+        cdir = CORPUS_DIR.get(corpus, corpus)
+        root = os.path.join(corpora_root, cdir)
+        if cdir not in interfaces:
+            interfaces[cdir], traits[cdir] = index_types(root)
+        return cdir, root
+
+    for raw in open(oracle_path):
+        raw = raw.strip()
+        if not raw:
+            continue
+        d = json.loads(raw)
+        corpus = d["corpus"]
+        cdir, root = roots_for(corpus)
+        file, line = d["file"], d["line"]
+        key = (cdir, file, line)
+        concrete = d["callee_fqn"]
+        via = d.get("via")
+        kind = d["kind"]
+        src = line_at(root, file, line)
+        if src is None:
+            continue
+
+        stratum = None
+        symbol = None
+        immediate = concrete
+
+        if kind == "collapsed" and via == "facade":
+            stratum = "facade"
+            immediate = FACADE_IMMEDIATE
+            m = STATIC_CALL.search(src)
+            symbol = f"{m.group(1)}::{m.group(2)}" if m else basename(concrete)
+        elif kind == "collapsed" and via == "eloquent":
+            stratum = "eloquent"
+            immediate = "Illuminate\\Database\\Eloquent\\Model::__call"
+            m = THIS_PROP_CALL.search(src) or STATIC_CALL.search(src)
+            symbol = src.strip()[:60]
+        elif kind == "direct":
+            mb = basename(concrete)
+            # container: app(Foo::class)->method()
+            mapp = APP_CALL.search(src)
+            mstat = STATIC_CALL.search(src)
+            mprop = THIS_PROP_CALL.search(src)
+            mlsb = LSB_CALL.search(src)
+            if mapp and mapp.group(2) == mb:
+                stratum = "container"
+                symbol = f"app({mapp.group(1)}::class)->{mapp.group(2)}"
+            elif mlsb and mlsb.group(1) == mb and basename(d["caller_fqn"]) != mb:
+                # static::/self:: dispatch — late static binding / trait method
+                stratum = "trait_lsb"
+                symbol = src.strip()[:60]
+            elif mstat and mstat.group(2) == mb and mstat.group(1) not in ("self", "static", "parent"):
+                stratum = "direct_static"
+                symbol = f"{mstat.group(1)}::{mstat.group(2)}"
+            elif mprop and mprop.group(2) == mb:
+                t = prop_type(root, file, mprop.group(1))
+                if t is not None:
+                    short = t.rsplit("\\", 1)[-1]
+                    if short in interfaces[cdir]:
+                        stratum = "interface_dispatch"
+                    else:
+                        stratum = "instance_typed_property"
+                    symbol = f"$this->{mprop.group(1)}->{mprop.group(2)}"
+
+        if stratum is None or symbol is None:
+            continue
+        if corpus not in ALLOWED_CORPUS.get(stratum, set()) and cdir not in ALLOWED_CORPUS.get(stratum, set()):
+            continue
+        if key in seen:
+            continue
+        seen.add(key)
+        method = basename(concrete)
+        cand[stratum].append({
+            "file": file,
+            "line": line,
+            "col": col_of(src, method),
+            "symbol": symbol,
+            "expected_decl_file": "",  # filled below if resolvable; oracle has no decl file
+            "expected_decl_symbol": concrete,
+            "immediate_decl_symbol": immediate,
+            "stratum": stratum,
+            "corpus": corpus if corpus in ("firefly-iii",) else "laravel/framework",
+        })
+
+    # Deterministic sample: sort by (file,line), take target N per stratum.
+    out = []
+    stats = {}
+    for stratum, target in TARGETS.items():
+        rows = sorted(cand[stratum], key=lambda r: (r["file"], r["line"]))
+        picked = rows[:target]
+        out.extend(picked)
+        stats[stratum] = (len(picked), target, len(rows))
+
+    with open(out_path, "w") as o:
+        o.write("# bench/php-callsites.jsonl — 200-site stratified S4 set\n")
+        o.write("# Ground truth: INDEPENDENT runtime oracle (php-collapsed-calls.jsonl).\n")
+        o.write("# expected_decl_symbol = concrete target; immediate_decl_symbol = dispatch frame.\n")
+        for r in out:
+            o.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+    sys.stderr.write("stratum picked/target (available):\n")
+    for s in TARGETS:
+        p, t, a = stats[s]
+        flag = "" if p >= t else "  << SHORT"
+        sys.stderr.write(f"  {s}: {p}/{t} (avail {a}){flag}\n")
+    sys.stderr.write(f"total sites: {len(out)}/200\n")
+
+
+if __name__ == "__main__":
+    main()

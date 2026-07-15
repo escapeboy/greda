@@ -76,8 +76,12 @@ pub const CALLSITE_TARGET_TOTAL: u32 = 200;
 /// The target count of the nDCG query set: 200 (benchmark-corpus.md §2).
 pub const QUERY_TARGET_TOTAL: u32 = 200;
 
-/// One hand-labelled call site. `expected_decl_*` is what PhpStorm's
-/// "Go to Declaration" resolves the call to — the single correct target.
+/// One hand-labelled call site. The label is derived from the INDEPENDENT
+/// runtime oracle (`bench/oracle/php-collapsed-calls.jsonl`): a call the trace
+/// actually executed at this `(file,line)`. `expected_decl_symbol` is the
+/// concrete forwarded target (the headline convention); `immediate_decl_symbol`
+/// is the dispatch frame an LSP lands on (the secondary convention) — equal to
+/// the concrete target for a direct, non-dispatch site.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallSite {
     /// Repo-relative path of the file containing the call.
@@ -90,8 +94,12 @@ pub struct CallSite {
     pub symbol: String,
     /// Repo-relative path of the file the call resolves into.
     pub expected_decl_file: String,
-    /// Fully-qualified declaration the call resolves to.
+    /// CONCRETE forwarded declaration the call resolves to (headline label).
     pub expected_decl_symbol: String,
+    /// The dispatch frame an LSP would land on (secondary label). Absent for
+    /// direct sites, where it is taken to equal `expected_decl_symbol`.
+    #[serde(default)]
+    pub immediate_decl_symbol: Option<String>,
     /// Which of the seven strata this site exercises.
     pub stratum: Stratum,
     /// Which corpus the site is drawn from (`laravel/framework` or `firefly-iii`).

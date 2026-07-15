@@ -564,7 +564,8 @@ fn gate_s4() -> Vec<Check> {
         }
     };
 
-    // PHP call-edge precision ≥ 97% (build-plan S4; benchmark-corpus.md §1).
+    // PHP call-edge precision ≥ 97% vs the CONCRETE target (build-plan S4 — the
+    // headline convention; benchmark-corpus.md §1). This is the only gated number.
     match result::<CallSiteRun>("s4-callsite-eval.json") {
         Ok(Some(run)) if !labels.is_empty() => {
             let score = harness::score_callsites(&labels, &run);
@@ -572,11 +573,27 @@ fn gate_s4() -> Vec<Check> {
                 "precision-ge-97",
                 score.overall.precision >= 0.97,
                 format!(
-                    "overall precision {:.1}% (≥97%), recall {:.1}%, F1 {:.1}% | {}",
+                    "concrete precision {:.1}% (≥97%), recall {:.1}%, F1 {:.1}% | {}",
                     score.overall.precision * 100.0,
                     score.overall.recall * 100.0,
                     score.overall.f1 * 100.0,
                     per_stratum_summary(&score)
+                ),
+            ));
+
+            // SECONDARY (never gated): precision vs the immediate dispatch frame —
+            // credits reaching the machinery even when the concrete isn't crossed
+            // (build-plan S4 correction #6: report BOTH conventions). Informational
+            // Pass so it surfaces the number without flipping the gate.
+            let imm = harness::score_callsites_conv(&labels, &run, harness::Convention::Immediate);
+            checks.push(check(
+                "precision-immediate-frame",
+                true,
+                format!(
+                    "immediate-frame precision {:.1}%, recall {:.1}% | {}",
+                    imm.overall.precision * 100.0,
+                    imm.overall.recall * 100.0,
+                    per_stratum_summary(&imm)
                 ),
             ));
         }
@@ -585,6 +602,28 @@ fn gate_s4() -> Vec<Check> {
             "lane D: write bench/results/s4-callsite-eval.json (greda predictions over the labelled set)",
         )),
         Err(e) => checks.push(check("precision-ge-97", false, format!("malformed: {e}"))),
+    }
+
+    // Oracle construction metadata — dropped_unusable count is published, NEVER
+    // conflated with misses (build-plan S4: "UNUSABLE vs MISSED"). Informational.
+    match result::<serde_json::Value>("../oracle/oracle-stats.json") {
+        Ok(Some(v)) => {
+            let g = |k: &str| v.get(k).and_then(serde_json::Value::as_u64).unwrap_or(0);
+            checks.push(check(
+                "oracle-provenance",
+                true,
+                format!(
+                    "runtime oracle: direct={} immediate={} collapsed_stable={} dropped_unusable={} unstable_dropped={}",
+                    g("direct"), g("immediate"), g("collapsed_stable"),
+                    g("dropped_unusable"), g("unstable_dropped"),
+                ),
+            ));
+        }
+        Ok(None) => checks.push(pending(
+            "oracle-provenance",
+            "referee: write bench/oracle/oracle-stats.json {direct,immediate,collapsed_stable,dropped_unusable,unstable_dropped}",
+        )),
+        Err(e) => checks.push(check("oracle-provenance", false, format!("malformed: {e}"))),
     }
 
     // Same set scored for upstream — a published claim shows both, including the
@@ -637,7 +676,14 @@ fn per_stratum_summary(score: &harness::CallSiteScore) -> String {
         .iter()
         .map(|s| {
             let st = score.per_stratum[s];
-            format!("{}:{:.0}%", s.as_str(), st.precision * 100.0)
+            // P=precision R=recall n=labelled count — per-stratum honesty (S4).
+            format!(
+                "{}:P{:.0}%/R{:.0}%(n{})",
+                s.as_str(),
+                st.precision * 100.0,
+                st.recall * 100.0,
+                st.total,
+            )
         })
         .collect::<Vec<_>>()
         .join(" ")

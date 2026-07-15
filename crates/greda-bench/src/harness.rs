@@ -55,8 +55,41 @@ pub struct CallSiteScore {
     pub overall: StratumScore,
 }
 
-/// Score an engine's call-site predictions against the labelled set.
+/// Which label convention a call-site scoring compares predictions against
+/// (build-plan S4 correction #6 — report BOTH).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Convention {
+    /// The concrete forwarded target — the headline number the ≥97% gate uses.
+    Concrete,
+    /// The dispatch frame an LSP lands on — the secondary number. Credits the
+    /// engine for reaching the machinery even when it can't cross to the concrete.
+    Immediate,
+}
+
+/// The expected symbol for `label` under `conv`. For [`Convention::Immediate`],
+/// a site with no distinct dispatch frame falls back to its concrete target.
+fn expected_under(label: &CallSite, conv: Convention) -> &str {
+    match conv {
+        Convention::Concrete => &label.expected_decl_symbol,
+        Convention::Immediate => label
+            .immediate_decl_symbol
+            .as_deref()
+            .unwrap_or(&label.expected_decl_symbol),
+    }
+}
+
+/// Score an engine's call-site predictions against the labelled set, comparing
+/// against the CONCRETE target (the headline convention).
 pub fn score_callsites(labels: &[CallSite], run: &CallSiteRun) -> CallSiteScore {
+    score_callsites_conv(labels, run, Convention::Concrete)
+}
+
+/// Score under an explicit label convention (concrete or immediate-frame).
+pub fn score_callsites_conv(
+    labels: &[CallSite],
+    run: &CallSiteRun,
+    conv: Convention,
+) -> CallSiteScore {
     // (file, line, col) → predicted declaration symbol (None = unresolved).
     let mut preds: HashMap<(&str, u32, u32), Option<&str>> = HashMap::new();
     for p in &run.predictions {
@@ -72,8 +105,9 @@ pub fn score_callsites(labels: &[CallSite], run: &CallSiteRun) -> CallSiteScore 
 
     for label in labels {
         let key = (label.file.as_str(), label.line, label.col);
+        let expected = expected_under(label, conv);
         match preds.get(&key) {
-            Some(Some(sym)) if *sym == label.expected_decl_symbol => {
+            Some(Some(sym)) if *sym == expected => {
                 *correct.entry(label.stratum).or_insert(0) += 1;
             }
             Some(Some(_)) => {
@@ -200,6 +234,7 @@ mod tests {
             symbol: "x".into(),
             expected_decl_file: "d.php".into(),
             expected_decl_symbol: expected.into(),
+            immediate_decl_symbol: None,
             stratum,
             corpus: "laravel/framework".into(),
         }
@@ -236,6 +271,37 @@ mod tests {
         assert!((f.precision - 0.5).abs() < 1e-9);
         assert!((f.recall - 1.0 / 3.0).abs() < 1e-9);
         assert!((score.overall.precision - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn immediate_convention_credits_reaching_the_dispatch_frame() {
+        // A facade site: concrete target LogManager::debug, dispatch frame
+        // Facade::__callStatic. The engine (a generic LSP) can only reach the frame.
+        let labels = vec![CallSite {
+            file: "f.php".into(),
+            line: 1,
+            col: 1,
+            symbol: "Log::debug".into(),
+            expected_decl_file: "d.php".into(),
+            expected_decl_symbol: "Illuminate\\Log\\LogManager::debug".into(),
+            immediate_decl_symbol: Some(
+                "Illuminate\\Support\\Facades\\Facade::__callStatic".into(),
+            ),
+            stratum: Stratum::Facade,
+            corpus: "firefly-iii".into(),
+        }];
+        let run = CallSiteRun {
+            engine: "greda".into(),
+            predictions: vec![pred(
+                1,
+                Some("Illuminate\\Support\\Facades\\Facade::__callStatic"),
+            )],
+        };
+        // Concrete: wrong (didn't cross to LogManager). Immediate: correct.
+        let concrete = score_callsites_conv(&labels, &run, Convention::Concrete).overall;
+        let immediate = score_callsites_conv(&labels, &run, Convention::Immediate).overall;
+        assert_eq!((concrete.correct, concrete.wrong), (0, 1));
+        assert_eq!((immediate.correct, immediate.wrong), (1, 0));
     }
 
     #[test]
