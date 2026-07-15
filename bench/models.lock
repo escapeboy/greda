@@ -13,11 +13,22 @@
   },
   "s5_ndcg_corpora": {
     "_doc": "TEMPORAL HONESTY (guardrail 1): S5 retrieval + nDCG ground truth use PRE-FIX checkouts that predate the mined bug fixes. Only bug PRs merged AFTER each pin's date are mined, so the ground-truth symbol is in its pre-fix ('issue open') form — retrieval is tested against code as it was when the user asked, not the hindsight-named version. Separate from the S1/S4 corpus pins (which are current HEAD).",
-    "checkouts": "/Users/katsarov/htdocs/greda-corpora-s5/{symfony,firefly-iii}; monica uses its existing 2025-08-30 pin",
-    "pins": {
-      "symfony/symfony": { "tag": "v7.2.0", "sha": "fd9802a48e0e275bf5cfc1af3dca6f8295d4f754", "mine_since": "2025-11-15", "bug_label": "Bug" },
-      "firefly-iii/firefly-iii": { "tag": "v6.4.8", "date": "2025-11-13", "mine_since": "2025-11-14", "bug_label": "bug" },
-      "monicahq/monica": { "sha": "e08e91734170b6bbd582cb578532c3948196124e", "date": "2025-08-30", "mine_since": "2025-08-31", "bug_label": "bug" }
+    "_corpus_source_correction": "2026-07-15 referee ruling: the first S5 mine collapsed to 90 symfony / 1 firefly / 0 monica — WRONG STACK (product = Laravel APP code; symfony is a framework) + WRONG INTENT SOURCE (framework-maintainer bug PRs are expert-language, not the confused-user intent the embedding tier exists for). Fix: PRIMARY tier = Laravel APP corpora with ALIVE post-pin bug windows (windows verified via probe_trackers.py / probe_yield.py BEFORE pinning — a dead post-pin window is what killed the old monica@2025-08-30 pin). symfony stays as SECONDARY framework tier (the 90 candidates are valid, just not the whole set). firefly@v6.4.8 and monica@2025-08-30 DROPPED (bot-heavy/dead windows). nDCG is reported split by corpus-type (laravel-app vs framework).",
+    "checkouts_dir": "/Users/katsarov/htdocs/greda-corpora-s5/",
+    "laravel_app_primary": {
+      "_doc": "Real Laravel applications — Eloquent models, controllers, jobs, events, service providers, domain services. Bug PRs written in USER/problem language. Mined labelless (POS_TITLE bug-title filter) because app repos label the ISSUE, not the fixing PR. Windows probed alive before pinning.",
+      "pixelfed/pixelfed":     { "checkout": "pixelfed-app",  "tag": "v0.12.5",          "sha": "9e34cfe9df56b24c64925de90a208ceacfc07ce0", "date": "2025-03-24", "mine_since": "2025-03-25", "mode": "labelless" },
+      "akaunting/akaunting":   { "checkout": "akaunting-app", "tag": "3.1.18",           "sha": "62315c98b5f8f47bb4abc8f26a07775c6be476f1", "date": "2025-04-29", "mine_since": "2025-04-30", "mode": "labelless", "note": "has a real 'Bug' label (on issues); labelless title-mode catches the superset" },
+      "monicahq/monica":       { "checkout": "monica-app",    "tag": "v5.0.0-beta.5",    "sha": "0c9a7dd1405f71fc46ea97f87b6c4ae67a423df3", "date": "2025-04-21", "mine_since": "2025-04-22", "mode": "labelless", "note": "EARLIER pin than the dropped 2025-08-30 one — its alive window is 2025-06..08 (dead after 2025-09)" },
+      "koel/koel":             { "checkout": "koel-app",      "tag": "v7.2.2",           "sha": "fa765a0b0ab0a6f7fa0f2270fdbe3ecb6724d820", "date": "2025-03-17", "mine_since": "2025-03-18", "mode": "labelless", "note": "hyperactive tracker but PHP-thin (API backend + Vue SPA) — most fixes are frontend, low app-code yield" }
+    },
+    "framework_secondary": {
+      "_doc": "PHP framework code — kept as a secondary data point, NOT the headline. Framework-maintainer bug PRs are expert-language.",
+      "symfony/symfony": { "checkout": "symfony", "tag": "v7.2.0", "sha": "fd9802a48e0e275bf5cfc1af3dca6f8295d4f754", "mine_since": "2025-11-15", "bug_label": "Bug" }
+    },
+    "dropped": {
+      "firefly-iii/firefly-iii@v6.4.8": "bot-heavy tracker, no usable bug label (only 'needs-moar-debug', 0 merged) — 1 candidate; not worth a tier",
+      "monicahq/monica@2025-08-30": "post-pin window dead (0 merged PRs after 2025-09) — superseded by the earlier v5.0.0-beta.5 pin above"
     }
   },
   "ane_spike_tooling": {

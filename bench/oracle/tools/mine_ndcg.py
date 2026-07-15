@@ -44,9 +44,19 @@ SKIP_TITLE = re.compile(
     r"test|refactor|rename|comment|whitespace|formatting)\b",
     re.I,
 )
-# PHP symbol definitions changed in a patch.
+# PHP symbol definitions changed in a patch (the signature line itself is +/-/context).
 SYM = re.compile(r"^[+\- ].*?\bfunction\s+(\w+)\s*\(", re.M)
 CLASS = re.compile(r"^[+\- ].*?\b(?:class|trait|interface)\s+(\w+)", re.M)
+# The ENCLOSING symbol of a change — git puts the containing function/class after the
+# `@@ -a,b +c,d @@` marker (function-context). A bug fix usually edits a method BODY,
+# so the method name appears ONLY here, never on a changed line. This is the symptom's
+# symbol and the primary ground-truth source; without it yield collapses to fixes that
+# happen to touch a signature line. e.g. `@@ -27,7 +27,10 @@ public function handle()`.
+HUNK_CTX = re.compile(
+    r"^@@ .*? @@\s*.*?\b(?:function\s+(\w+)\s*\(|"
+    r"(?:class|trait|interface)\s+(\w+))",
+    re.M,
+)
 # "Fixes #123" / "Closes #123" linking a PR to its issue.
 LINKED = re.compile(r"\b(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?)\s+#(\d+)", re.I)
 
@@ -70,6 +80,14 @@ def symbols_in_checkout(symset, names):
     return [n for n in names if n in symset]
 
 
+# Non-app Laravel paths: no queryable app symbols live here, so a fix touching them
+# is not a semantic-retrieval target. (Blade *.blade.php also caught by `.php` +
+# /views/, but list it explicitly.)
+NON_APP = re.compile(
+    r"/(migrations|seeders|seeds|factories|config|routes|lang|views|"
+    r"public|bootstrap|storage|node_modules|vendor)/|\.blade\.php$",
+    re.I,
+)
 BOT = re.compile(r"(\[bot\]|dependabot|github-actions|renovate)", re.I)
 # Positive bug-language for repos WITHOUT a bug label (e.g. firefly): the title
 # must describe a malfunction, not a feature/chore.
@@ -124,24 +142,46 @@ def main() -> int:
         num = pr["number"]
         # Pull the fixing diff's changed symbols.
         files = gh(f"/repos/{repo}/pulls/{num}/files?per_page=100") or []
-        if not (1 <= len(files) <= 4):  # small, precise diffs only
+        if not (1 <= len(files) <= 6):  # small, precise diffs only
             continue
-        names = set()
+        # symbol name -> set of production files it was fixed in (qualification: a bare
+        # method like `handle` is ambiguous across Jobs; the file disambiguates it for
+        # the retrieval harness, which scores QUALIFIED symbols).
+        sym_files = {}
+
+        def add(name, fn):
+            sym_files.setdefault(name, set()).add(fn)
+
         for f in files:
-            # Ground truth is the PRODUCTION symbol fixed, never the test that
-            # exercises it — skip test files entirely.
-            if re.search(r"/Tests?/|Test\.php$", f.get("filename", "")):
+            fn = f.get("filename", "")
+            # Ground truth is the PRODUCTION APP symbol fixed. Skip: tests; the
+            # non-app Laravel dirs (migrations/seeders/factories/config/routes/
+            # lang/views/bootstrap/public) which hold no queryable app symbols; and
+            # anything that isn't PHP (Vue/JS/TS frontend that pixelfed/koel carry).
+            if re.search(r"/Tests?/|Test\.php$", fn):
+                continue
+            if not fn.endswith(".php") or NON_APP.search(fn):
                 continue
             patch = f.get("patch", "") or ""
-            names.update(SYM.findall(patch))
-            names.update(CLASS.findall(patch))
+            for n in SYM.findall(patch):
+                add(n, fn)
+            for n in CLASS.findall(patch):
+                add(n, fn)
+            # Enclosing function/class from every hunk header — the method whose body
+            # was fixed (usually the real symptom target).
+            for fn_name, cls_name in HUNK_CTX.findall(patch):
+                if fn_name:
+                    add(fn_name, fn)
+                if cls_name:
+                    add(cls_name, fn)
         # Drop test methods (test*), magic methods (__*), and trivially short names —
         # generic/ambiguous ground truth that any class has.
-        names = {
-            n
-            for n in names
+        sym_files = {
+            n: fs
+            for n, fs in sym_files.items()
             if len(n) > 3 and not n.startswith(("test", "__", "provide", "data"))
         }
+        names = set(sym_files)
         # >6 production symbols → too diffuse to have a precise symptom target; drop.
         if not (1 <= len(names) <= 6):
             continue
@@ -171,6 +211,9 @@ def main() -> int:
         cand = {
             "query": query_text,
             "candidate_symbols": sorted(present),  # referee narrows to the symptom's
+            # file(s) each candidate symbol was fixed in — qualifies ambiguous names
+            # (handle/render/boot) for harness scoring.
+            "symbol_files": {n: sorted(sym_files[n]) for n in sorted(present)},
             "relevant_symbols": sorted(present) if not needs_referee_pick else [],
             "needs_referee_pick": needs_referee_pick,
             "source": f"https://github.com/{repo}/pull/{num}",
