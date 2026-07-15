@@ -1,6 +1,11 @@
 # ADR-0005 — Embeddings: Core ML / ANE on macOS, ONNX Runtime elsewhere
 
 **Status:** Accepted · **Date:** 2026-07-14
+**Amended by:** [[0008-encoder-model]] (2026-07-15) — the *model premise* below
+(`nomic-embed-code` at "~250–500 MB") is superseded: the S5 spike found it is a
+7B/14 GB decoder, off-ANE. The ANE-tier encoder is now `jina-embeddings-v2-base-code`
+(161M, 768d, ~330 MB). This ADR's two-backend architecture, fp16 choice, and
+"never bundle" rule are unchanged.
 
 ## Context
 
