@@ -26,7 +26,7 @@ use crate::dataset::{self, CallSite, Query, Stratum};
 use crate::harness;
 use crate::results::{
     self, AblationRun, CallSiteRun, ExpectedCounts, FixtureCounts, GredaFullIndex, QueryLatency,
-    RetrievalRun, RssInvariancePoint, T0Timings, UpstreamBaseline,
+    RetrievalRun, RssInvariancePoint, T0Timings, UpstreamBaseline, WithinRunRss,
 };
 
 /// Status of a single check.
@@ -322,50 +322,85 @@ fn gate_s1() -> Vec<Check> {
         }
     }
 
-    // RSS FLAT w.r.t. corpus SIZE (build-plan S1). The invariant (architecture.md /
-    // graph.rs) is that peak RSS is bounded by *distinct symbols* (~node count),
-    // NOT by the edge stream that dominates total graph size — the interner is the
-    // one retained structure. So across a corpus size range, peak RSS must scale
-    // SUB-LINEARLY with edges: a leak would make MB-per-edge rise as edges grow;
-    // Greda's must not. Gated: (a) every corpus ≤ 500 MB (build-plan cap), and
-    // (b) the most-edge corpus is no less memory-efficient per edge than the
-    // fewest-edge one (MB/edge non-increasing with size). linux (≤1.5 GB, flat) is
-    // reported-not-gating (needs C/C++ extraction). See `measure s1invariance`.
-    match result::<Vec<RssInvariancePoint>>("s1-rss-invariance.json") {
-        Ok(Some(pts)) if pts.len() >= 2 => {
-            let cap_ok = pts.iter().all(|p| p.peak_rss_mb <= 500);
-            let smallest = pts.iter().min_by_key(|p| p.edges).unwrap();
-            let largest = pts.iter().max_by_key(|p| p.edges).unwrap();
-            let per_edge = |p: &RssInvariancePoint| p.peak_rss_mb as f64 / p.edges.max(1) as f64;
-            let kb_per_node =
-                |p: &RssInvariancePoint| p.peak_rss_mb as f64 * 1000.0 / p.nodes.max(1) as f64;
-            let sublinear = per_edge(largest) <= per_edge(smallest);
-            let peak = pts.iter().map(|p| p.peak_rss_mb).max().unwrap();
-            checks.push(check(
-                "rss-flat-bounded",
-                cap_ok && sublinear,
-                format!(
-                    "peak {peak} MB (≤500 all={cap_ok}); MB/edge {:.3} @{}e ({}) ≤ {:.3} @{}e ({}) = sub-linear-in-edges {sublinear}; RSS tracks nodes: {:.0}→{:.0} KB/node",
-                    per_edge(largest) * 1000.0,
-                    largest.edges,
-                    largest.corpus,
-                    per_edge(smallest) * 1000.0,
-                    smallest.edges,
-                    smallest.corpus,
-                    kb_per_node(smallest),
-                    kb_per_node(largest),
-                ),
-            ));
+    // RSS FLAT WITHIN A SINGLE INDEX (build-plan S1) — the primary metric. Sample
+    // RSS through one index of the largest supported corpus; the trajectory must
+    // NOT climb monotonically to the end. This is the streaming-writer leak test
+    // (the class upstream documents). Measured on ANONYMOUS memory (mmap off), the
+    // leak-relevant quantity. Threshold: peak ≤ 500 MB AND flat — STRICT reading:
+    // after the initial ramp, RSS must have plateaued (peak reached well before the
+    // end and little tail growth). A tail that keeps climbing = FAIL, whatever the
+    // cause. See `measure s1flat` and docs/blockers/s1.md.
+    match result::<WithinRunRss>("s1-rss-withinrun.json") {
+        Ok(Some(w)) => {
+            // Drop leading discovery samples where `ps` reports <5 MB (pre-alloc).
+            let traj: Vec<u64> = w
+                .anon
+                .iter()
+                .map(|p| p.rss_mb)
+                .skip_while(|&mb| mb < 5)
+                .collect();
+            if traj.len() < 5 {
+                checks.push(pending(
+                    "rss-flat-bounded",
+                    "measure s1flat: within-run trajectory too short to assess flatness",
+                ));
+            } else {
+                let peak = *traj.iter().max().unwrap();
+                let peak_idx = traj.iter().position(|&v| v == peak).unwrap();
+                // Fraction of the (post-discovery) run at which peak is first hit:
+                // a plateau tops out early and holds; a monotonic climb tops at the end.
+                let peak_frac = peak_idx as f64 / (traj.len() - 1) as f64;
+                // Tail growth after RSS first reaches 60% of peak (ramp done).
+                let ramp_end = traj.iter().position(|&v| v * 5 >= peak * 3).unwrap_or(0);
+                let tail_growth = peak.saturating_sub(traj[ramp_end]);
+                let tail_growth_pct = tail_growth as f64 / peak as f64 * 100.0;
+                // STRICT: plateaued (peak by 80% of run) AND small tail growth (≤5%).
+                let flat = peak_frac <= 0.80 && tail_growth_pct <= 5.0;
+                let cap_ok = peak <= 500;
+                checks.push(check(
+                    "rss-flat-bounded",
+                    flat && cap_ok,
+                    format!(
+                        "within-run (symfony, anon) peak {peak} MB (≤500={cap_ok}); peak reached at {:.0}% of run (plateau if ≤80%); post-ramp tail growth {tail_growth} MB ({tail_growth_pct:.0}% of peak, flat if ≤5%) → flat={flat}",
+                        peak_frac * 100.0
+                    ),
+                ));
+            }
         }
-        Ok(Some(_)) => checks.push(pending(
-            "rss-flat-bounded",
-            "measure s1invariance: need ≥2 corpora in s1-rss-invariance.json to test size-invariance",
-        )),
         Ok(None) => checks.push(pending(
             "rss-flat-bounded",
-            "lane A: write bench/results/s1-rss-invariance.json (`measure s1invariance` — per-corpus peak RSS)",
+            "lane A: write bench/results/s1-rss-withinrun.json (`measure s1flat` — within-run RSS trajectory)",
         )),
         Err(e) => checks.push(check("rss-flat-bounded", false, format!("malformed: {e}"))),
+    }
+
+    // SECOND, separate property (NOT the RSS-flat gate): MB/edge scaling across a
+    // corpus size range. Reported for insight — RSS should track distinct symbols
+    // (~nodes), not the edge stream. Informational; does not gate S1.
+    if let Ok(Some(pts)) = result::<Vec<RssInvariancePoint>>("s1-rss-invariance.json")
+        && pts.len() >= 2
+    {
+        let smallest = pts.iter().min_by_key(|p| p.edges).unwrap();
+        let largest = pts.iter().max_by_key(|p| p.edges).unwrap();
+        let per_edge = |p: &RssInvariancePoint| p.peak_rss_mb as f64 / p.edges.max(1) as f64;
+        let kb_per_node =
+            |p: &RssInvariancePoint| p.peak_rss_mb as f64 * 1000.0 / p.nodes.max(1) as f64;
+        let sublinear = per_edge(largest) <= per_edge(smallest);
+        checks.push(check(
+            "mb-per-edge-scaling",
+            sublinear,
+            format!(
+                "[informational, not the RSS-flat gate] MB/edge {:.3} @{}e ({}) ≤ {:.3} @{}e ({}) = sub-linear {sublinear}; RSS tracks nodes {:.0}→{:.0} KB/node",
+                per_edge(largest) * 1000.0,
+                largest.edges,
+                largest.corpus,
+                per_edge(smallest) * 1000.0,
+                smallest.edges,
+                smallest.corpus,
+                kb_per_node(smallest),
+                kb_per_node(largest),
+            ),
+        ));
     }
 
     // T0 graph-queryable: laravel ≤ 2 s, django ≤ 3 s (architecture.md targets).

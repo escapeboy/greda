@@ -56,6 +56,12 @@ pub fn run(target: &str) -> Result<()> {
         // per-corpus peak RSS across a size range, each in a FRESH process so
         // allocator retention from one corpus cannot contaminate the next.
         "s1invariance" => s1_invariance(),
+        // Within-run RSS flatness (build-plan S1): sample RSS through a single
+        // index of the largest supported corpus; the trajectory must plateau, not
+        // climb monotonically — proving the streaming writer never accumulates the
+        // graph in memory (the leak class upstream has). Anonymous memory is the
+        // leak-relevant quantity, so it is measured with mmap off.
+        "s1flat" => s1_flat(),
         "s2" => s2(),
         "s3" => s3(),
         "all" => {
@@ -68,7 +74,9 @@ pub fn run(target: &str) -> Result<()> {
         // the referee — greda-bench must not drive greda's resolver (M0 boundary).
         // `gate S4` here only SCORES the engine's artefact against the oracle.
         other => {
-            anyhow::bail!("unknown measure target `{other}` (expected s1|s1invariance|s2|s3|all)")
+            anyhow::bail!(
+                "unknown measure target `{other}` (expected s1|s1invariance|s1flat|s2|s3|all)"
+            )
         }
     }
 }
@@ -159,6 +167,86 @@ fn s1_invariance() -> Result<()> {
         }));
     }
     write_artefact("s1-rss-invariance.json", &Value::Array(rows))
+}
+
+/// Locate the sibling `greda` CLI next to this bench binary (same target dir).
+fn sibling_greda() -> Result<PathBuf> {
+    std::env::current_exe()?
+        .parent()
+        .map(|d| d.join("greda"))
+        .filter(|p| p.exists())
+        .context(
+            "greda binary not found next to greda-bench — build it first \
+             (`cargo build --release -p greda-cli`) and run the matching profile",
+        )
+}
+
+/// Sample a child `greda index` process's RSS every ~80 ms through a full index
+/// of `dir`. `mmap_bytes` sets `GREDA_MMAP_BYTES` (0 isolates anonymous memory).
+/// Returns the trajectory as `[{t_ms, rss_mb}]`.
+fn sample_index_rss(greda: &Path, dir: &str, project: &str, mmap_bytes: u64) -> Result<Vec<Value>> {
+    let root = corpus_root(dir);
+    if !root.exists() {
+        anyhow::bail!("{dir} corpus missing at {}", root.display());
+    }
+    let mut child = std::process::Command::new(greda)
+        .arg("index")
+        .arg(&root)
+        .args(["--mode", "full", "--project", project])
+        .env("GREDA_MMAP_BYTES", mmap_bytes.to_string())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .context("spawn greda index")?;
+    let pid = child.id();
+    let t0 = Instant::now();
+    let mut traj: Vec<Value> = Vec::new();
+    loop {
+        if let Some(kb) = rss_kb(pid) {
+            traj.push(json!({ "t_ms": t0.elapsed().as_millis() as u64, "rss_mb": kb / 1024 }));
+        }
+        match child.try_wait()? {
+            Some(_) => break,
+            None => std::thread::sleep(std::time::Duration::from_millis(80)),
+        }
+    }
+    Ok(traj)
+}
+
+/// Within-run RSS flatness on the largest supported corpus (symfony). Emits the
+/// full trajectory under BOTH the shipped mmap (total RSS — includes reclaimable
+/// mmap'd DB file pages) and mmap off (anonymous memory — the leak-relevant
+/// quantity). The referee analyses the anon trajectory for a plateau (`gate_s1`).
+fn s1_flat() -> Result<()> {
+    println!("measure S1 (within-run RSS flatness, symfony):");
+    let greda = sibling_greda()?;
+    let anon = sample_index_rss(&greda, "symfony", "flat-anon", 0)?;
+    let shipped = sample_index_rss(&greda, "symfony", "flat-shipped", 2_147_483_648)?;
+    let peak = |t: &[Value]| {
+        t.iter()
+            .filter_map(|v| v["rss_mb"].as_u64())
+            .max()
+            .unwrap_or(0)
+    };
+    eprintln!(
+        "  anon peak {} MB ({} samples); shipped-mmap peak {} MB ({} samples)",
+        peak(&anon),
+        anon.len(),
+        peak(&shipped),
+        shipped.len()
+    );
+    write_artefact(
+        "s1-rss-withinrun.json",
+        &json!({
+            "corpus": "symfony",
+            "anon": anon,
+            "shipped_mmap": shipped,
+            "_doc": "Within-run RSS trajectory. 'anon' = GREDA_MMAP_BYTES=0 (anonymous \
+                     memory, the leak-relevant quantity — must plateau). 'shipped_mmap' = \
+                     2 GB default (total RSS; climbs with reclaimable mmap'd DB file pages, \
+                     NOT a leak). The gate analyses 'anon'.",
+        }),
+    )
 }
 
 /// Resident set size in KB for `pid` via `ps` (portable across macOS/Linux).

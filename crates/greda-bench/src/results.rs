@@ -65,8 +65,24 @@ pub struct GredaCorpusRun {
     pub peak_rss_mb: u64,
 }
 
-/// S1 — one corpus's peak RSS + graph size, for the cross-corpus RSS-invariance
-/// gate (`measure s1invariance`). RSS must track `nodes` (~distinct symbols), not
+/// S1 — within-run RSS trajectory (`measure s1flat`): the PRIMARY RSS-flat metric.
+/// `anon` is anonymous memory (mmap off — the leak-relevant quantity); the gate
+/// asserts it plateaus rather than climbing monotonically to the end.
+#[derive(Debug, Clone, Deserialize)]
+pub struct WithinRunRss {
+    pub anon: Vec<RssPoint>,
+}
+
+/// One within-run RSS sample.
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct RssPoint {
+    #[allow(dead_code)]
+    pub t_ms: u64,
+    pub rss_mb: u64,
+}
+
+/// S1 — one corpus's peak RSS + graph size, for the cross-corpus MB/edge-scaling
+/// metric (`measure s1invariance`). RSS must track `nodes` (~distinct symbols), not
 /// `edges` (the corpus-size dimension).
 #[derive(Debug, Clone, Deserialize)]
 pub struct RssInvariancePoint {

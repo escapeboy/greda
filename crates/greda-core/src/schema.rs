@@ -89,15 +89,29 @@ pub fn open_in_memory() -> Result<Connection> {
     Ok(conn)
 }
 
+/// Default `mmap_size`: 2 GB (ADR-0002 read-path optimization).
+const DEFAULT_MMAP_BYTES: u64 = 2_147_483_648;
+
 fn configure(conn: &Connection) -> Result<()> {
     // ADR-0002 engine pragmas. `execute_batch` is used because some PRAGMAs
     // (journal_mode) return a row that `execute` would reject.
-    conn.execute_batch(
+    //
+    // `mmap_size` is environment-tunable via `GREDA_MMAP_BYTES` (bytes). It is a
+    // READ-path optimization; under it, `ps rss` counts touched DB *file* pages
+    // (reclaimable, file-backed) as resident, which inflates the apparent RSS of a
+    // write-heavy index even though anonymous/heap memory stays flat. The S1
+    // within-run leak measurement sets it to 0 to isolate anonymous memory (the
+    // leak-relevant quantity); production leaves the 2 GB default.
+    let mmap_bytes = std::env::var("GREDA_MMAP_BYTES")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(DEFAULT_MMAP_BYTES);
+    conn.execute_batch(&format!(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
          PRAGMA foreign_keys = ON;
-         PRAGMA mmap_size = 2147483648;",
-    )?;
+         PRAGMA mmap_size = {mmap_bytes};",
+    ))?;
     Ok(())
 }
 
