@@ -190,8 +190,18 @@ def main():
         elif kind == "collapsed" and via == "eloquent":
             stratum = "eloquent"
             immediate = "Illuminate\\Database\\Eloquent\\Model::__call"
-            m = THIS_PROP_CALL.search(src) or STATIC_CALL.search(src)
-            symbol = src.strip()[:60]
+            # symbol MUST be `Class::method` / `$recv->method` (not the whole line) or
+            # emit-s4's method_col mis-anchors onto an argument token (bug: resolved
+            # `$type->value` -> BackedEnum::$value instead of `create`).
+            mb = basename(concrete)
+            ms = STATIC_CALL.search(src)
+            mp = THIS_PROP_CALL.search(src)
+            if ms and ms.group(2) == mb:
+                symbol = f"{ms.group(1)}::{ms.group(2)}"
+            elif mp and mp.group(2) == mb:
+                symbol = f"$this->{mp.group(1)}->{mp.group(2)}"
+            else:
+                symbol = mb  # method appears in a chain; anchor on the method name
         elif kind == "direct":
             mb = basename(concrete)
             # container: app(Foo::class)->method() (and resolve/make variants)
