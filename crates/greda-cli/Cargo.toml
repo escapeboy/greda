@@ -29,6 +29,8 @@ tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "signal"]
 # (keeps the default build free of the ONNX Runtime link); the S5 harness builds
 # `--features ort`.
 ort = ["greda-core/ort"]
+# Remote encoder over an OpenAI-compatible endpoint (ADR-0010): GREDA_EMBED_ENDPOINT.
+remote-encoder = ["greda-core/remote-encoder"]
 
 [lints]
 workspace = true

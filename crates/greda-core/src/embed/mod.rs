@@ -36,6 +36,9 @@ pub mod vec_store;
 #[cfg(feature = "ort")]
 pub mod ort_encoder;
 
+#[cfg(feature = "remote-encoder")]
+pub mod remote_encoder;
+
 #[cfg(feature = "compute-coreml")]
 pub mod coreml;
 

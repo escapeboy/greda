@@ -11,23 +11,35 @@ use greda_core::graph::Store;
 use greda_core::search::{self, Mode};
 use serde_json::json;
 
-/// Build the ONNX encoder if the `ort` feature is on and both model paths are set.
-#[cfg(feature = "ort")]
+/// Pick the encoder from configuration (ADR-0010): a remote OpenAI-compatible
+/// endpoint (`GREDA_EMBED_ENDPOINT`) takes precedence when set; otherwise the local
+/// `ort` encoder (`GREDA_MODEL` + `GREDA_TOKENIZER`). None if neither is configured —
+/// BM25 + graph-proximity still work. Local is the default; a remote backend is only
+/// active because the user set it, and we say so on stderr ("code leaves the machine").
+#[allow(clippy::unnecessary_wraps)]
 pub fn build_encoder() -> Result<Option<Box<dyn greda_core::embed::Encoder>>> {
-    let (Some(model), Some(tok)) = (
+    #[cfg(feature = "remote-encoder")]
+    if let Some(ep) = std::env::var_os("GREDA_EMBED_ENDPOINT") {
+        let ep = ep.to_string_lossy().into_owned();
+        let model = std::env::var("GREDA_EMBED_MODEL")
+            .unwrap_or_else(|_| "jina-embeddings-v2-base-code".to_string());
+        let key = std::env::var("GREDA_EMBED_KEY").ok();
+        eprintln!("greda: remote encoder -> {ep} (ADR-0010: code leaves the machine)");
+        let enc = greda_core::embed::remote_encoder::RemoteEncoder::new(ep, model, key);
+        return Ok(Some(Box::new(enc)));
+    }
+    #[cfg(feature = "ort")]
+    if let (Some(model), Some(tok)) = (
         std::env::var_os("GREDA_MODEL"),
         std::env::var_os("GREDA_TOKENIZER"),
-    ) else {
-        return Ok(None);
-    };
-    let enc =
-        greda_core::embed::ort_encoder::OrtEncoder::from_files(Path::new(&model), Path::new(&tok))
-            .context("build ort encoder from GREDA_MODEL / GREDA_TOKENIZER")?;
-    Ok(Some(Box::new(enc)))
-}
-
-#[cfg(not(feature = "ort"))]
-pub fn build_encoder() -> Result<Option<Box<dyn greda_core::embed::Encoder>>> {
+    ) {
+        let enc = greda_core::embed::ort_encoder::OrtEncoder::from_files(
+            Path::new(&model),
+            Path::new(&tok),
+        )
+        .context("build ort encoder from GREDA_MODEL / GREDA_TOKENIZER")?;
+        return Ok(Some(Box::new(enc)));
+    }
     Ok(None)
 }
 

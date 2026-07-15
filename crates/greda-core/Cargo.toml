@@ -29,6 +29,7 @@ sqlite-vec = "0.1.9"
 schemars = { version = "1.2.1", optional = true }
 ort = { version = "2.0.0-rc.12", features = ["coreml"], optional = true }
 tokenizers = { version = "0.23.1", default-features = false, features = ["onig"], optional = true }
+ureq = { version = "2.12.1", features = ["json"], optional = true }
 
 [lints]
 workspace = true
@@ -37,6 +38,9 @@ workspace = true
 # `ort` (ONNX Runtime) encoder — off by default so the default build/CI stays
 # offline-green (enabling it links onnxruntime, downloaded at build time).
 ort = ["dep:ort", "dep:tokenizers"]
+# Remote encoder over an OpenAI-compatible /v1/embeddings endpoint (ADR-0010) —
+# self-hosted (HF TEI / runpod / own GPU) or third-party API. Off by default.
+remote-encoder = ["dep:ureq"]
 # Core ML / ANE Swift shim (`greda-compute-macos`) — off by default; the dylib
 # and its `build.rs` link glue only exist when this is enabled on macOS.
 compute-coreml = []
