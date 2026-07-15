@@ -100,6 +100,15 @@ pub struct CallSite {
     /// direct sites, where it is taken to equal `expected_decl_symbol`.
     #[serde(default)]
     pub immediate_decl_symbol: Option<String>,
+    /// Polymorphic ruling (build-plan 2026-07-15): when a call dispatches through
+    /// an interface/abstract/inherited-trait method, the DECLARED type's method is
+    /// ALSO a correct answer, not a miss. These declared-type FQNs (derived from
+    /// source, independent of any LSP) score as hits alongside `expected_decl_symbol`.
+    #[serde(default)]
+    pub accept_also: Vec<String>,
+    /// True iff this site has ≥1 `accept_also` — a known two-valid-answers case.
+    #[serde(default)]
+    pub polymorphic: bool,
     /// Which of the seven strata this site exercises.
     pub stratum: Stratum,
     /// Which corpus the site is drawn from (`laravel/framework` or `firefly-iii`).

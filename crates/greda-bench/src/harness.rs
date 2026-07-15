@@ -106,8 +106,12 @@ pub fn score_callsites_conv(
     for label in labels {
         let key = (label.file.as_str(), label.line, label.col);
         let expected = expected_under(label, conv);
+        // Polymorphic ruling: a declared interface/abstract/trait method is also a
+        // hit (concrete convention only — the immediate convention has its own label).
+        let poly_ok =
+            |sym: &str| conv == Convention::Concrete && label.accept_also.iter().any(|a| a == sym);
         match preds.get(&key) {
-            Some(Some(sym)) if *sym == expected => {
+            Some(Some(sym)) if *sym == expected || poly_ok(sym) => {
                 *correct.entry(label.stratum).or_insert(0) += 1;
             }
             Some(Some(_)) => {
@@ -230,7 +234,8 @@ pub fn coverage_report(labels: &[CallSite], run: &CallSiteRun) -> BTreeMap<Strat
                 // Dynamic stratum + no via = the honest non-concrete fallback.
                 if is_dynamic(label.stratum) && via.is_none() {
                     sc.fallback += 1;
-                } else if *p == label.expected_decl_symbol {
+                } else if *p == label.expected_decl_symbol || label.accept_also.contains(p) {
+                    // includes the polymorphic declared-type answer.
                     sc.concrete_correct += 1;
                 } else {
                     sc.concrete_wrong += 1;
@@ -338,6 +343,8 @@ mod tests {
             expected_decl_file: "d.php".into(),
             expected_decl_symbol: expected.into(),
             immediate_decl_symbol: None,
+            accept_also: Vec::new(),
+            polymorphic: false,
             stratum,
             corpus: "laravel/framework".into(),
         }
@@ -453,6 +460,8 @@ mod tests {
             immediate_decl_symbol: Some(
                 "Illuminate\\Support\\Facades\\Facade::__callStatic".into(),
             ),
+            accept_also: Vec::new(),
+            polymorphic: false,
             stratum: Stratum::Facade,
             corpus: "firefly-iii".into(),
         }];

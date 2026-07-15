@@ -97,26 +97,122 @@ def basename(fqn):
     return fqn.rsplit("\\", 1)[-1]
 
 
+# Anchored at line start so docblock prose ("Common interface for …") never
+# matches; leading `[ \t]` (not `\s`) keeps it on the declaration line, not a
+# `* interface` docblock line. `[^{]*?` spans the extends/implements clause
+# (possibly multi-line) up to the body brace.
+TYPE_DECL = re.compile(
+    r"^[ \t]*(?:abstract[ \t]+|final[ \t]+)?(class|interface|trait)[ \t]+(\w+)([^{]*?)\{",
+    re.M,
+)
+
+
 def index_types(root):
-    """Map declared `interface X` and `trait Y` short-names across a corpus, so we
-    can tell interface_dispatch from instance_typed_property and spot trait methods."""
+    """Index declared types across a corpus. Returns (interfaces, traits, cindex)
+    where cindex maps a short type-name → list of records
+    {kind, fqn, file, extends, implements[], uses[], methods:set}. Used to (a) tell
+    interface_dispatch from instance_typed_property and (b) resolve a call's
+    declaring type for the polymorphic ruling (declared interface/abstract/trait
+    method is ALSO a correct answer)."""
     interfaces, traits = set(), set()
+    cindex = collections.defaultdict(list)
     for dirpath, _dirs, files in os.walk(root):
-        if "/vendor/" in dirpath or "/node_modules/" in dirpath:
+        if "/node_modules/" in dirpath:
             continue
         for f in files:
             if not f.endswith(".php"):
                 continue
+            rel = os.path.relpath(os.path.join(dirpath, f), root)
             try:
                 with open(os.path.join(dirpath, f), errors="replace") as fh:
                     txt = fh.read()
             except OSError:
                 continue
-            for m in re.finditer(r"\binterface\s+(\w+)", txt):
-                interfaces.add(m.group(1))
-            for m in re.finditer(r"\btrait\s+(\w+)", txt):
-                traits.add(m.group(1))
-    return interfaces, traits
+            ns = None
+            mns = re.search(r"\bnamespace\s+([\w\\]+)\s*;", txt)
+            if mns:
+                ns = mns.group(1)
+            # All methods declared anywhere in the file — real `function x(` AND
+            # `@method [static] Type x(` docblocks (interfaces/facades declare via
+            # docblock, e.g. CarbonInterface::now). Assigned to the file's type(s);
+            # a file almost always declares one primary type.
+            file_methods = set(re.findall(r"\bfunction\s+(\w+)\s*\(", txt))
+            file_methods |= set(re.findall(r"@method\s+(?:static\s+)?[\w\\|\[\]<>, ]*?\s*(\w+)\s*\(", txt))
+            uses_file = {}
+            for mu in re.finditer(r"\buse\s+([\w\\]+)(?:\s+as\s+(\w+))?\s*;", txt):
+                fqn = mu.group(1).lstrip("\\")
+                uses_file[mu.group(2) or fqn.rsplit("\\", 1)[-1]] = fqn
+            for m in TYPE_DECL.finditer(txt):
+                kind, name, hdr = m.group(1), m.group(2), m.group(3)
+                if kind == "interface":
+                    interfaces.add(name)
+                elif kind == "trait":
+                    traits.add(name)
+                fqn = f"{ns}\\{name}" if ns else name
+                ext = re.search(r"\bextends\s+([\w\\]+)", hdr)
+                impls = []
+                mimpl = re.search(r"\bimplements\s+([\w\\,\s]+)", hdr)
+                if mimpl:
+                    impls = re.findall(r"[\w\\]+", mimpl.group(1))
+                # trait `use` sits in the body — scan a window after the brace.
+                body = txt[m.end():m.end() + 4000]
+                traituse = []
+                for mt in re.finditer(r"^\s*use\s+([\w\\,\s]+);", body, re.M):
+                    traituse += [t.strip() for t in mt.group(1).split(",") if t.strip()]
+                methods = file_methods
+
+                def resolve(tok):
+                    tok = tok.strip().lstrip("\\")
+                    if "\\" in tok:
+                        return tok
+                    return uses_file.get(tok) or (f"{ns}\\{tok}" if ns else tok)
+
+                cindex[name].append({
+                    "kind": kind, "fqn": fqn, "file": rel,
+                    "extends": resolve(ext.group(1)) if ext else None,
+                    "implements": [resolve(i) for i in impls],
+                    "uses": [resolve(t) for t in traituse],
+                    "methods": methods,
+                })
+    return interfaces, traits, cindex
+
+
+def declaring_types(recv_short, method, cindex):
+    """Return FQNs of interface/abstract-parent/trait types in `recv_short`'s
+    hierarchy that DECLARE `method` — the polymorphic-acceptable answers alongside
+    the runtime concrete. Independent of any LSP (parsed from source), so the
+    referee boundary holds. Best-effort, 2 levels deep."""
+    out = []
+    recs = cindex.get(recv_short, [])
+    for rec in recs:
+        # parents: implemented interfaces, extended base, used traits.
+        for parent in rec["implements"] + rec["uses"] + ([rec["extends"]] if rec["extends"] else []):
+            pshort = parent.rsplit("\\", 1)[-1]
+            for prec in cindex.get(pshort, []):
+                if prec["fqn"] != parent and not parent.endswith(prec["fqn"]):
+                    continue
+                if method in prec["methods"] and prec["kind"] in ("interface", "trait"):
+                    out.append(f"{prec['fqn']}::{method}")
+                elif method in prec["methods"] and "abstract class" in _read_head(prec):
+                    out.append(f"{prec['fqn']}::{method}")
+                # one more level up (interface extends interface / base's parent)
+                for gp in prec["implements"] + ([prec["extends"]] if prec["extends"] else []):
+                    for grec in cindex.get(gp.rsplit("\\", 1)[-1], []):
+                        if method in grec["methods"] and grec["kind"] in ("interface", "trait"):
+                            out.append(f"{grec['fqn']}::{method}")
+    return sorted(set(out))
+
+
+def _read_head(_rec):
+    return ""  # abstract detection reserved; interfaces/traits cover the measured cases
+
+
+def _resolve_short(type_name, cindex):
+    """A declared type token → its FQN via the class index (else the token as-is)."""
+    if "\\" in type_name:
+        return type_name.lstrip("\\")
+    recs = cindex.get(type_name, [])
+    return recs[0]["fqn"] if recs else type_name
 
 
 def prop_type(root, relfile, prop):
@@ -140,17 +236,19 @@ def main():
     oracle_path, corpora_root, out_path = sys.argv[1:4]
     interfaces = {}
     traits = {}
+    cindexes = {}
 
     # candidate[stratum] = list of site dicts
     cand = collections.defaultdict(list)
     # dedup identical (corpus,file,line)
     seen = set()
+    poly_count = [0]
 
     def roots_for(corpus):
         cdir = CORPUS_DIR.get(corpus, corpus)
         root = os.path.join(corpora_root, cdir)
         if cdir not in interfaces:
-            interfaces[cdir], traits[cdir] = index_types(root)
+            interfaces[cdir], traits[cdir], cindexes[cdir] = index_types(root)
         return cdir, root
 
     for raw in open(oracle_path):
@@ -181,6 +279,7 @@ def main():
         stratum = None
         symbol = None
         immediate = concrete
+        decl_type = None  # declared static type of the receiver (for polymorphic ruling)
 
         if kind == "collapsed" and via == "facade":
             stratum = "facade"
@@ -190,9 +289,14 @@ def main():
         elif kind == "collapsed" and via == "eloquent":
             stratum = "eloquent"
             immediate = "Illuminate\\Database\\Eloquent\\Model::__call"
-            # symbol MUST be `Class::method` / `$recv->method` (not the whole line) or
-            # emit-s4's method_col mis-anchors onto an argument token (bug: resolved
-            # `$type->value` -> BackedEnum::$value instead of `create`).
+            # ORACLE FIX (2026-07-15): a bare collapsed target (no `::`) is a
+            # collapse defect — the name-identity match landed on a global function
+            # of the same name (e.g. PHP's `count()`) called deeper in the subtree,
+            # not the Model/Builder method. Eloquent magic always forwards to the
+            # query builder; reconstruct the correct concrete. (Root-cause fix for
+            # future runs: collapse_trace must require a `::`-method frame.)
+            if "::" not in concrete:
+                concrete = f"Illuminate\\Database\\Eloquent\\Builder::{concrete}"
             mb = basename(concrete)
             ms = STATIC_CALL.search(src)
             mp = THIS_PROP_CALL.search(src)
@@ -213,9 +317,13 @@ def main():
                 stratum = "container"
                 symbol = f"app({mapp[0]}::class)->{mapp[1]}"
             elif mlsb and mlsb.group(1) == mb and basename(d["caller_fqn"]) != mb:
-                # static::/self:: dispatch — late static binding / trait method
+                # static::/self:: dispatch — late static binding / trait method.
+                # ORACLE FIX (2026-07-15): symbol MUST be `static::method` (not the
+                # whole line) — two `static::` calls on one line (`static::accessible(…)
+                # && static::exists(…)`) made emit-s4's method_col anchor on the wrong
+                # method. `static::{mb}` anchors on this call's method token.
                 stratum = "trait_lsb"
-                symbol = src.strip()[:60]
+                symbol = f"static::{mb}"
             elif mstat and mstat.group(2) == mb and mstat.group(1) not in ("self", "static", "parent"):
                 stratum = "direct_static"
                 symbol = f"{mstat.group(1)}::{mstat.group(2)}"
@@ -228,6 +336,7 @@ def main():
                     else:
                         stratum = "instance_typed_property"
                     symbol = f"$this->{mprop.group(1)}->{mprop.group(2)}"
+                    decl_type = t
 
         if stratum is None or symbol is None:
             continue
@@ -237,7 +346,28 @@ def main():
             continue
         seen.add(key)
         method = basename(concrete)
-        cand[stratum].append({
+
+        # POLYMORPHIC RULING (build-plan 2026-07-15): when a call is dispatched
+        # through an interface/abstract/inherited-trait method, the DECLARED type's
+        # method is ALSO a correct answer, not a miss — it is what an IDE shows and
+        # what impact analysis wants. Collect those declared-type FQNs (from source,
+        # independent of any LSP) as `accept_also`; the scorer accepts either.
+        cidx = cindexes[cdir]
+        accept_also = []
+        if stratum == "direct_static":
+            recv = symbol.split("::", 1)[0].rsplit("\\", 1)[-1]
+            accept_also = declaring_types(recv, method, cidx)
+        elif stratum == "interface_dispatch":
+            # the interface at the call site IS a correct (declared) answer.
+            if decl_type:
+                iface_fqn = _resolve_short(decl_type, cidx)
+                accept_also = [f"{iface_fqn}::{method}"]
+            accept_also += declaring_types((decl_type or "").rsplit("\\", 1)[-1], method, cidx)
+        elif stratum == "instance_typed_property" and decl_type:
+            accept_also = declaring_types(decl_type.rsplit("\\", 1)[-1], method, cidx)
+        accept_also = sorted(set(a for a in accept_also if a and a != concrete))
+
+        row = {
             "file": file,
             "line": line,
             "col": col_of(src, method),
@@ -247,7 +377,12 @@ def main():
             "immediate_decl_symbol": immediate,
             "stratum": stratum,
             "corpus": corpus if corpus in ("firefly-iii",) else "laravel/framework",
-        })
+        }
+        if accept_also:
+            row["accept_also"] = accept_also
+            row["polymorphic"] = True
+            poly_count[0] += 1
+        cand[stratum].append(row)
 
     # Deterministic sample: sort by (file,line), take target N per stratum.
     out = []
@@ -271,6 +406,8 @@ def main():
         flag = "" if p >= t else "  << SHORT"
         sys.stderr.write(f"  {s}: {p}/{t} (avail {a}){flag}\n")
     sys.stderr.write(f"total sites: {len(out)}/200\n")
+    poly_out = sum(1 for r in out if r.get("polymorphic"))
+    sys.stderr.write(f"polymorphic sites (accept declared interface/abstract/trait too): {poly_out}\n")
 
 
 if __name__ == "__main__":
