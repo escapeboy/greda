@@ -71,6 +71,14 @@ def symbols_in_checkout(symset, names):
 
 
 BOT = re.compile(r"(\[bot\]|dependabot|github-actions|renovate)", re.I)
+# Positive bug-language for repos WITHOUT a bug label (e.g. firefly): the title
+# must describe a malfunction, not a feature/chore.
+POS_TITLE = re.compile(
+    r"\b(fix|bug|error|crash|broken|breaks?|fail(s|ed|ing)?|wrong|incorrect|"
+    r"invalid|regression|unexpected|does ?n'?t|not work|cannot|can'?t|missing|"
+    r"exception|null|undefined|throws?)\b",
+    re.I,
+)
 
 
 def main() -> int:
@@ -79,11 +87,15 @@ def main() -> int:
     )
     # Merged, bug-labelled PRs via search — human bug fixes, not bot/CI noise.
     # Page through several pages of results (each PR is one item).
+    # `label` of "-" means the repo has no bug label (e.g. firefly): mine all merged
+    # PRs and require a positive bug-language title instead.
+    labelless = label == "-"
     items = []
-    for page in range(1, 8):
+    for page in range(1, 11):
         # `merged:>since` enforces temporal honesty — only fixes AFTER the pre-fix
         # checkout, so the ground-truth symbol is in its pre-fix form.
-        q = f"repo:{repo}+is:pr+is:merged+label:{label}+merged:>{since}"
+        lbl = "" if labelless else f"+label:{label}"
+        q = f"repo:{repo}+is:pr+is:merged{lbl}+merged:>{since}"
         res = gh(
             f"/search/issues?q={q}&sort=created&order=asc&per_page=50&page={page}"
         )
@@ -105,6 +117,9 @@ def main() -> int:
         if SKIP_TITLE.search(title) or len(title) < 15:
             continue
         if BOT.search(pr.get("user", {}).get("login", "")):
+            continue
+        # Label-less repos: the title itself must describe a malfunction.
+        if labelless and not POS_TITLE.search(title):
             continue
         num = pr["number"]
         # Pull the fixing diff's changed symbols.
