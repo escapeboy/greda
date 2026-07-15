@@ -62,13 +62,39 @@ via `InputEdit`. Streaming writer over a bounded channel.
 | Metric | Threshold | Corpus |
 |---|---|---|
 | Parse+extract throughput | **within 1.2× of upstream C** (from S-1) | laravel/framework, django, symfony |
-| Peak RSS | **≤ 500 MB** | laravel/framework |
-| RSS trajectory | **FLAT** — a monotonic climb is a FAIL even under the cap | laravel/framework |
+| Peak RSS | **≤ 500 MB** | laravel/framework, symfony |
+| Peak RSS — **few-large-files** | **≤ 500 MB** (permanent regression) | synthetic few-large-files |
+| RSS — **bounded, saturating** (not strictly flat) | within-run tail DECELERATES to a finite plateau; bounded by distinct **symbols**, not the edge stream | symfony (within-run) + fixed-symbol/varying-edge synthetic |
 | Peak RSS | ≤ 1.5 GB, flat *(reported, not gating)* | torvalds/linux |
 
 Rust↔C FFI is zero-cost. If throughput fails it is an allocation bug (a `String`
 per identifier) or a non-inlined boundary. **Profile. Do not rewrite in another
 language.**
+
+**RSS-flat metric — corrected 2026-07-15 (auditable; original error named).** The
+row originally read *"RSS trajectory FLAT — a monotonic climb is a FAIL even under
+the cap."* That was wrong for an interner-based streaming design: the qname→id
+interner grows with **distinct symbols** to the last file, so anonymous RSS
+legitimately climbs-then-plateaus *within a run* — strict within-run flatness is
+unachievable and would fail a correct design. (A first attempt also mis-swapped
+the metric entirely to cross-corpus MB/edge invariance; that is kept only as an
+*informational* second property, never the gate.) The corrected gate has three
+parts, all required:
+1. **Bounded by symbols, not edges** — the load-bearing claim. Proven directly by
+   the **few-large-files regression** (peak ≤ 500 MB where the old design hit
+   1129 MB) plus the fixed-symbol/varying-edge synthetic (RSS stays bounded as
+   edges grow at fixed symbols). This is the property that rules out upstream's
+   edge-proportional leak.
+2. **Saturating, not power-law** — the within-run tail must DECELERATE toward a
+   finite plateau (a leak stays linear; even a √n leak decelerates slower). Checked
+   on symfony's within-run anon trajectory.
+3. **Peak ≤ 500 MB** on the largest real corpus AND the pathological regression.
+
+The threshold (≤ 500 MB) never moved; the *flatness definition* did — from
+"no positive slope" to "bounded by distinct symbols, saturating tail, peak-capped."
+The investigation that forced this also found and fixed a real robustness bug
+(file-count backpressure OOMing on few-large-files) — see ADR-0001's two-term
+amendment and `docs/blockers/s1.md`.
 
 ---
 

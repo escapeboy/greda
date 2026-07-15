@@ -81,6 +81,13 @@ pub struct RssPoint {
     pub rss_mb: u64,
 }
 
+/// S1 — the few-large-files regression: peak RSS of the pathological corpus that
+/// OOM'd the old file-count backpressure. Must stay ≤ 500 MB (`measure s1regression`).
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct RssRegression {
+    pub peak_rss_mb: u64,
+}
+
 /// S1 — one corpus's peak RSS + graph size, for the cross-corpus MB/edge-scaling
 /// metric (`measure s1invariance`). RSS must track `nodes` (~distinct symbols), not
 /// `edges` (the corpus-size dimension).

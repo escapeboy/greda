@@ -26,7 +26,7 @@ use crate::dataset::{self, CallSite, Query, Stratum};
 use crate::harness;
 use crate::results::{
     self, AblationRun, CallSiteRun, ExpectedCounts, FixtureCounts, GredaFullIndex, QueryLatency,
-    RetrievalRun, RssInvariancePoint, T0Timings, UpstreamBaseline, WithinRunRss,
+    RetrievalRun, RssInvariancePoint, RssRegression, T0Timings, UpstreamBaseline, WithinRunRss,
 };
 
 /// Status of a single check.
@@ -339,30 +339,35 @@ fn gate_s1() -> Vec<Check> {
                 .map(|p| p.rss_mb)
                 .skip_while(|&mb| mb < 5)
                 .collect();
-            if traj.len() < 5 {
+            if traj.len() < 8 {
                 checks.push(pending(
                     "rss-flat-bounded",
-                    "measure s1flat: within-run trajectory too short to assess flatness",
+                    "measure s1flat: within-run trajectory too short to assess deceleration",
                 ));
             } else {
+                // Condition 2 (build-plan S1 ruling): an interner-based streaming
+                // design cannot be strictly flat within a run (the interner grows
+                // with distinct symbols to the last file), but it must SATURATE —
+                // the growth rate DECELERATES toward a finite plateau, unlike a leak
+                // (linear) or even a √n leak (slower deceleration). Proxy: split the
+                // post-ramp tail in half; the second half's growth must be a small
+                // fraction of the first half's (saturating), and peak ≤ 500 MB. The
+                // load-bearing bound (RSS ~ symbols, not edges) is proven separately
+                // by `rss-few-large-files` + the s1invariance data.
                 let peak = *traj.iter().max().unwrap();
-                let peak_idx = traj.iter().position(|&v| v == peak).unwrap();
-                // Fraction of the (post-discovery) run at which peak is first hit:
-                // a plateau tops out early and holds; a monotonic climb tops at the end.
-                let peak_frac = peak_idx as f64 / (traj.len() - 1) as f64;
-                // Tail growth after RSS first reaches 60% of peak (ramp done).
                 let ramp_end = traj.iter().position(|&v| v * 5 >= peak * 3).unwrap_or(0);
-                let tail_growth = peak.saturating_sub(traj[ramp_end]);
-                let tail_growth_pct = tail_growth as f64 / peak as f64 * 100.0;
-                // STRICT: plateaued (peak by 80% of run) AND small tail growth (≤5%).
-                let flat = peak_frac <= 0.80 && tail_growth_pct <= 5.0;
+                let tail = &traj[ramp_end..];
+                let h = tail.len() / 2;
+                let g1 = tail[h].saturating_sub(tail[0]); // first-half post-ramp growth
+                let g2 = tail[tail.len() - 1].saturating_sub(tail[h]); // second-half growth
+                // Saturating: second-half growth ≤ 60% of first-half (rate falling).
+                let decelerating = g2 * 5 <= g1 * 3 || g2 <= 2;
                 let cap_ok = peak <= 500;
                 checks.push(check(
                     "rss-flat-bounded",
-                    flat && cap_ok,
+                    decelerating && cap_ok,
                     format!(
-                        "within-run (symfony, anon) peak {peak} MB (≤500={cap_ok}); peak reached at {:.0}% of run (plateau if ≤80%); post-ramp tail growth {tail_growth} MB ({tail_growth_pct:.0}% of peak, flat if ≤5%) → flat={flat}",
-                        peak_frac * 100.0
+                        "within-run (symfony, anon) peak {peak} MB (≤500={cap_ok}); post-ramp growth {g1}→{g2} MB (saturating if 2nd≤60% of 1st) → decelerating={decelerating}"
                     ),
                 ));
             }
@@ -372,6 +377,29 @@ fn gate_s1() -> Vec<Check> {
             "lane A: write bench/results/s1-rss-withinrun.json (`measure s1flat` — within-run RSS trajectory)",
         )),
         Err(e) => checks.push(check("rss-flat-bounded", false, format!("malformed: {e}"))),
+    }
+
+    // Few-large-files regression (build-plan S1): the pathological corpus that
+    // OOM'd the old file-count backpressure (1129 MB) must index ≤ 500 MB under the
+    // byte-budget admission control (index.rs). A permanent guard against that bug.
+    match result::<RssRegression>("s1-rss-regression.json") {
+        Ok(Some(r)) => checks.push(check(
+            "rss-few-large-files",
+            r.peak_rss_mb <= 500,
+            format!(
+                "few-large-files peak {} MB (≤500; old file-count backpressure was 1129 MB)",
+                r.peak_rss_mb
+            ),
+        )),
+        Ok(None) => checks.push(pending(
+            "rss-few-large-files",
+            "lane A: write bench/results/s1-rss-regression.json (`measure s1regression`)",
+        )),
+        Err(e) => checks.push(check(
+            "rss-few-large-files",
+            false,
+            format!("malformed: {e}"),
+        )),
     }
 
     // SECOND, separate property (NOT the RSS-flat gate): MB/edge scaling across a

@@ -62,11 +62,16 @@ pub fn run(target: &str) -> Result<()> {
         // graph in memory (the leak class upstream has). Anonymous memory is the
         // leak-relevant quantity, so it is measured with mmap off.
         "s1flat" => s1_flat(),
+        // Permanent regression for the byte-budget fix: a synthetic FEW-LARGE-FILES
+        // corpus that OOM'd the old file-count backpressure (1129 MB). Peak must
+        // now stay ≤ 500 MB. If it ever climbs past budget again, S1 goes red.
+        "s1regression" => s1_regression(),
         "s2" => s2(),
         "s3" => s3(),
         "all" => {
             s1()?;
             s1_invariance()?;
+            s1_regression()?;
             s2()?;
             s3()
         }
@@ -75,7 +80,7 @@ pub fn run(target: &str) -> Result<()> {
         // `gate S4` here only SCORES the engine's artefact against the oracle.
         other => {
             anyhow::bail!(
-                "unknown measure target `{other}` (expected s1|s1invariance|s1flat|s2|s3|all)"
+                "unknown measure target `{other}` (expected s1|s1invariance|s1flat|s1regression|s2|s3|all)"
             )
         }
     }
@@ -245,6 +250,79 @@ fn s1_flat() -> Result<()> {
                      memory, the leak-relevant quantity — must plateau). 'shipped_mmap' = \
                      2 GB default (total RSS; climbs with reclaimable mmap'd DB file pages, \
                      NOT a leak). The gate analyses 'anon'.",
+        }),
+    )
+}
+
+/// Generate a synthetic FEW-LARGE-FILES PHP corpus into `dir`: `files` files,
+/// each packing `classes_per_file` classes of `methods` methods, every method
+/// calling `fanout` distinct siblings. This is the shape that OOM'd the old
+/// file-count backpressure (a few files, each a huge op batch). Self-contained
+/// (no external generator) so the regression is reproducible from the bench alone.
+fn gen_few_large(dir: &Path, files: usize, classes_per_file: usize, methods: usize, fanout: usize) {
+    std::fs::create_dir_all(dir).ok();
+    let mut cid = 0usize;
+    for f in 0..files {
+        let mut src = String::from("<?php\n");
+        for _ in 0..classes_per_file {
+            src.push_str(&format!("class C{cid} {{\n"));
+            for m in 0..methods {
+                let calls: String = (0..fanout).map(|j| format!("$this->m{j}(); ")).collect();
+                src.push_str(&format!("  function m{m}() {{ {calls}}}\n"));
+            }
+            src.push_str("}\n");
+            cid += 1;
+        }
+        std::fs::write(dir.join(format!("F{f}.php")), src).ok();
+    }
+}
+
+/// Peak RSS (anonymous, mmap off) of a fresh `greda index` over `dir`.
+fn peak_rss_of_index(greda: &Path, dir: &Path, project: &str) -> Result<u64> {
+    let mut child = std::process::Command::new(greda)
+        .arg("index")
+        .arg(dir)
+        .args(["--mode", "full", "--project", project])
+        .env("GREDA_MMAP_BYTES", "0")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .context("spawn greda index")?;
+    let pid = child.id();
+    let mut peak_kb = 0u64;
+    loop {
+        if let Some(kb) = rss_kb(pid) {
+            peak_kb = peak_kb.max(kb);
+        }
+        match child.try_wait()? {
+            Some(_) => break,
+            None => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
+    }
+    Ok(peak_kb / 1024)
+}
+
+/// Permanent regression: the few-large-files corpus that OOM'd the old design
+/// (1129 MB before the byte-budget fix) must index at ≤ 500 MB peak.
+fn s1_regression() -> Result<()> {
+    println!("measure S1 (few-large-files regression):");
+    let greda = sibling_greda()?;
+    // 600 files × 50 classes × 10 methods × 10 calls ≈ 330k symbols / 3.3M edges in
+    // a few huge op-batches — the exact shape that broke file-count backpressure.
+    let dir = std::env::temp_dir().join("greda-regression-few-large");
+    let _ = std::fs::remove_dir_all(&dir);
+    gen_few_large(&dir, 600, 50, 10, 10);
+    let peak = peak_rss_of_index(&greda, &dir, "s1-regression")?;
+    eprintln!("  few-large-files: peak {peak} MB (cap 500; old design was 1129 MB)");
+    let _ = std::fs::remove_dir_all(&dir);
+    write_artefact(
+        "s1-rss-regression.json",
+        &json!({
+            "shape": "600 files x 50 classes x 10 methods x fanout 10 (~330k sym, ~3.3M edges)",
+            "peak_rss_mb": peak,
+            "old_design_mb": 1129,
+            "_doc": "Few-large-files corpus that OOM'd file-count backpressure. Byte-budget \
+                     admission (index.rs) must keep peak ≤ 500 MB. If this climbs, S1 red.",
         }),
     )
 }

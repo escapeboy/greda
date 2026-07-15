@@ -1,0 +1,6 @@
+{
+  "_doc": "Few-large-files corpus that OOM'd file-count backpressure. Byte-budget admission (index.rs) must keep peak ≤ 500 MB. If this climbs, S1 red.",
+  "old_design_mb": 1129,
+  "peak_rss_mb": 245,
+  "shape": "600 files x 50 classes x 10 methods x fanout 10 (~330k sym, ~3.3M edges)"
+}
