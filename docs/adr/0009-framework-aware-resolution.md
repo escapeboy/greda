@@ -34,31 +34,46 @@ close it alone.
 
 ## Decision
 
-Add a **framework-aware post-LSP rewrite pass** (lane D) that maps an LSP-resolved
-facade/interface/model-magic edge to its **concrete runtime target**, using maps
-**parsed from the codebase** — never hardcoded framework knowledge:
+Add a **framework-aware post-LSP rewrite pass** (lane D). The load-bearing layer is
+the **container-binding map**; a facade map and an Eloquent map are thin structural
+routers on top of it. All maps are **parsed from the codebase**, never hardcoded.
+Every rewrite carries a `via: facade|container|eloquent` tag and a fallback rule.
 
-1. **Facade map.** For every class extending `Illuminate\Support\Facades\Facade`,
-   read its `getFacadeAccessor()` return (a container key or `::class`), plus the
-   global aliases in `config/app.php` (`'Log' => …\Facades\Log::class`). Resolve the
-   accessor key through the container map (below) to the concrete. Rewrite
-   `Facades\Log::warning` → `Illuminate\Log\LogManager::warning`, tag `via: facade`.
-2. **Container-binding map.** Parse service providers' `register()` for
-   `$this->app->{bind,singleton,scoped,instance}(Abstract, Concrete)` and
-   `bind('key', Concrete::class)`. Build `abstract|key → concrete`. Rewrite an
-   interface-typed or `app(X::class)->m()` edge to the bound concrete, tag
-   `via: container`. Only when the binding is **unambiguous**; otherwise keep the
-   honest LSP edge (interface) — never guess.
-3. **Eloquent map.** For classes extending `Illuminate\Database\Eloquent\Model`,
-   resolve the static/`__call` magic surface structurally: `create/find/where/…` →
-   `Builder::<m>`; `scopeFoo` ↔ `foo()`; relations. Tag `via: eloquent`.
+1. **Container-binding map — the differentiator.** Parse service providers'
+   `register()` for `$this->app->{bind,singleton,scoped,instance}(Abstract, Concrete)`,
+   `bind('key', Concrete::class)`, and closure bindings whose body is a simple
+   `return new Concrete(...)`. Build `abstract|key → concrete`. Rewrite an
+   interface-typed / `app(X::class)->m()` edge to the bound concrete, `via: container`.
+   **This is what no static resolver has** — the runtime DI wiring.
+2. **Facade map — static router into (1).** For each `Facade` subclass, read
+   `getFacadeAccessor()` (a container key or `::class`) + `config/app.php` aliases,
+   then resolve that key **through the container map**. Rewrite
+   `Facades\Log::warning` → `LogManager::warning`, `via: facade`. The facade half is
+   *not* a separate runtime claim — the accessor is a static literal; its power comes
+   entirely from (1).
+3. **Eloquent map — structural.** For classes extending `Model`, map the static/
+   `__call` magic (`create/find/where/first/count`, `scopeFoo`↔`foo()`, relations) to
+   `Builder::<m>` / the model, from "extends Model" alone — no binding parse. `via: eloquent`.
 
-The rewritten edge stays at **`provenance: lsp`** — it is not a guess: the binding
-is *declared in the code we parsed*, as deterministic as the LSP edge it refines.
-The `via` tag makes every rewrite auditable and distinguishable from a raw LSP edge
-(same mechanism as the dispatch-collapse policy). If a map lookup is ambiguous or
-absent, the pass is a **no-op** and the honest facade-class/interface edge remains —
-fail-safe, never a wrong concrete.
+**Coverage is bounded and must be reported, not assumed (measured — see
+`docs/spikes/s4-p0-diagnosis.md`).** A pure-static parse recovers only **~55% of the
+oracle's facade sites**: Laravel binds many keys through **runtime method-chain
+closures** (`Schema` = `'db.schema'` → `$app['db']->connection()->getSchemaBuilder()`,
+40% of the facade stratum) and through **delegating managers** (`Mail` → `MailManager`
+but the runtime target is `Mailer`). Eloquent is ~100% structural; the container
+stratum is as-yet unmeasured (no app-code sites in firefly; monica/cachet pending).
+
+**So the pass has three tiers, in order, and stops at the first hit:**
+- **static map** (`new X` / `::class` bindings + structural Eloquent) — deterministic;
+- **`runtime` provenance tier** (ADR-0004, already defined) for the closure/delegation
+  cases a static parse cannot follow — capture accessor→concrete from an actual trace
+  (exactly how the S4 oracle was built), tagged `via:…` at `provenance: runtime`;
+- **honest fallback:** if neither resolves, **keep the LSP facade-class / interface
+  edge** (tagged), never emit a guessed concrete.
+
+A static-map or structural rewrite stays at **`provenance: lsp`** (the binding is
+declared in parsed code, as deterministic as the LSP edge). A runtime-captured rewrite
+is `provenance: runtime`. Ambiguous/absent → no-op fallback. **Never a wrong concrete.**
 
 ## Rationale — why this is NOT the treadmill ADR-0004 warns against
 
@@ -81,6 +96,21 @@ It is Laravel-specific by design (facades/container/Eloquent are Laravel's
 indirections). The same pattern — parse the framework's declared DI wiring, rewrite
 post-LSP — generalises to other frameworks later; it is not per-facade hardcoding.
 
+### Honest split of the justification (the two halves are not equal)
+
+- The **container-binding map** earns the "runtime structure no static resolver
+  models" claim. Interface→concrete DI wiring is registered in providers and is
+  invisible to intelephense, upstream's Hybrid-LSP, phpactor, and ide-helper alike.
+- The **facade map does NOT** earn that claim on its own: `getFacadeAccessor()`
+  returns a static literal and `config/app.php` aliases are static. Its only power is
+  routing that literal *through* the container map. If Laravel bound every facade key
+  to a `new Concrete`, ide-helper-style `@mixin` generation could in principle codify
+  it — **but measurement shows Laravel does not**: `Schema`/`Mail`-class bindings go
+  through runtime closures/delegation that neither a static map nor ide-helper
+  resolves (H2 confirmed ide-helper adds no `@mixin` and reaches no concrete). So the
+  facade map is justified *empirically* (it recovers ~55% statically, more via the
+  runtime tier), not by a blanket "no one models this" claim.
+
 ## Costs, stated plainly
 
 1. **New Laravel-specific code in lane D** (map parsers + rewrite pass). Bounded, but
@@ -96,11 +126,18 @@ post-LSP — generalises to other frameworks later; it is not per-facade hardcod
 
 ## Gate (unchanged — thresholds are never edited)
 
-S4 stays **≥97% concrete precision overall**. This ADR is *how* we meet it honestly:
-re-target **facade ≥90%, eloquent ≥90%** via the rewrite pass, with the static
-strata already at P83–91. The `via`-tagged concrete edges are scored against the
-runtime oracle exactly as today. If the pass cannot honestly reach ≥90% on a
-stratum, that is reported (blocker), not thresholded away.
+S4 stays **≥97% concrete precision overall**. This ADR is *how* we approach it
+honestly — but **no blanket "facade ≥90%" target**, because measurement shows a
+static rewrite covers only ~55% of facade sites; a ≥90% target over that subset
+would be the precision-without-recall trap. Instead, per stratum report **three
+numbers together**: (a) precision on rewritten edges, (b) the **covered fraction**
+(share of sites the rewrite reaches, static + runtime tiers), (c) the fallback rate
+(sites left at the honest facade-class/interface edge). A rewrite that is 100%
+precise on 55% of facades is reported as exactly that, not as "≥90%". Overall ≥97%
+is reached only if covered-fraction × precision + static-strata performance clears
+it; if not, that is a reported blocker, never a threshold edit. The `via`/provenance
+tags let `greda_trace(min_provenance:"lsp")` exclude runtime-tier rewrites for
+callers who want only statically-proven edges.
 
 ## Relationship to ADR-0004
 

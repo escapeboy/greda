@@ -23,6 +23,24 @@
       "url": "https://github.com/torvalds/linux.git",
       "sha": "7059bdf4f04a3e14f4fafb3ac35fdca913e3e21a",
       "fetched_at_unix": 1784052841
+    },
+    {
+      "name": "symfony/symfony",
+      "url": "https://github.com/symfony/symfony.git",
+      "sha": "7dbebd843d25b2f72e2f7dfbe044c632941ea924",
+      "fetched_at_unix": 1784100000
+    },
+    {
+      "name": "monicahq/monica",
+      "url": "https://github.com/monicahq/monica.git",
+      "sha": "e08e91734170b6bbd582cb578532c3948196124e",
+      "fetched_at_unix": 1784100000
+    },
+    {
+      "name": "CachetHQ/Cachet",
+      "url": "https://github.com/CachetHQ/Cachet.git",
+      "sha": "7bc9ba22ee5e0fda211d64d5055bbb044316694f",
+      "fetched_at_unix": 1784100000
     }
   ]
 }

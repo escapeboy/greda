@@ -104,9 +104,11 @@ def main():
     for rid, method in [(10, "textDocument/definition"),
                         (11, "textDocument/typeDefinition"),
                         (12, "textDocument/hover")]:
-        r = request(rid, method, {"textDocument": {"uri": uri}, "position": pos})
+        params = {"textDocument": {"uri": uri}, "position": pos}
         print(f"\n=== {method} ===")
-        print(json.dumps(r.get("result", r.get("error")), indent=2)[:2500])
+        print("REQUEST : " + json.dumps({"method": method, "params": params}))
+        r = request(rid, method, params)
+        print("RESPONSE: " + json.dumps(r.get("result", r.get("error")), indent=2)[:2000])
 
     send({"jsonrpc": "2.0", "id": 99, "method": "shutdown", "params": None})
     time.sleep(0.3)
