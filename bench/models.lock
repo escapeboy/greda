@@ -11,6 +11,15 @@
     "downloaded": "2026-07-15 via huggingface-cli",
     "used_by": "OrtEncoder (ort + CoreML-EP) — the S5 gate path"
   },
+  "s5_ndcg_corpora": {
+    "_doc": "TEMPORAL HONESTY (guardrail 1): S5 retrieval + nDCG ground truth use PRE-FIX checkouts that predate the mined bug fixes. Only bug PRs merged AFTER each pin's date are mined, so the ground-truth symbol is in its pre-fix ('issue open') form — retrieval is tested against code as it was when the user asked, not the hindsight-named version. Separate from the S1/S4 corpus pins (which are current HEAD).",
+    "checkouts": "/Users/katsarov/htdocs/greda-corpora-s5/{symfony,firefly-iii}; monica uses its existing 2025-08-30 pin",
+    "pins": {
+      "symfony/symfony": { "tag": "v7.2.0", "sha": "fd9802a48e0e275bf5cfc1af3dca6f8295d4f754", "mine_since": "2025-11-15", "bug_label": "Bug" },
+      "firefly-iii/firefly-iii": { "tag": "v6.4.8", "date": "2025-11-13", "mine_since": "2025-11-14", "bug_label": "bug" },
+      "monicahq/monica": { "sha": "e08e91734170b6bbd582cb578532c3948196124e", "date": "2025-08-30", "mine_since": "2025-08-31", "bug_label": "bug" }
+    }
+  },
   "ane_spike_tooling": {
     "venv": "/Users/katsarov/htdocs/greda-models/ane-venv",
     "coremltools": "9.0",

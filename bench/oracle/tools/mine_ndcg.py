@@ -9,8 +9,15 @@ fixing diff CHANGED — an independent link from version control. Candidates are
 REFEREE-AUDITED (this tool only proposes); every kept pair is verified to exist in
 the pinned corpus checkout so Greda can actually find it.
 
-Usage: mine_ndcg.py <owner/repo> <corpus_dir> <max_prs> <bug_label> > candidates.jsonl
-  e.g. mine_ndcg.py symfony/symfony <dir> 40 Bug
+Usage: mine_ndcg.py <owner/repo> <prefix_checkout_dir> <max> <bug_label> <since> > out.jsonl
+  e.g. mine_ndcg.py symfony/symfony <s5-checkout> 40 Bug 2025-11-15
+
+TEMPORAL HONESTY (guardrail 1): `prefix_checkout_dir` MUST be a checkout that
+PREDATES the fixes (the "issue open" state), and `since` MUST be that checkout's
+date — only PRs merged AFTER it are mined, so the ground-truth symbol is verified
+in its PRE-fix form, not the hindsight-named version. MULTI-SYMBOL (guardrail 2):
+a PR touching >1 production symbol is flagged `needs_referee_pick`; the referee
+labels ONLY the symptom's symbol during audit; >6 symbols is dropped as too diffuse.
 """
 import json
 import re
@@ -61,16 +68,18 @@ BOT = re.compile(r"(\[bot\]|dependabot|github-actions|renovate)", re.I)
 
 
 def main() -> int:
-    repo, corpus_dir, max_prs, label = (
-        sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4],
+    repo, corpus_dir, max_prs, label, since = (
+        sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5],
     )
     # Merged, bug-labelled PRs via search — human bug fixes, not bot/CI noise.
     # Page through several pages of results (each PR is one item).
     items = []
-    for page in range(1, 6):
-        q = f"repo:{repo}+is:pr+is:merged+label:{label}"
+    for page in range(1, 8):
+        # `merged:>since` enforces temporal honesty — only fixes AFTER the pre-fix
+        # checkout, so the ground-truth symbol is in its pre-fix form.
+        q = f"repo:{repo}+is:pr+is:merged+label:{label}+merged:>{since}"
         res = gh(
-            f"/search/issues?q={q}&sort=created&order=desc&per_page=50&page={page}"
+            f"/search/issues?q={q}&sort=created&order=asc&per_page=50&page={page}"
         )
         batch = (res or {}).get("items", [])
         if not batch:
@@ -106,11 +115,16 @@ def main() -> int:
             for n in names
             if len(n) > 3 and not n.startswith(("test", "__", "provide", "data"))
         }
+        # >6 production symbols → too diffuse to have a precise symptom target; drop.
         if not (1 <= len(names) <= 6):
             continue
         present = symbols_in_checkout(corpus_dir, names)
         if not present:
             continue
+        # Guardrail 2: only symbols present in the PRE-FIX checkout are candidates;
+        # when >1, the referee must pick the ONE the symptom points at (do not label
+        # all — that inflates recall on incidentally-touched code).
+        needs_referee_pick = len(present) > 1
         # Prefer the linked ISSUE's text (richer problem-language) over the PR body.
         body = pr.get("body", "") or ""
 
@@ -129,10 +143,14 @@ def main() -> int:
                 query_text = f"{itext}. {ibody}".strip(". ").strip()
         cand = {
             "query": query_text,
-            "relevant_symbols": sorted(present),
+            "candidate_symbols": sorted(present),  # referee narrows to the symptom's
+            "relevant_symbols": sorted(present) if not needs_referee_pick else [],
+            "needs_referee_pick": needs_referee_pick,
             "source": f"https://github.com/{repo}/pull/{num}",
+            "merged_at": pr.get("pull_request", {}).get("merged_at")
+            or pr.get("closed_at"),
             "repo": repo,
-            "n_changed_symbols": len(names),
+            "prefix_pin_since": since,
             "difficulty": None,  # referee assigns: lexical | semantic
             "audited": False,
         }
