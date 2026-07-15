@@ -36,17 +36,25 @@ TARGETS = {
     "interface_dispatch": 25,
 }
 # Which corpus each stratum is allowed to draw from (build-plan discipline).
+# App-code strata (facade/container/eloquent + typed-DI) draw from app corpora
+# (firefly-iii, monica, cachet); framework-internal strata (trait+LSB) from laravel.
+APP_CORPORA = {"firefly-iii", "monica", "cachet"}
 ALLOWED_CORPUS = {
-    "facade": {"firefly-iii"},
-    "container": {"firefly-iii"},
-    "eloquent": {"firefly-iii"},
+    "facade": APP_CORPORA,
+    "container": APP_CORPORA,
+    "eloquent": APP_CORPORA,
     "trait_lsb": {"laravel-framework"},
-    "direct_static": {"firefly-iii", "laravel-framework"},
-    "instance_typed_property": {"firefly-iii", "laravel-framework"},
-    "interface_dispatch": {"firefly-iii", "laravel-framework"},
+    "direct_static": APP_CORPORA | {"laravel-framework"},
+    "instance_typed_property": APP_CORPORA | {"laravel-framework"},
+    "interface_dispatch": APP_CORPORA | {"laravel-framework"},
 }
 CORPUS_DIR = {"firefly-iii": "firefly-iii", "laravel/framework": "laravel-framework",
-              "laravel-framework": "laravel-framework"}
+              "laravel-framework": "laravel-framework",
+              "monicahq/monica": "monica", "monica": "monica",
+              "CachetHQ/Cachet": "cachet", "cachet": "cachet"}
+# Canonical corpus label written into each site (for the `corpus` field).
+CORPUS_LABEL = {"firefly-iii": "firefly-iii", "laravel-framework": "laravel/framework",
+                "monica": "monicahq/monica", "cachet": "CachetHQ/Cachet"}
 
 FACADE_IMMEDIATE = "Illuminate\\Support\\Facades\\Facade::__callStatic"
 
@@ -376,7 +384,7 @@ def main():
             "expected_decl_symbol": concrete,
             "immediate_decl_symbol": immediate,
             "stratum": stratum,
-            "corpus": corpus if corpus in ("firefly-iii",) else "laravel/framework",
+            "corpus": CORPUS_LABEL.get(cdir, corpus),
         }
         if accept_also:
             row["accept_also"] = accept_also

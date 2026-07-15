@@ -60,6 +60,10 @@ fn corpus_dir(corpus: &str) -> String {
         "laravel-framework".into()
     } else if c.contains("firefly") {
         "firefly-iii".into()
+    } else if c.contains("monica") {
+        "monica".into()
+    } else if c.contains("cachet") {
+        "cachet".into()
     } else if c.contains("django") {
         "django".into()
     } else {
