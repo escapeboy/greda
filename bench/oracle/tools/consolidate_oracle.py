@@ -14,7 +14,8 @@ import sys
 
 
 def main():
-    out_path, ins = sys.argv[1], sys.argv[2:]
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    out_path, ins = args[0], args[1:]
     direct, immediate = set(), set()
     # (corpus,file,line) -> {target: via}
     site_targets = collections.defaultdict(dict)
@@ -53,9 +54,31 @@ def main():
             o.write(json.dumps({"callee_fqn": tgt, "file": file, "line": line,
                                "corpus": corpus, "kind": "collapsed", "via": via}, ensure_ascii=False) + "\n")
 
+    # dropped_unusable is a build-time count summed from each run's stderr (a
+    # dispatch site whose concrete target could not be found within max_chain).
+    # It is passed in via --dropped=N so the referee owns the number; NEVER
+    # conflated with a miss (build-plan S4).
+    dropped = 0
+    for a in sys.argv:
+        if a.startswith("--dropped="):
+            dropped = int(a.split("=", 1)[1])
+
+    stats = {
+        "direct": len(direct),
+        "immediate": len(immediate),
+        "collapsed_stable": len(stable),
+        "unstable_dropped": unstable,
+        "dropped_unusable": dropped,
+    }
+    import os
+    stats_path = os.path.join(os.path.dirname(os.path.abspath(out_path)), "oracle-stats.json")
+    with open(stats_path, "w") as sf:
+        json.dump(stats, sf, indent=2)
+
     sys.stderr.write(
         f"consolidated: direct={len(direct)} immediate={len(immediate)} "
-        f"collapsed_stable={len(stable)} unstable_dropped={unstable}\n")
+        f"collapsed_stable={len(stable)} unstable_dropped={unstable} "
+        f"dropped_unusable={dropped} -> {stats_path}\n")
 
 
 if __name__ == "__main__":

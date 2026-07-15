@@ -51,9 +51,24 @@ CORPUS_DIR = {"firefly-iii": "firefly-iii", "laravel/framework": "laravel-framew
 FACADE_IMMEDIATE = "Illuminate\\Support\\Facades\\Facade::__callStatic"
 
 STATIC_CALL = re.compile(r"\b([A-Za-z_\\][\w\\]*)::(\w+)\s*\(")
-APP_CALL = re.compile(r"\bapp\(\s*([\w\\]+)::class\s*\)\s*->\s*(\w+)\s*\(")
+# Container resolution then immediate call: app(X::class)->m(), resolve(X::class)->m(),
+# App::make(X::class)->m(), $this->app->make(X::class)->m(), $app->make(X::class)->m().
+APP_CALL = re.compile(
+    r"\b(?:app|resolve)\(\s*([\w\\]+)::class\s*\)\s*->\s*(\w+)\s*\("
+    r"|(?:App::make|\$this->app->make|\$app->make|\$this->container->make)\(\s*([\w\\]+)::class\s*\)\s*->\s*(\w+)\s*\("
+)
 THIS_PROP_CALL = re.compile(r"\$this->(\w+)->(\w+)\s*\(")
 LSB_CALL = re.compile(r"\b(?:static|self)::(\w+)\s*\(")
+
+
+def app_call_of(src):
+    """(resolved_class, method) for a container-resolution-then-call site, else None."""
+    m = APP_CALL.search(src)
+    if not m:
+        return None
+    if m.group(1):
+        return m.group(1), m.group(2)
+    return m.group(3), m.group(4)
 
 
 def line_at(root, relfile, line):
@@ -150,6 +165,15 @@ def main():
         concrete = d["callee_fqn"]
         via = d.get("via")
         kind = d["kind"]
+        # vendor/ is always the WRONG source — third-party framework internals
+        # dragged into the trace by the test bootstrap (build-plan corpus
+        # discipline). For firefly-iii the product is app/, so its tests/ are not
+        # call sites either; for laravel/framework the product IS the framework
+        # (src/ + tests/ exercise it), so only vendor/ is excluded there.
+        if "/vendor/" in file or file.startswith("vendor/"):
+            continue
+        if cdir == "firefly-iii" and ("/tests/" in file or file.startswith("tests/")):
+            continue
         src = line_at(root, file, line)
         if src is None:
             continue
@@ -170,14 +194,14 @@ def main():
             symbol = src.strip()[:60]
         elif kind == "direct":
             mb = basename(concrete)
-            # container: app(Foo::class)->method()
-            mapp = APP_CALL.search(src)
+            # container: app(Foo::class)->method() (and resolve/make variants)
+            mapp = app_call_of(src)
             mstat = STATIC_CALL.search(src)
             mprop = THIS_PROP_CALL.search(src)
             mlsb = LSB_CALL.search(src)
-            if mapp and mapp.group(2) == mb:
+            if mapp and mapp[1] == mb:
                 stratum = "container"
-                symbol = f"app({mapp.group(1)}::class)->{mapp.group(2)}"
+                symbol = f"app({mapp[0]}::class)->{mapp[1]}"
             elif mlsb and mlsb.group(1) == mb and basename(d["caller_fqn"]) != mb:
                 # static::/self:: dispatch — late static binding / trait method
                 stratum = "trait_lsb"

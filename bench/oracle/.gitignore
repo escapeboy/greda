@@ -18,3 +18,4 @@ php-runtime-calls.jsonl
 php-collapsed-calls.jsonl
 php-runtime-calls.*.jsonl
 php-collapsed-calls.*.jsonl
+runs/*.jsonl
