@@ -50,7 +50,14 @@ impl OrtEncoder {
             Error::NotImplemented("ort: tokenizer load failed")
         })?;
 
-        let builder = Session::builder().map_err(|e| ort_err("session builder", e))?;
+        // Cap graph optimizations at Level1 (Basic). ONNX Runtime's Level2
+        // SimplifiedLayerNormFusion crashes on this jina fp16 export (inserts an
+        // fp16 cast then can't resolve the fused node's input name) — a known
+        // fusion/fp16 interaction, not a model defect. Basic opts are enough.
+        let builder = Session::builder()
+            .map_err(|e| ort_err("session builder", e))?
+            .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level1)
+            .map_err(|e| ort_err("optimization level", e.into()))?;
 
         #[cfg(target_os = "macos")]
         let (mut builder, backend) = {

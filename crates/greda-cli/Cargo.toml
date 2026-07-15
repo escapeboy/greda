@@ -23,5 +23,12 @@ clap.workspace = true
 greda-mcp = { version = "0.0.0", path = "../greda-mcp" }
 tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "signal"] }
 
+[features]
+# Enable the `ort` (ONNX Runtime) encoder in greda-core so `greda index --embed`
+# and `greda search --mode vector|rrf` can produce/query embeddings. Off by default
+# (keeps the default build free of the ONNX Runtime link); the S5 harness builds
+# `--features ort`.
+ort = ["greda-core/ort"]
+
 [lints]
 workspace = true

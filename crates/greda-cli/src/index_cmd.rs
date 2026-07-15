@@ -48,7 +48,13 @@ fn default_name(root: &Path) -> String {
 
 /// Run a real index over `path`. `emit` optionally writes the run stats to a JSON
 /// artefact (used by the bench harness / for recall+throughput scoring).
-pub fn run(path: &str, mode: Mode, name: Option<String>, emit: Option<String>) -> Result<()> {
+pub fn run(
+    path: &str,
+    mode: Mode,
+    name: Option<String>,
+    emit: Option<String>,
+    embed: bool,
+) -> Result<()> {
     let root = PathBuf::from(path)
         .canonicalize()
         .with_context(|| format!("resolve repo root {path}"))?;
@@ -64,6 +70,12 @@ pub fn run(path: &str, mode: Mode, name: Option<String>, emit: Option<String>) -
     let t = Instant::now();
     let mut store = Store::open(&db_path)?;
     let stats = index::index_project(&root, &mut store)?;
+    // Retrieval prep: BM25 index always; embeddings when --embed and an encoder is set.
+    let embedded = if embed {
+        crate::retrieval::embed_after_index(&root, &store)?
+    } else {
+        0
+    };
     let wall_ms = t.elapsed().as_millis() as u64;
 
     let record = json!({
@@ -76,6 +88,7 @@ pub fn run(path: &str, mode: Mode, name: Option<String>, emit: Option<String>) -
         "skipped_oversized": stats.skipped_oversized,
         "nodes": stats.nodes,
         "edges": stats.edges,
+        "embedded": embedded,
         "wall_ms": wall_ms,
     });
     println!("{}", serde_json::to_string_pretty(&record)?);

@@ -7,6 +7,7 @@
 mod connect;
 mod emit_s4;
 mod index_cmd;
+mod retrieval;
 
 use clap::{Parser, Subcommand};
 use serde_json::json;
@@ -33,14 +34,31 @@ enum Cmd {
         /// Also write the run stats JSON to this path (bench harness / scoring).
         #[arg(long)]
         emit: Option<String>,
+        /// Build the retrieval index too: BM25 always, plus symbol embeddings when
+        /// GREDA_MODEL / GREDA_TOKENIZER are set (needs `--features ort`).
+        #[arg(long)]
+        embed: bool,
     },
-    /// Search the graph (fusion by default).
+    /// Search the graph. `--mode rrf` (default) fuses BM25 + vector + graph
+    /// proximity; `bm25` and `vector` are the ablation floors.
     Search {
         /// Query string.
         query: String,
-        /// Project name to search within.
+        /// Project name to search within (with --repo, locates <repo>/.greda/<project>.db).
         #[arg(long)]
         project: Option<String>,
+        /// Repository root (to locate the project db). Defaults to the cwd.
+        #[arg(long)]
+        repo: Option<String>,
+        /// Explicit db path (overrides --project/--repo).
+        #[arg(long)]
+        db: Option<String>,
+        /// Signal mode: rrf (default) | bm25 | vector.
+        #[arg(long, default_value = "rrf")]
+        mode: String,
+        /// Number of results.
+        #[arg(long, default_value_t = 10)]
+        k: usize,
     },
     /// Trace call chains / blast radius for a symbol.
     Trace {
@@ -90,15 +108,22 @@ fn main() -> anyhow::Result<()> {
             mode,
             project,
             emit,
+            embed,
         } => {
             let mode = index_cmd::Mode::parse(&mode)?;
-            index_cmd::run(&path, mode, project, emit)
+            index_cmd::run(&path, mode, project, emit, embed)
         }
-        Cmd::Search { query, project } => pending(
-            "search",
-            json!({ "q": query, "project": project }),
-            "B/E (query/embed)",
-        ),
+        Cmd::Search {
+            query,
+            project,
+            repo,
+            db,
+            mode,
+            k,
+        } => {
+            let db = retrieval::db_path(db, project, repo)?;
+            retrieval::run_search(&db, &query, &mode, k)
+        }
         Cmd::Trace { symbol, project } => pending(
             "trace",
             json!({ "symbol": symbol, "project": project }),
