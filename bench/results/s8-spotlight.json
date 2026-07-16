@@ -1,0 +1,30 @@
+{
+  "capability": "core-spotlight-cross-repo-symbol-search",
+  "gate": "build-plan S8: \u2318Space finds a symbol from a repo that is NOT open",
+  "passed": true,
+  "index_name": "greda-symbols",
+  "indexed_projects": [
+    {
+      "project": "koel",
+      "symbols_indexed": 2580
+    },
+    {
+      "project": "akaunting",
+      "symbols_indexed": 5183
+    }
+  ],
+  "query": {
+    "needle": "EnableCommand",
+    "hit_count": 2,
+    "top_domain": "greda.symbol.akaunting",
+    "top_title": "Akaunting\\Module\\Commands\\EnableCommand::handle",
+    "expected_domain": "greda.symbol.akaunting"
+  },
+  "not_open_proof": {
+    "querying_process": "fresh `greda-spotlight query` \u2014 no editor, window, or repo open",
+    "needle_present_in_other_project_db": 0,
+    "reasoning": "the needle occurs 0x in the koel db, so the returned item can only originate from the unopened akaunting repo's persistent Core Spotlight index"
+  },
+  "api": "CoreSpotlight CSSearchableIndex(name:) + CSSearchQuery(queryString:queryContext:)",
+  "generated_utc": "2026-07-16T11:27:45.754162Z"
+}

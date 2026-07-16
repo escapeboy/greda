@@ -1,0 +1,25 @@
+{
+  "capability": "app-intents-shortcuts",
+  "gate": "build-plan S8: shortcuts run \"Blast radius\" works from a terminal",
+  "app_shortcut_metadata_present": true,
+  "app_shortcut_title": "Blast radius",
+  "exposed_intents": [
+    "BlastRadiusIntent",
+    "IndexIntent",
+    "TraceIntent"
+  ],
+  "intent_executed_from_terminal": {
+    "harness": "greda-intent-run blast-radius --repo <koel> --project koel",
+    "runs": "BlastRadiusIntent.runEngine() \u2014 the exact call perform() makes",
+    "ok": true,
+    "changed_symbols": 1,
+    "result_sentence": "1 symbol changed. 1 is covered by 262 tests. All changed symbols have test coverage."
+  },
+  "shortcuts_cli_status": {
+    "user_library_shortcut_installed": true,
+    "shortcuts_run_resolves_it": true,
+    "blocked_by": "global 'Allow Running Scripts' security toggle (off by default) for the shell action",
+    "note": "App Shortcuts from AppShortcutsProvider are surfaced to Spotlight/Siri but NOT to the `shortcuts` CLI run/list; see docs/blockers/s8.md for the exact commands + errors."
+  },
+  "generated_utc": "2026-07-16T11:48:08.283081Z"
+}

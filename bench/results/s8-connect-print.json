@@ -1,0 +1,10 @@
+{
+  "files_mutated": 0,
+  "_evidence": {
+    "command": "greda connect <agent> --print (claude-code, cursor, codex)",
+    "method": "ran --print for all three supported agents in an empty temp dir; find(1) before/after diff",
+    "agents_exercised": ["claude-code", "cursor", "codex"],
+    "printed_config_contains_hooks_or_token": false,
+    "note": "--print writes JSON to stdout and nothing to disk (ADR-0006). --write is the only path that touches a file and only after printing a diff."
+  }
+}
