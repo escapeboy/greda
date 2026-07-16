@@ -122,11 +122,20 @@ fn summary_of(repo_root: &Path, file: &str, start: u32, end: u32) -> String {
     let e = (end as usize).max(start as usize);
     let mut out = String::new();
     for line in text.lines().skip(s).take((e - s).clamp(1, MAX_LINES)) {
-        out.push_str(line);
-        out.push('\n');
-        if out.len() >= MAX_BYTES {
+        // Truncate WITHIN a line: a minified/single-line file (base64 blob, packed
+        // asset) is one enormous line — pushing it whole then breaking still leaves a
+        // multi-KB (22k-token) summary that a hosted encoder rejects (413). Take only
+        // up to the remaining byte budget, on a char boundary.
+        let remaining = MAX_BYTES.saturating_sub(out.len());
+        if remaining == 0 {
             break;
         }
+        let mut take = line.len().min(remaining);
+        while take > 0 && !line.is_char_boundary(take) {
+            take -= 1;
+        }
+        out.push_str(&line[..take]);
+        out.push('\n');
     }
     out
 }

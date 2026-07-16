@@ -66,6 +66,20 @@ impl Encoder for RemoteEncoder {
                     resp = Some(r);
                     break;
                 }
+                Err(ureq::Error::Status(code, resp)) => {
+                    let body = resp.into_string().unwrap_or_default();
+                    last_err = format!(
+                        "HTTP {code}: {}",
+                        body.chars().take(200).collect::<String>()
+                    );
+                    // 4xx (except 429) is a request-shape problem — retrying won't help.
+                    if (400..500).contains(&code) && code != 429 {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(
+                        500 * u64::from(attempt + 1),
+                    ));
+                }
                 Err(e) => {
                     last_err = e.to_string();
                     std::thread::sleep(std::time::Duration::from_millis(
