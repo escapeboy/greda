@@ -30,6 +30,8 @@ schemars = { version = "1.2.1", optional = true }
 ort = { version = "2.0.0-rc.12", features = ["coreml"], optional = true }
 tokenizers = { version = "0.23.1", default-features = false, features = ["onig"], optional = true }
 ureq = { version = "2.12.1", features = ["json"], optional = true }
+zstd = "0.13.3"
+gix = { version = "0.85.0", features = ["blob-diff"] }
 
 [lints]
 workspace = true

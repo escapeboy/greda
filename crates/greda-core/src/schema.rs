@@ -115,6 +115,17 @@ fn configure(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Recreate `symbols_fts` if it is missing — the artefact import path
+/// (build-plan S6) strips it from the exported copy (regenerable search index,
+/// not source-of-truth data) and restores an empty one here, matching the V2
+/// migration's definition exactly. A no-op on any normally-migrated database.
+pub fn ensure_fts_table(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(qname, file, tokenize = 'greda_split');",
+    )?;
+    Ok(())
+}
+
 /// Current schema version recorded in the database.
 pub fn user_version(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row("PRAGMA user_version", [], |r| r.get(0))?)
