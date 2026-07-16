@@ -6,6 +6,7 @@ members = [
     "crates/greda-mcp",
     "crates/greda-cli",
     "crates/greda-bench",
+    "crates/greda-wasm",
 ]
 
 [workspace.package]

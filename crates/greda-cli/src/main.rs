@@ -10,6 +10,7 @@ mod connect;
 mod emit_s4;
 mod index_cmd;
 mod retrieval;
+mod ui_export;
 
 use clap::{Parser, Subcommand};
 use serde_json::json;
@@ -126,6 +127,30 @@ enum Cmd {
     /// produces predictions; the referee scores them). Requires intelephense.
     #[command(name = "emit-s4")]
     EmitS4,
+    /// S7 engine side: extract a real call-chain subgraph from an indexed db and
+    /// compute its layout via `greda_core::layout` (the same source the web UI
+    /// runs as WASM). Writes the shared subgraph fixture + native positions.
+    #[command(name = "ui-export")]
+    UiExport {
+        /// Path to the project graph db (e.g. `<repo>/.greda/<project>.db`).
+        #[arg(long)]
+        db: String,
+        /// Output path for the shared subgraph fixture (layout input).
+        #[arg(long)]
+        subgraph: String,
+        /// Output path for the native layout positions.
+        #[arg(long)]
+        positions: String,
+        /// Optional output path for the test-coverage sidecar (blast-radius rings).
+        #[arg(long)]
+        coverage: Option<String>,
+        /// Root symbol qname to centre the call chain on (default: highest-degree hub).
+        #[arg(long)]
+        root: Option<String>,
+        /// Cap on nodes in the extracted subgraph (BFS from the root).
+        #[arg(long, default_value_t = 500)]
+        max_nodes: usize,
+    },
     /// Print (or, with --write, apply) the MCP config for a coding agent.
     Connect {
         /// Agent name, e.g. `claude-code`.
@@ -188,6 +213,14 @@ fn main() -> anyhow::Result<()> {
             json!({ "symbol": symbol, "project": project }),
             "B/D (query/semantics)",
         ),
+        Cmd::UiExport {
+            db,
+            subgraph,
+            positions,
+            coverage,
+            root,
+            max_nodes,
+        } => ui_export::run(&db, &subgraph, &positions, coverage, root, max_nodes),
         Cmd::EmitS4 => emit_s4::run(),
         Cmd::Serve { http } => serve(http),
         Cmd::Connect {
