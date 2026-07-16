@@ -1,0 +1,182 @@
+import SwiftUI
+import AppKit
+
+// Offscreen snapshot renderer. `ImageRenderer` rasterises the REAL SwiftUI views
+// to PNG with no window and no Screen-Recording permission — the reliable way to
+// produce native screenshots headlessly. Driven by env:
+//   GREDA_RENDER = all | callchain | blast | arch | routes | connect
+//   GREDA_OUT    = output directory
+//   GREDA_REPO   = repo root holding web/ + bench/results/ exports
+//
+// The live app composes these same views in a NavigationSplitView; here they are
+// composed in a fixed-size window frame so ImageRenderer has a concrete size.
+@MainActor
+enum RenderSnapshots {
+    /// Renders and exits if GREDA_RENDER is set; returns false otherwise.
+    static func runIfRequested() -> Bool {
+        let env = ProcessInfo.processInfo.environment
+        guard let which = env["GREDA_RENDER"] else { return false }
+        let outDir = env["GREDA_OUT"] ?? NSTemporaryDirectory()
+        let repo = URL(fileURLWithPath: env["GREDA_REPO"] ?? FileManager.default.currentDirectoryPath)
+        let data = SnapshotData(repo: repo)
+
+        let targets = which == "all"
+            ? ["callchain", "blast", "arch", "routes", "connect"]
+            : [which]
+        for t in targets {
+            let url = URL(fileURLWithPath: outDir).appendingPathComponent("s7-view-\(t).png")
+            render(view: frame(for: t, data: data), to: url)
+            FileHandle.standardError.write(Data("rendered \(url.path)\n".utf8))
+        }
+        return true
+    }
+
+    private static func render(view: some View, to url: URL) {
+        let renderer = ImageRenderer(content: view
+            .environment(\.isSnapshot, true)
+            .environment(\.colorScheme, .dark))
+        renderer.scale = 2
+        guard let img = renderer.nsImage,
+              let tiff = img.tiffRepresentation,
+              let rep = NSBitmapImageRep(data: tiff),
+              let png = rep.representation(using: .png, properties: [:]) else { return }
+        try? png.write(to: url)
+    }
+
+    @ViewBuilder
+    private static func frame(for code: String, data: SnapshotData) -> some View {
+        if code == "connect" {
+            ConnectView()
+                .frame(width: 820, height: 860)
+                .preferredColorScheme(.dark)
+        } else {
+            WindowFrame(mode: ViewMode(code: code), data: data)
+                .frame(width: 1280, height: 820)
+                .preferredColorScheme(.dark)
+        }
+    }
+}
+
+/// Synchronously-loaded snapshot data (the render path can't await AdminClient).
+@MainActor
+struct SnapshotData {
+    let subgraph: Subgraph?
+    let positions: [Position]
+    let coverage: Coverage?
+
+    init(repo: URL) {
+        let web = repo.appendingPathComponent("web")
+        let results = repo.appendingPathComponent("bench/results")
+        subgraph = Self.load(web.appendingPathComponent("s7-koel-subgraph.json"))
+        positions = Self.load(results.appendingPathComponent("s7-native-positions.json")) ?? []
+        coverage = Self.load(web.appendingPathComponent("s7-koel-coverage.json"))
+    }
+
+    private static func load<T: Decodable>(_ url: URL) -> T? {
+        guard let d = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: d)
+    }
+
+    var coveredIds: Set<Int> { Set((coverage?.nodes ?? []).filter { $0.covered }.map { $0.id }) }
+
+    var project: Project? {
+        guard let sg = subgraph else { return nil }
+        let lsp = sg.edges.filter { $0.provenance == "lsp" || $0.provenance == "runtime" }.count
+        let frac = sg.edges.isEmpty ? 0 : Double(lsp) / Double(sg.edges.count)
+        return Project(name: "koel-app", nodeCount: sg.nodes.count, lspFraction: frac, fresh: true)
+    }
+}
+
+/// A fixed-size composition mirroring the live NavigationSplitView window: a
+/// translucent toolbar, sidebar, the selected view, and the inspector.
+private struct WindowFrame: View {
+    let mode: ViewMode
+    let data: SnapshotData
+
+    var body: some View {
+        VStack(spacing: 0) {
+            toolbar
+            Divider()
+            HStack(spacing: 0) {
+                SidebarView(project: data.project).frame(width: Spacing.sidebarWidth)
+                Divider()
+                center.frame(width: centerSize.width, height: centerSize.height)
+                Divider()
+                InspectorView(node: rootNode, position: rootPos,
+                              callers: callers, callees: callees,
+                              covered: rootPos.map { data.coveredIds.contains($0.id) } ?? false)
+                    .frame(width: Spacing.inspectorWidth)
+            }
+        }
+        .background(ThemeColor.background)
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: Spacing.md) {
+            Text("Greda").font(Typography.headline).foregroundStyle(ThemeColor.textPrimary)
+            Spacer()
+            segmented
+            Spacer()
+            StatusPill("Connected", tone: .success)
+            Label("Connect an agent", systemImage: "link.badge.plus")
+                .font(Typography.callout).foregroundStyle(ThemeColor.textSecondary)
+        }
+        .padding(.horizontal, Spacing.lg).padding(.vertical, Spacing.sm)
+        .frame(height: 44)
+        .background(.regularMaterial)
+    }
+
+    private var segmented: some View {
+        HStack(spacing: 0) {
+            ForEach(ViewMode.allCases) { m in
+                Text(m.rawValue)
+                    .font(Typography.callout)
+                    .padding(.horizontal, Spacing.md).padding(.vertical, Spacing.xs)
+                    .foregroundStyle(m == mode ? ThemeColor.textOnAccent : ThemeColor.textSecondary)
+                    .background(m == mode ? ThemeColor.accent : Color.clear)
+            }
+        }
+        .background(ThemeColor.surfaceHover, in: RoundedRectangle(cornerRadius: Radii.control))
+        .overlay(RoundedRectangle(cornerRadius: Radii.control).strokeBorder(ThemeColor.borderSubtle, lineWidth: 1))
+    }
+
+    // Window 1280×820: content height = 820 − 44 toolbar − 1 divider; center width =
+    // 1280 − 260 sidebar − 300 inspector − 2 dividers.
+    private var centerSize: CGSize { CGSize(width: 718, height: 775) }
+
+    @ViewBuilder private var center: some View {
+        if let sg = data.subgraph {
+            switch mode {
+            case .callChain:
+                GraphCanvas(positions: data.positions, edges: sg.edges, rootId: sg.root_id,
+                            snapshotSize: centerSize)
+            case .blastRadius:
+                GraphCanvas(positions: data.positions, edges: sg.edges, rootId: sg.root_id,
+                            blast: true, coveredIds: data.coveredIds, snapshotSize: centerSize)
+            case .architecture:
+                ArchitectureView(nodes: sg.nodes)
+            case .routes:
+                RoutesView(nodes: sg.nodes, coveredIds: data.coveredIds)
+            }
+        } else {
+            Text("no data").foregroundStyle(ThemeColor.textTertiary)
+        }
+    }
+
+    private var rootPos: Position? {
+        guard let root = data.subgraph?.root_id else { return nil }
+        return data.positions.first { $0.id == root }
+    }
+    private var rootNode: SubgraphNode? {
+        guard let root = data.subgraph?.root_id else { return nil }
+        return data.subgraph?.nodes.first { $0.id == root }
+    }
+    private var callers: Int {
+        guard let n = rootNode else { return 0 }
+        return data.subgraph?.edges.filter { $0.dst == n.id }.count ?? 0
+    }
+    private var callees: Int {
+        guard let n = rootNode else { return 0 }
+        return data.subgraph?.edges.filter { $0.src == n.id }.count ?? 0
+    }
+}

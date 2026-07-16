@@ -71,4 +71,14 @@ enum ViewMode: String, CaseIterable, Identifiable {
     case architecture = "Architecture"
     case routes = "Routes"
     var id: String { rawValue }
+
+    /// Short code (used by the GREDA_VIEW env var for deterministic screenshots).
+    init(code: String) {
+        switch code {
+        case "blast": self = .blastRadius
+        case "arch": self = .architecture
+        case "routes": self = .routes
+        default: self = .callChain
+        }
+    }
 }
