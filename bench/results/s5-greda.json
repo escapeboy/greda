@@ -1,0 +1,32 @@
+{
+  "n": 252,
+  "modes": {
+    "rrf": {
+      "all|all": 0.1311,
+      "framework|all": 0.1123,
+      "framework|lexical": 0.209,
+      "framework|semantic": 0.0,
+      "laravel-app|all": 0.1398,
+      "laravel-app|lexical": 0.1777,
+      "laravel-app|semantic": 0.0361
+    },
+    "bm25": {
+      "all|all": 0.079,
+      "framework|all": 0.0843,
+      "framework|lexical": 0.1569,
+      "framework|semantic": 0.0,
+      "laravel-app|all": 0.0765,
+      "laravel-app|lexical": 0.1045,
+      "laravel-app|semantic": 0.0
+    },
+    "vector": {
+      "all|all": 0.147,
+      "framework|all": 0.1167,
+      "framework|lexical": 0.2071,
+      "framework|semantic": 0.0116,
+      "laravel-app|all": 0.1611,
+      "laravel-app|lexical": 0.174,
+      "laravel-app|semantic": 0.1257
+    }
+  }
+}
