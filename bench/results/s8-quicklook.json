@@ -1,0 +1,26 @@
+{
+  "capability": "quick-look-greda-artefact",
+  "spec": "build-plan S8: Quick Look extension for .greda/*.zst artefacts",
+  "extension_bundle": "GredaQuickLook.appex (com.apple.quicklook.preview)",
+  "principal_class": "GredaPreviewProvider : QLPreviewProvider, QLPreviewingController",
+  "supported_type": {
+    "uti": "net.karlovo.greda.artefact",
+    "conforms_to": "public.data",
+    "extension": "zst",
+    "declared_in": "GredaMacApp/Info.plist UTImportedTypeDeclarations"
+  },
+  "build": {
+    "app_built": true,
+    "appex_embedded_at": "GredaMac.app/Contents/PlugIns/GredaQuickLook.appex",
+    "signer": "ad-hoc (developer-ID available per coordinator; not required to compile/embed)"
+  },
+  "renderer_exercised_headlessly": {
+    "command": "greda-spotlight preview <koel>/.greda/graph.db.zst",
+    "artefact_bytes": 706270,
+    "zstd_frame_valid": true,
+    "decompressed_size_from_frame_header": "unknown (koel export used a multi-segment frame without Frame_Content_Size)",
+    "note": "The preview reads the zstd frame header only (no decompression — the appex is sandboxed and Apple's Compression framework has no zstd). ZstdFrame.parse + GredaArtefactPreview.html are unit-tested (macos/Tests)."
+  },
+  "runtime_render_status": "The preview RENDERER is proven headlessly via `greda-spotlight preview`. Registering the appex so Finder/qlmanage invokes it needs a proper-signed install + GUI QuickLook host; see docs/blockers/s8.md.",
+  "generated_utc": "2026-07-16T00:00:00Z"
+}

@@ -1,0 +1,14 @@
+{
+  "capability": "services-menu",
+  "spec": "build-plan S8: Services menu",
+  "services_declared": [
+    {"menu_item": "Search in Greda", "selector": "searchSymbol", "send_types": ["NSStringPboardType"], "backend": "greda search <selection>"},
+    {"menu_item": "Trace in Greda", "selector": "traceSymbol", "send_types": ["NSStringPboardType"], "backend": "greda trace <selection>"}
+  ],
+  "declared_in": "GredaMacApp/Info.plist NSServices",
+  "provider": "GredaServicesProvider (GredaMacKit/ServicesHandler.swift), registered at launch via NSApp.servicesProvider + NSUpdateDynamicServices()",
+  "backend": "GredaCLI — drives the same `greda` binary the terminal user drives; result placed on the pasteboard",
+  "build": { "app_built": true, "services_registered_on_launch": true },
+  "runtime_status": "Selecting text in another app and choosing Services ▸ Search/Trace in Greda is a GUI action; the declaration + provider are wired and register on launch. See docs/blockers/s8.md for GUI verification steps.",
+  "generated_utc": "2026-07-16T00:00:00Z"
+}

@@ -1,0 +1,58 @@
+# xcodegen spec for the minimal Greda macOS app host (S8 system integration).
+#
+#   (cd macos && xcodegen generate && \
+#    xcodebuild -project GredaMac.xcodeproj -scheme GredaMac \
+#      -configuration Release -derivedDataPath build build)
+#
+# Produces GredaMac.app with App Shortcuts metadata (Contents/Metadata.appintents),
+# NSServices, and the greda:// URL handler. See scripts/shortcuts-gate.sh.
+name: GredaMac
+options:
+  bundleIdPrefix: net.karlovo.greda
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    MARKETING_VERSION: "0.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGNING_ALLOWED: "YES"
+    ENABLE_HARDENED_RUNTIME: "NO"
+    ENABLE_APP_SANDBOX: "NO"
+
+targets:
+  GredaMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: GredaMacApp
+      - path: Sources/GredaMacKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.karlovo.greda.mac
+        PRODUCT_NAME: GredaMac
+        INFOPLIST_FILE: GredaMacApp/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+        LM_ENABLE_APP_INTENTS_METADATA_EXTRACTION: "YES"
+    dependencies:
+      - target: GredaQuickLook
+        embed: true
+
+  GredaQuickLook:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: QuickLook
+      - path: Sources/GredaSpotlightCore/ArtefactPreview.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: net.karlovo.greda.mac.quicklook
+        PRODUCT_NAME: GredaQuickLook
+        PRODUCT_MODULE_NAME: GredaQuickLook
+        INFOPLIST_FILE: QuickLook/Info.plist
+        GENERATE_INFOPLIST_FILE: "NO"
+        SWIFT_VERSION: "5.9"
