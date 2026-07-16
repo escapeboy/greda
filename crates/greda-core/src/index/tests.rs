@@ -170,6 +170,98 @@ fn stub_node_is_upgraded_when_definition_arrives() {
     );
 }
 
+#[test]
+fn reindex_file_updates_only_the_edited_file_and_keeps_inbound_edges() {
+    // def.php defines `foo`; use.php calls it. Editing use.php's call site
+    // (adding an argument) must NOT drop def.php's node or any edge sourced
+    // from a file other than use.php.
+    let tmp = TmpDir::new("incremental");
+    tmp.write("def.php", "<?php function foo() {}\n");
+    tmp.write("use.php", "<?php foo();\n");
+    tmp.write("other.php", "<?php class Untouched {}\n");
+
+    let mut store = Store::open_in_memory().unwrap();
+    index_project(tmp.path(), &mut store).unwrap();
+    let other_nodes_before = count(&store, "SELECT count(*) FROM nodes WHERE file='other.php'");
+    assert_eq!(other_nodes_before, 2, "File node + Untouched class");
+
+    // Edit use.php: same call, now inside a wrapper function — the call edge's
+    // source symbol changes shape without touching any other file.
+    tmp.write("use.php", "<?php function wrapper() { foo(); }\n");
+    let stats = super::reindex_file(tmp.path(), "use.php", &mut store).unwrap();
+    assert_eq!(stats.files_touched, 1);
+
+    // other.php is completely untouched.
+    assert_eq!(
+        count(&store, "SELECT count(*) FROM nodes WHERE file='other.php'"),
+        other_nodes_before
+    );
+    // def.php's `foo` still exists, located (not reverted to a stub).
+    assert_eq!(
+        count(
+            &store,
+            "SELECT count(*) FROM nodes WHERE qname='foo' AND file<>''"
+        ),
+        1
+    );
+    // The call now sources from `wrapper`, not the bare file-level call.
+    assert_eq!(
+        count(
+            &store,
+            "SELECT count(*) FROM edges e JOIN nodes s ON e.src=s.id JOIN nodes d ON e.dst=d.id
+             WHERE e.edge_type='CALLS' AND s.qname='wrapper' AND d.qname='foo'"
+        ),
+        1
+    );
+}
+
+#[test]
+fn reindex_file_does_not_split_node_identity_across_writer_instances() {
+    // def.php defines `foo`, referenced from use.php. Index (one writer session
+    // resolves both in the same interner), THEN incrementally reindex def.php
+    // with a FRESH writer that starts with an empty cache — it must reuse the
+    // already-located `foo` row rather than inserting a redundant stub/second
+    // definition (the bug: `resolve_or_stub`/`upsert_node` only consulted their
+    // own in-memory cache, not the database, for cross-invocation identity).
+    let tmp = TmpDir::new("cross-writer");
+    tmp.write("def.php", "<?php function foo() {}\n");
+    tmp.write("use.php", "<?php foo();\n");
+
+    let mut store = Store::open_in_memory().unwrap();
+    index_project(tmp.path(), &mut store).unwrap();
+    assert_eq!(
+        count(&store, "SELECT count(*) FROM nodes WHERE qname='foo'"),
+        1
+    );
+
+    // Touch def.php (same line count) and reindex it alone, with a brand-new
+    // writer — the scenario a real `greda index --incremental` invocation is.
+    tmp.write("def.php", "<?php function foo() { return 1; }\n");
+    super::reindex_file(tmp.path(), "def.php", &mut store).unwrap();
+
+    assert_eq!(
+        count(&store, "SELECT count(*) FROM nodes WHERE qname='foo'"),
+        1,
+        "must still be exactly one `foo` row, not a real+stub pair"
+    );
+    assert_eq!(
+        count(
+            &store,
+            "SELECT count(*) FROM nodes WHERE qname='foo' AND file<>''"
+        ),
+        1
+    );
+    // The inbound call from use.php (untouched) still resolves to that ONE row.
+    assert_eq!(
+        count(
+            &store,
+            "SELECT count(*) FROM edges e JOIN nodes s ON e.src=s.id JOIN nodes d ON e.dst=d.id
+             WHERE e.edge_type='CALLS' AND s.qname='use.php' AND d.qname='foo'"
+        ),
+        1
+    );
+}
+
 /// Smoke test against the pinned laravel/framework corpus. Skipped (not failed)
 /// when the corpus is absent, so CI without it stays green; run locally with the
 /// clone present to sanity-check plausible extraction at scale.

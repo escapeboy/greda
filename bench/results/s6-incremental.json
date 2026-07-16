@@ -1,0 +1,12 @@
+{
+  "command": "index",
+  "db": "/private/tmp/claude-501/-Users-katsarov-htdocs-greda/1b31ef5d-bbb0-4dde-be3a-e0557e94156b/scratchpad/koel-incr/.greda/koel.db",
+  "edges": 19505,
+  "file": "app/Services/TokenManager.php",
+  "files_touched": 1,
+  "mode": "incremental",
+  "nodes": 5600,
+  "project": "koel",
+  "status": "reindexed",
+  "wall_ms": 15
+}

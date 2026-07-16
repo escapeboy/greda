@@ -1,0 +1,21 @@
+{
+  "changed_symbols": [
+    {
+      "covering_tests": [],
+      "file": "app/Services/DownloadService.php",
+      "inbound_calls": 5,
+      "qname": "App\\Services\\DownloadService::getDownloadablePath"
+    },
+    {
+      "covering_tests": [
+        "Tests\\Integration\\Services\\TokenManagerTest::getUserFromPlainTextToken"
+      ],
+      "file": "app/Services/TokenManager.php",
+      "inbound_calls": 4,
+      "qname": "App\\Services\\TokenManager::getUserFromPlainTextToken"
+    }
+  ],
+  "command": "blast-radius",
+  "project": "koel",
+  "sentence": "2 symbols changed. 1 is covered by 1 test. `App\\Services\\DownloadService::getDownloadablePath` has no coverage at all and 5 inbound call sites."
+}

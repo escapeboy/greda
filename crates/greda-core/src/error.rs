@@ -25,6 +25,16 @@ pub enum Error {
     #[error("serde: {0}")]
     Serde(#[from] serde_json::Error),
 
+    /// A filesystem / artefact I/O failure (export, import, incremental reparse).
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
+
+    /// A `gix` (pure-Rust git) failure — repo discovery, status, or blob access.
+    /// Stringified at the boundary: gix's per-operation error types are numerous
+    /// and don't share a common trait object shape worth threading through here.
+    #[error("git: {0}")]
+    Git(String),
+
     /// A feature reached that is defined but not yet implemented in this stage.
     #[error("not implemented: {0}")]
     NotImplemented(&'static str),

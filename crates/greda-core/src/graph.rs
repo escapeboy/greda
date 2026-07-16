@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use string_interner::{DefaultSymbol, StringInterner, backend::StringBackend};
 
 use crate::error::Result;
@@ -181,6 +181,32 @@ impl GraphWriter {
             ])?;
             return Ok(id);
         }
+        // A prior — possibly separate-process — writer may have left a
+        // located-nowhere stub for this qname (referenced before it was
+        // defined). This writer's cache only knows what IT has touched, so a
+        // fresh instance (every incremental reindex creates one) would
+        // otherwise miss the stub-upgrade path above and `INSERT` a second,
+        // real-location row alongside the stale stub — splitting the symbol's
+        // identity across two rows. Upgrade the stub in place instead.
+        if let Some(stub_id) = conn
+            .prepare_cached("SELECT id FROM nodes WHERE qname = ?1 AND file = '' LIMIT 1")?
+            .query_row(params![rec.qname], |r| r.get(0))
+            .optional()?
+        {
+            conn.prepare_cached(
+                "UPDATE nodes SET label = ?1, file = ?2, start_line = ?3, end_line = ?4
+                 WHERE id = ?5",
+            )?
+            .execute(params![
+                rec.label.as_str(),
+                rec.file,
+                rec.start_line,
+                rec.end_line,
+                stub_id,
+            ])?;
+            self.ids.insert(sym, stub_id);
+            return Ok(stub_id);
+        }
         conn.prepare_cached(
             "INSERT OR IGNORE INTO nodes(qname, label, file, start_line, end_line, content_hash)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -212,6 +238,23 @@ impl GraphWriter {
         if let Some(&id) = self.ids.get(&sym) {
             return Ok(id);
         }
+        // A prior — possibly separate-process — writer may already have LOCATED
+        // this qname (a real definition, `file != ''`). This writer's own
+        // interner cache only knows what IT has touched, so a fresh instance
+        // (every incremental reindex creates one) would otherwise blindly
+        // `INSERT OR IGNORE` a redundant stub row: the table's uniqueness is
+        // `(qname, file, start_line)`, and a stub's `('', 0)` never collides
+        // with a located row's real `(file, start_line)`. That would split one
+        // symbol's inbound edges across two rows. Checking the DB first keeps
+        // node identity stable across writer instances, not just within one.
+        if let Some(id) = conn
+            .prepare_cached("SELECT id FROM nodes WHERE qname = ?1 AND file != '' LIMIT 1")?
+            .query_row(params![qname], |r| r.get(0))
+            .optional()?
+        {
+            self.ids.insert(sym, id);
+            return Ok(id);
+        }
         conn.prepare_cached(
             "INSERT OR IGNORE INTO nodes(qname, label, file, start_line, end_line)
              VALUES (?1, ?2, '', 0, 0)",
@@ -228,6 +271,35 @@ impl GraphWriter {
         self.ids.insert(sym, id);
         Ok(id)
     }
+}
+
+/// Derive `TESTS` edges from already-written `CALLS` edges (build-plan S6 —
+/// `blast_radius` intersects inbound `CALLS` with `TESTS`).
+///
+/// A syntactic call site sourced from a test-convention file or symbol (PHPUnit
+/// `tests/`/`Test`-suffixed class, by far the dominant convention across the
+/// pinned PHP corpora) is a direct, observable coverage fact: that test calls
+/// that target. This is a real signal derived from the actual extracted call
+/// graph, not a guess about runtime coverage — it just doesn't need a separate
+/// extraction pass since every `CALLS` edge already carries the caller's file
+/// and qualified name. Idempotent (`INSERT OR IGNORE`) and cheap (one indexed
+/// join), so it is safe to re-run after every full or incremental (re)index.
+pub fn derive_test_edges(conn: &Connection) -> Result<usize> {
+    let n = conn.execute(
+        "INSERT OR IGNORE INTO edges (src, dst, edge_type, provenance, confidence)
+         SELECT e.src, e.dst, 'TESTS', e.provenance, e.confidence
+         FROM edges e
+         JOIN nodes n ON n.id = e.src
+         WHERE e.edge_type = 'CALLS'
+           AND (
+             n.file LIKE 'tests/%' OR n.file LIKE '%/tests/%'
+             OR n.file LIKE 'test/%' OR n.file LIKE '%/test/%'
+             OR n.file LIKE 'Tests/%' OR n.file LIKE '%/Tests/%'
+             OR n.qname LIKE '%Test::%' OR n.qname LIKE '%Test.%'
+           )",
+        [],
+    )?;
+    Ok(n)
 }
 
 /// The label to give a stub node standing in for an unresolved edge endpoint,

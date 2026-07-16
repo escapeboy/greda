@@ -48,12 +48,16 @@ fn default_name(root: &Path) -> String {
 
 /// Run a real index over `path`. `emit` optionally writes the run stats to a JSON
 /// artefact (used by the bench harness / for recall+throughput scoring).
+/// `incremental`, when set, re-parses and re-indexes exactly that one
+/// repo-relative file against the EXISTING project db instead of a full
+/// reindex (build-plan S6 — the O(1) byte-range incremental path).
 pub fn run(
     path: &str,
     mode: Mode,
     name: Option<String>,
     emit: Option<String>,
     embed: bool,
+    incremental: Option<String>,
 ) -> Result<()> {
     let root = PathBuf::from(path)
         .canonicalize()
@@ -66,6 +70,10 @@ pub fn run(
     let db_dir = root.join(".greda");
     std::fs::create_dir_all(&db_dir).with_context(|| format!("create {}", db_dir.display()))?;
     let db_path = db_dir.join(format!("{name}.db"));
+
+    if let Some(file) = incremental {
+        return run_incremental(&root, &db_path, &name, &file, emit);
+    }
 
     let t = Instant::now();
     let mut store = Store::open(&db_path)?;
@@ -100,6 +108,56 @@ pub fn run(
         stats.edges,
         wall_ms,
         db_path.display()
+    );
+
+    if let Some(emit_path) = emit {
+        std::fs::write(&emit_path, serde_json::to_string_pretty(&record)?)
+            .with_context(|| format!("write emit artefact {emit_path}"))?;
+        eprintln!("greda index: wrote {emit_path}");
+    }
+    Ok(())
+}
+
+/// `greda index <root> --incremental <file>` — reindex exactly one file against
+/// the project db that must already exist (a prior full `greda index` run).
+fn run_incremental(
+    root: &Path,
+    db_path: &Path,
+    name: &str,
+    file: &str,
+    emit: Option<String>,
+) -> Result<()> {
+    if !db_path.exists() {
+        anyhow::bail!(
+            "{} does not exist — run a full `greda index` before `--incremental`",
+            db_path.display()
+        );
+    }
+    let rel = PathBuf::from(file);
+    let rel = rel.strip_prefix(root).unwrap_or(&rel);
+    let rel = rel.to_string_lossy().replace('\\', "/");
+
+    let t = Instant::now();
+    let mut store = Store::open(db_path)?;
+    let stats = index::reindex_file(root, &rel, &mut store)?;
+    let wall_ms = t.elapsed().as_millis() as u64;
+
+    let record = json!({
+        "command": "index",
+        "status": "reindexed",
+        "mode": "incremental",
+        "project": name,
+        "db": db_path.display().to_string(),
+        "file": rel,
+        "files_touched": stats.files_touched,
+        "nodes": stats.nodes,
+        "edges": stats.edges,
+        "wall_ms": wall_ms,
+    });
+    println!("{}", serde_json::to_string_pretty(&record)?);
+    eprintln!(
+        "greda index --incremental: {} — {} file touched, {} nodes, {} edges in {} ms",
+        rel, stats.files_touched, stats.nodes, stats.edges, wall_ms
     );
 
     if let Some(emit_path) = emit {

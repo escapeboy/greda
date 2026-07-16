@@ -1,0 +1,6 @@
+# Team artefact (build-plan S6): a SQLite file has no meaningful byte-level
+# 3-way merge, so a conflicting checkout keeps whichever side is already
+# present ("ours") rather than corrupting the database. Regenerate with
+# `greda export` if the graph itself diverged.
+.greda/graph.db.zst merge=ours
+**/.greda/graph.db.zst merge=ours

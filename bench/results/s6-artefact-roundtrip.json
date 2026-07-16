@@ -1,0 +1,11 @@
+{
+  "corpus": "koel-app",
+  "artefact": "graph.db.zst",
+  "level": 9,
+  "nodes_before": 5600,
+  "edges_before": 19505,
+  "nodes_after": 5600,
+  "edges_after": 19505,
+  "export_wall_ms": 73,
+  "import_wall_ms": 25
+}

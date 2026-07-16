@@ -8,6 +8,8 @@
 //! [`query::QueryEngine`], [`layout::Layout`] (and `Resolver`, in the separate
 //! `greda-semantics` crate) — so lanes A–F build against a stable contract.
 
+pub mod artefact;
+pub mod blast;
 pub mod embed;
 pub mod error;
 pub mod graph;
