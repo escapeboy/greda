@@ -223,6 +223,14 @@ fn graph_proximity(conn: &Connection, seeds: &[i64], k: usize) -> Result<Vec<i64
     Ok(order)
 }
 
+/// Read an `f64` fusion weight from the environment, or fall back to `default`.
+fn env_f64(key: &str, default: f64) -> f64 {
+    std::env::var(key)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
+}
+
 /// Run a search in the chosen mode, returning up to `k` hydrated hits.
 pub fn search(
     conn: &Connection,
@@ -247,16 +255,29 @@ pub fn search(
                 Some(e) => vector(conn, e, query, fetch)?,
                 None => Vec::new(),
             };
-            // Seed graph proximity from the top of both lexical and vector hits.
-            let mut seeds: Vec<i64> = Vec::new();
-            seeds.extend(bids.iter().take(10).copied());
-            seeds.extend(vids.iter().take(10).copied());
+            // VECTOR-PRIMARY fusion (S5): the vector signal is weighted well above
+            // BM25 + graph-proximity, so a strong semantic hit is not diluted by two
+            // signals that carry no information on a semantic query (equal-weight RRF
+            // scored 3.5x worse than vector alone on the semantic stratum). BM25/graph
+            // act as tie-breakers/boosters, not equal partners. Weights are env-tunable
+            // (GREDA_RRF_WV/WB/WG) for the tuning sweep; the defaults are the shipped
+            // vector-primary weighting.
+            let wv = env_f64("GREDA_RRF_WV", 8.0);
+            let wb = env_f64("GREDA_RRF_WB", 1.0);
+            let wg = env_f64("GREDA_RRF_WG", 0.5);
+            // Seed graph proximity from the top VECTOR hits (reinforce the primary
+            // signal); fall back to BM25 when no encoder is configured.
+            let seeds: Vec<i64> = if vids.is_empty() {
+                bids.iter().take(10).copied().collect()
+            } else {
+                vids.iter().take(10).copied().collect()
+            };
             let gids = graph_proximity(conn, &seeds, fetch)?;
-            let mut rankings = vec![SignalRanking::new(Signal::Bm25, bids)];
+            let mut rankings = vec![SignalRanking::weighted(Signal::Bm25, bids, wb)];
             if !vids.is_empty() {
-                rankings.push(SignalRanking::new(Signal::Vector, vids));
+                rankings.push(SignalRanking::weighted(Signal::Vector, vids, wv));
             }
-            rankings.push(SignalRanking::new(Signal::GraphProximity, gids));
+            rankings.push(SignalRanking::weighted(Signal::GraphProximity, gids, wg));
             rrf_fuse(&rankings).into_iter().map(|f| f.id).collect()
         }
     };

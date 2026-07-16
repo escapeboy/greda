@@ -36,12 +36,30 @@ pub struct SignalRanking {
     pub signal: Signal,
     /// Symbol ids, most-relevant first. Duplicates are ignored after the first.
     pub ranked: Vec<i64>,
+    /// Relative weight of this signal in the fused score. Equal-weight RRF (1.0 for
+    /// all) treats signals as peers; a vector-primary fusion weights the vector signal
+    /// above BM25/graph so a strong semantic hit is not diluted by two signals that
+    /// carry no information on a semantic query (the S5 finding).
+    pub weight: f64,
 }
 
 impl SignalRanking {
-    /// Convenience constructor.
+    /// Convenience constructor with equal weight (1.0).
     pub fn new(signal: Signal, ranked: Vec<i64>) -> Self {
-        Self { signal, ranked }
+        Self {
+            signal,
+            ranked,
+            weight: 1.0,
+        }
+    }
+
+    /// Constructor with an explicit fusion weight.
+    pub fn weighted(signal: Signal, ranked: Vec<i64>, weight: f64) -> Self {
+        Self {
+            signal,
+            ranked,
+            weight,
+        }
     }
 }
 
@@ -84,7 +102,7 @@ pub fn rrf_fuse_ablate(rankings: &[SignalRanking], k: f64, disabled: &[Signal]) 
                 continue;
             }
             let rank = (idx + 1) as f64;
-            *scores.entry(id).or_insert(0.0) += 1.0 / (k + rank);
+            *scores.entry(id).or_insert(0.0) += ranking.weight / (k + rank);
         }
     }
 
