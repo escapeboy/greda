@@ -4,6 +4,8 @@
 //! engine lanes), `serve` (start the MCP daemon over stdio or loopback HTTP),
 //! and `connect` (ADR-0006 agent configuration — never writes without a flag).
 
+mod artefact_cmd;
+mod blast_cmd;
 mod connect;
 mod emit_s4;
 mod index_cmd;
@@ -38,6 +40,50 @@ enum Cmd {
         /// GREDA_MODEL / GREDA_TOKENIZER are set (needs `--features ort`).
         #[arg(long)]
         embed: bool,
+        /// Re-parse and re-index exactly this one repo-relative file against the
+        /// EXISTING project db, instead of a full reindex (build-plan S6: the
+        /// O(1) byte-range incremental path). `path` is still the repo root.
+        #[arg(long)]
+        incremental: Option<String>,
+    },
+    /// Export the project graph to a zstd-compressed team artefact
+    /// (`.greda/graph.db.zst` by default) — index-stripped, `VACUUM INTO`.
+    Export {
+        /// Path to the repository root.
+        repo: String,
+        /// Project name (default: the repo directory name).
+        #[arg(long)]
+        project: Option<String>,
+        /// Output artefact path (default: `<repo>/.greda/graph.db.zst`).
+        #[arg(long)]
+        out: Option<String>,
+        /// zstd compression level (build-plan S6: 9 for an explicit export, 3
+        /// for the watcher's background refresh).
+        #[arg(long, default_value_t = greda_core::artefact::EXPORT_LEVEL)]
+        level: i32,
+    },
+    /// Bootstrap the project db from a committed team artefact instead of a
+    /// full reindex (build-plan S6: fresh clone + artefact present → < 5 s).
+    Import {
+        /// Path to the repository root.
+        repo: String,
+        /// Project name (default: the repo directory name).
+        #[arg(long)]
+        project: Option<String>,
+        /// Input artefact path (default: `<repo>/.greda/graph.db.zst`).
+        #[arg(long)]
+        artefact: Option<String>,
+    },
+    /// `blast_radius`: git diff (working tree vs HEAD) → changed symbols →
+    /// inbound CALLS intersected with TESTS (build-plan S6, the FleetQ
+    /// approval-gate primitive).
+    #[command(name = "blast-radius")]
+    BlastRadius {
+        /// Path to the repository root (must be a git checkout).
+        repo: String,
+        /// Project name (default: the repo directory name).
+        #[arg(long)]
+        project: Option<String>,
     },
     /// Search the graph. `--mode rrf` (default) fuses BM25 + vector + graph
     /// proximity; `bm25` and `vector` are the ablation floors.
@@ -109,10 +155,23 @@ fn main() -> anyhow::Result<()> {
             project,
             emit,
             embed,
+            incremental,
         } => {
             let mode = index_cmd::Mode::parse(&mode)?;
-            index_cmd::run(&path, mode, project, emit, embed)
+            index_cmd::run(&path, mode, project, emit, embed, incremental)
         }
+        Cmd::Export {
+            repo,
+            project,
+            out,
+            level,
+        } => artefact_cmd::export(&repo, project, out, level),
+        Cmd::Import {
+            repo,
+            project,
+            artefact,
+        } => artefact_cmd::import(&repo, project, artefact),
+        Cmd::BlastRadius { repo, project } => blast_cmd::run(&repo, project),
         Cmd::Search {
             query,
             project,

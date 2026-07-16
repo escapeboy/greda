@@ -193,6 +193,7 @@ pub fn index_project(root: &Path, store: &mut Store) -> Result<IndexStats> {
                 budget.release(charge);
             }
             w.finish(store.conn())?;
+            crate::graph::derive_test_edges(store.conn())?;
             Ok((store.node_count()?, store.edge_count()?))
         });
 
@@ -227,6 +228,68 @@ pub fn index_project(root: &Path, store: &mut Store) -> Result<IndexStats> {
         skipped_oversized: skipped.into_inner(),
         nodes,
         edges,
+    })
+}
+
+/// Outcome of an incremental (single-file) reindex.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IncrementalStats {
+    /// Files re-parsed by this call. Always 1: the O(1) incremental invariant
+    /// (build-plan S6 — a one-line edit must not touch the whole repo).
+    pub files_touched: usize,
+    /// Nodes in the graph after the update.
+    pub nodes: i64,
+    /// Edges in the graph after the update.
+    pub edges: i64,
+}
+
+/// Re-parse and re-index exactly one file already present in `store` — the O(1)
+/// incremental path (build-plan S6: "byte-range incremental reparse... graph
+/// updated in < 1 s").
+///
+/// Every outgoing edge the file previously contributed is dropped and replaced
+/// by a fresh extraction: `DELETE FROM edges WHERE src IN (nodes of this file)`.
+/// That includes the file's own `DEFINES`/`IMPORTS` edges (the `File` node's
+/// row has `file = rel_file` too, so it is covered by the same predicate).
+/// Definition nodes are never deleted by id — only *upserted* (per
+/// [`GraphWriter::upsert_node`]), so a `CASCADE` from an unrelated file's
+/// inbound edge into one of this file's symbols never fires. A symbol whose
+/// declaration moves within the file gets a fresh row (new `start_line`); its
+/// old row becomes an inert stub with no outgoing edges rather than being
+/// deleted — trading perfect tombstone cleanup for never losing another file's
+/// inbound edge, which is the property `blast_radius` depends on.
+pub fn reindex_file(root: &Path, rel_file: &str, store: &mut Store) -> Result<IncrementalStats> {
+    store.conn().execute(
+        "DELETE FROM edges WHERE src IN (SELECT id FROM nodes WHERE file = ?1)",
+        [rel_file],
+    )?;
+
+    if let Some(lang) = Language::from_path(rel_file) {
+        let path = root.join(rel_file);
+        if let Some(mmap) = map_file(&path) {
+            let src: &[u8] = &mmap;
+            let mut parser = Parser::new();
+            parser
+                .set_language(&lang.grammar())
+                .expect("grammar loads for a supported language");
+            if let Some(tree) = parser.parse(src, None) {
+                let extractor = QueryExtractor::new(lang);
+                let mut writer = GraphWriter::new();
+                for op in extractor.extract(&tree, src, rel_file) {
+                    writer.apply(store.conn(), &op)?;
+                }
+                writer.finish(store.conn())?;
+            }
+        }
+        // File missing / unreadable / unparsable: its edges stay deleted above
+        // (a real deletion or an unusable edit), definitions remain as stubs.
+    }
+
+    crate::graph::derive_test_edges(store.conn())?;
+    Ok(IncrementalStats {
+        files_touched: 1,
+        nodes: store.node_count()?,
+        edges: store.edge_count()?,
     })
 }
 
