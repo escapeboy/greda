@@ -24,7 +24,20 @@ pub fn build_encoder() -> Result<Option<Box<dyn greda_core::embed::Encoder>>> {
         let model = std::env::var("GREDA_EMBED_MODEL")
             .unwrap_or_else(|_| "jina-embeddings-v2-base-code".to_string());
         let key = std::env::var("GREDA_EMBED_KEY").ok();
-        eprintln!("greda: remote encoder -> {ep} (ADR-0010: code leaves the machine)");
+        // ADR-0010 constraint #3: explicit one-time disclosure of exactly what leaves
+        // the machine and to where, before the first remote embedding. Local is the
+        // default + guarantee; this backend is active only because the user set it.
+        let host = ep
+            .split("://")
+            .nth(1)
+            .and_then(|r| r.split('/').next())
+            .unwrap_or(&ep);
+        eprintln!(
+            "⚠ ADR-0010 REMOTE ENCODER ENABLED (opt-in). Your code LEAVES THIS MACHINE:\n\
+             \x20  symbol source summaries are sent to {host} (model {model}).\n\
+             \x20  The '100% local, zero telemetry' guarantee applies to the DEFAULT\n\
+             \x20  (local) configuration only. Unset GREDA_EMBED_ENDPOINT to stay local."
+        );
         let enc = greda_core::embed::remote_encoder::RemoteEncoder::new(ep, model, key);
         return Ok(Some(Box::new(enc)));
     }

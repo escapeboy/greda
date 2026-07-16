@@ -1,10 +1,21 @@
-# ADR-0010 — Configurable encoder backends: local by default, cloud/API as explicit opt-in
+# ADR-0010 — Configurable encoder backends: local-only is the default AND the guarantee; cloud/API is an opt-in-with-disclosure exception
 
-**Status:** Proposed (awaiting ratification) · **Date:** 2026-07-15
-**Amends:** [[0005-embeddings]] — specifically its *"API embeddings — rejected"* row and
-the absolute framing of "100% local." The two-backend local architecture, fp16 choice,
-and download-on-first-use rule all **stand**. What changes: local is now the privacy-
-preserving **default**, not the only option — the embedding backend is a **user choice**.
+**Status:** Accepted (ruled 2026-07-16) · **Date:** 2026-07-15, amended 2026-07-16
+**Relationship to [[0005-embeddings]] / [[0006-distribution]]:** this does **NOT
+supersede** their "100% local, zero telemetry, code never leaves the machine" guarantee.
+That guarantee **stands, unqualified, for the default configuration** — which is the only
+configuration a user gets without explicitly, knowingly opting out. This ADR adds a
+**documented opt-OUT** from local encoding, nothing more. The local guarantee is one of
+the strongest properties Greda sells against upstream and is the entire EU/sovereignty
+wedge; it is not weakened.
+
+> **Ruling (2026-07-16).** The original draft framed this as "the backend is a user
+> choice," which read as *weakening* the local guarantee — a product decision with a
+> security consequence (user code leaving the machine) that should have STOPPED for
+> sign-off, not been committed silently. Corrected below. If the constraints here cannot
+> be met while preserving the default guarantee cleanly, the cloud tier is **cut** — the
+> local-forever promise is worth more to the product's positioning than any throughput
+> gain (the motivating delta was ~84 vs ~19 sym/s).
 
 ## Context — why this reopens an ADR-0005 rejection
 
@@ -23,30 +34,43 @@ rather than a prohibition:
    Forcing local on everyone optimizes for the strictest threat model at the cost of the
    others. The right answer is an **informed choice**, not a mandate.
 
-## Decision
+## Decision — four binding constraints
 
-**The `Encoder` trait gains a third implementation, `RemoteEncoder`, and the active
-backend is user-configurable. Local stays the DEFAULT.**
+**The `Encoder` trait gains a third implementation, `RemoteEncoder`. Local encoding is
+the DEFAULT and the GUARANTEE; the cloud/API tier is an opt-in-with-disclosure exception,
+governed by all four of these constraints (a cloud tier that cannot meet all four is cut):**
+
+1. **Local-only is the default AND the guarantee.** With zero configuration the user gets
+   local encoding, and the "100% local, zero telemetry, code never leaves the machine"
+   guarantee holds **unqualified**. The docs state it unqualified for the default; the
+   cloud tier is documented separately as an explicit user-chosen exception to it.
+2. **Cloud/API is OFF by default, opt-in only, NEVER auto-selected.** No code path ever
+   switches to a remote backend on its own — not on "local is slow", not on error, not as
+   a fallback. It activates *only* because the user set `GREDA_EMBED_ENDPOINT` (or the UI
+   equivalent) with intent. Auto-fallback to remote is explicitly forbidden.
+3. **Explicit one-time disclosure before the first remote call.** When a remote backend is
+   enabled, Greda prints/displays **exactly what leaves the machine and to where** — the
+   endpoint host, the model, and that symbol source summaries are transmitted — **once,
+   explicitly, before the first embedding is sent.** Not a buried log line; a clear notice
+   the user must have seen. No silent exfiltration is possible.
+4. **The guarantee is never silently downgraded.** No default, install flow, or update may
+   turn the cloud tier on or dilute the local guarantee's wording. Changing the default
+   away from local-only would itself require a new ADR and sign-off.
 
 | Backend | Selection | Privacy |
 |---|---|---|
-| **Local ANE / ort** (jina fp16) | **default** — no config needed | code never leaves the machine |
-| **Self-hosted cloud** (HF TEI, runpod, own GPU box) | opt-in: endpoint URL + model | code goes to a host the user controls |
-| **Third-party API** (OpenAI, Voyage, …) | opt-in: provider + model + key | code goes to a third party — disclosed loudly |
+| **Local ANE / ort** (jina fp16) | **default** — zero config | code never leaves the machine (the guarantee) |
+| **Self-hosted cloud** (HF TEI, runpod, own GPU) | opt-in: endpoint URL + model | code goes to a host the user controls — disclosed once |
+| **Third-party API** (OpenAI, Voyage, …) | opt-in: provider + model + key | code goes to a third party — disclosed once |
 
-- **`RemoteEncoder`** speaks the **OpenAI-compatible `/v1/embeddings`** shape (also what
-  HF TEI and most providers expose), so one impl covers self-hosted and third-party.
-  Endpoint, model, and dimension are config; the API key comes from the **OS keystore**,
-  never a dotfile (project constraint; ADR-0006 spirit).
-- **Local is the default and requires zero configuration.** A non-local backend is only
-  ever active because the user explicitly set it.
-- **The active backend is reported in `greda://project/{name}/health`** (ADR-0005 already
-  requires backend reporting). Extended: a non-local backend shows a clear "code leaves
-  the machine → <host>" line. No silent exfiltration is possible.
-- **Dimension is per-backend.** jina = 768 (matches `symbol_vec` today). Other models
-  differ (OpenAI text-embedding-3-small = 1536). The `symbol_vec` table must record the
-  producing model + dim and **refuse to mix** vectors from different models in one index
-  (a re-embed is required to switch). Benchmarks pin one model so this is moot there.
+- **`RemoteEncoder`** speaks the **OpenAI-compatible `/v1/embeddings`** shape; one impl
+  covers self-hosted and third-party. API key from the **OS keystore**, never a dotfile.
+- **Health** (`greda://project/{name}/health`) additionally shows the active backend and,
+  when remote, a "code leaves the machine → <host>" line — the standing (not just
+  first-call) indicator.
+- **Dimension is per-backend.** jina = 768 (matches `symbol_vec`). Other models differ;
+  `symbol_vec` records the producing model+dim and **refuses to mix** across models (a
+  re-embed is required to switch). Benchmarks pin one model so this is moot there.
 
 ### The S5 benchmark is unaffected in validity
 
