@@ -34,6 +34,8 @@ pub mod rrf;
 pub mod vec_store;
 
 #[cfg(feature = "ort")]
+pub mod model_cache;
+#[cfg(feature = "ort")]
 pub mod ort_encoder;
 
 #[cfg(feature = "remote-encoder")]

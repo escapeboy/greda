@@ -10,6 +10,7 @@ mod connect;
 mod emit_s4;
 mod index_cmd;
 mod retrieval;
+mod service_cmd;
 mod ui_export;
 
 use clap::{Parser, Subcommand};
@@ -151,6 +152,12 @@ enum Cmd {
         #[arg(long, default_value_t = 500)]
         max_nodes: usize,
     },
+    /// Install / uninstall the background `greda serve` daemon as an OS service
+    /// (launchd on macOS, systemd --user on Linux) — the no-terminal story.
+    Service {
+        #[command(subcommand)]
+        action: ServiceAction,
+    },
     /// Print (or, with --write, apply) the MCP config for a coding agent.
     Connect {
         /// Agent name, e.g. `claude-code`.
@@ -162,6 +169,20 @@ enum Cmd {
         #[arg(long)]
         write: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum ServiceAction {
+    /// Register + start the daemon so it runs on login (no terminal needed after).
+    Install {
+        /// Serve loopback HTTP (127.0.0.1:7749) instead of stdio.
+        #[arg(long)]
+        http: bool,
+    },
+    /// Stop + deregister the daemon.
+    Uninstall,
+    /// Print whether the service is installed and running.
+    Status,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -223,6 +244,11 @@ fn main() -> anyhow::Result<()> {
         } => ui_export::run(&db, &subgraph, &positions, coverage, root, max_nodes),
         Cmd::EmitS4 => emit_s4::run(),
         Cmd::Serve { http } => serve(http),
+        Cmd::Service { action } => match action {
+            ServiceAction::Install { http } => service_cmd::install(http),
+            ServiceAction::Uninstall => service_cmd::uninstall(),
+            ServiceAction::Status => service_cmd::status(),
+        },
         Cmd::Connect {
             agent,
             print,

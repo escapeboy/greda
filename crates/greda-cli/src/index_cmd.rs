@@ -80,7 +80,7 @@ pub fn run(
     let stats = index::index_project(&root, &mut store)?;
     // Retrieval prep: BM25 index always; embeddings when --embed and an encoder is set.
     let embedded = if embed {
-        crate::retrieval::embed_after_index(&root, &store)?
+        crate::retrieval::embed_after_index(&root, &store, embed)?
     } else {
         0
     };

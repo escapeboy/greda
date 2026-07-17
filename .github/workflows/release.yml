@@ -47,8 +47,13 @@ jobs:
           sudo apt-get install -y musl-tools
           rustup component add rust-src
 
+      # Ship with vector search (ort) + the opt-in remote encoder (ADR-0010). ort
+      # links onnxruntime; the `ort` crate fetches a prebuilt per target. musl
+      # onnxruntime provisioning is a known per-target follow-up — if a target
+      # can't link ort, fall back to a default (BM25-only) build for that target
+      # and note it in the release, never silently.
       - name: Build release CLI
-        run: cargo build --release --locked -p greda-cli --target ${{ matrix.target }}
+        run: cargo build --release --locked -p greda-cli --features ort,remote-encoder --target ${{ matrix.target }}
 
       - name: Stage artifact + checksum
         shell: bash

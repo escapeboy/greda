@@ -13,11 +13,16 @@ use serde_json::json;
 
 /// Pick the encoder from configuration (ADR-0010): a remote OpenAI-compatible
 /// endpoint (`GREDA_EMBED_ENDPOINT`) takes precedence when set; otherwise the local
-/// `ort` encoder (`GREDA_MODEL` + `GREDA_TOKENIZER`). None if neither is configured —
-/// BM25 + graph-proximity still work. Local is the default; a remote backend is only
-/// active because the user set it, and we say so on stderr ("code leaves the machine").
+/// `ort` encoder — from explicit `GREDA_MODEL` + `GREDA_TOKENIZER`, or, when
+/// `allow_download` is set and neither is configured, the default jina model
+/// resolved from the data dir (downloaded + SHA-256-verified on first use,
+/// build-plan S9). None if nothing is configured and download isn't allowed —
+/// BM25 + graph-proximity still work. `allow_download` is true only where the
+/// caller genuinely wants embeddings (`index --embed`, `search --mode vector|rrf`),
+/// so a plain `index` never triggers a 321 MB fetch. Local is the default; a remote
+/// backend is only active because the user set it, and we say so on stderr.
 #[allow(clippy::unnecessary_wraps)]
-pub fn build_encoder() -> Result<Option<Box<dyn greda_core::embed::Encoder>>> {
+pub fn build_encoder(allow_download: bool) -> Result<Option<Box<dyn greda_core::embed::Encoder>>> {
     #[cfg(feature = "remote-encoder")]
     if let Some(ep) = std::env::var_os("GREDA_EMBED_ENDPOINT") {
         let ep = ep.to_string_lossy().into_owned();
@@ -42,32 +47,45 @@ pub fn build_encoder() -> Result<Option<Box<dyn greda_core::embed::Encoder>>> {
         return Ok(Some(Box::new(enc)));
     }
     #[cfg(feature = "ort")]
-    if let (Some(model), Some(tok)) = (
-        std::env::var_os("GREDA_MODEL"),
-        std::env::var_os("GREDA_TOKENIZER"),
-    ) {
-        let enc = greda_core::embed::ort_encoder::OrtEncoder::from_files(
-            Path::new(&model),
-            Path::new(&tok),
-        )
-        .context("build ort encoder from GREDA_MODEL / GREDA_TOKENIZER")?;
-        return Ok(Some(Box::new(enc)));
+    {
+        // Explicit model paths win; otherwise fall back to the download-on-first-use
+        // default model — but only when the caller actually wants embeddings.
+        let explicit = std::env::var_os("GREDA_MODEL")
+            .zip(std::env::var_os("GREDA_TOKENIZER"))
+            .map(|(m, t)| (PathBuf::from(m), PathBuf::from(t)));
+        let resolved = match explicit {
+            Some(pair) => Some(pair),
+            None if allow_download => Some(
+                greda_core::embed::model_cache::resolve_jina()
+                    .context("resolve default jina model (download-on-first-use)")?,
+            ),
+            None => None,
+        };
+        if let Some((model, tok)) = resolved {
+            let enc = greda_core::embed::ort_encoder::OrtEncoder::from_files(&model, &tok)
+                .context("build ort encoder")?;
+            return Ok(Some(Box::new(enc)));
+        }
     }
+    let _ = allow_download;
     Ok(None)
 }
 
 /// Post-index retrieval prep: always (re)build the BM25 index; embed symbols too
 /// when an encoder is available. Returns the number of symbols embedded (0 if no
 /// encoder). `root` is the indexed checkout (embeddings read source spans from it).
-pub fn embed_after_index(root: &Path, store: &Store) -> Result<usize> {
+/// `want_embed` (the `index --embed` flag) authorises the download-on-first-use
+/// fetch of the default model — without it, index stays BM25-only and never
+/// downloads.
+pub fn embed_after_index(root: &Path, store: &Store, want_embed: bool) -> Result<usize> {
     search::populate_fts(store.conn()).context("populate symbols_fts")?;
-    if let Some(enc) = build_encoder()? {
+    if let Some(enc) = build_encoder(want_embed)? {
         let n =
             search::embed_symbols(store.conn(), enc.as_ref(), root, 16).context("embed symbols")?;
         eprintln!("greda index: embedded {n} symbols");
         return Ok(n);
     }
-    eprintln!("greda index: no encoder (BM25 ready; set GREDA_MODEL to embed)");
+    eprintln!("greda index: no encoder (BM25 ready; use --embed for vector search)");
     Ok(0)
 }
 
@@ -76,7 +94,9 @@ pub fn run_search(db: &Path, query: &str, mode: &str, k: usize) -> Result<()> {
     let mode = Mode::parse(mode)
         .with_context(|| format!("unknown --mode `{mode}` (rrf | bm25 | vector)"))?;
     let store = Store::open(db).with_context(|| format!("open {}", db.display()))?;
-    let encoder = build_encoder()?;
+    // rrf + vector genuinely want an encoder → authorise the first-use fetch; bm25
+    // needs none, so it never downloads.
+    let encoder = build_encoder(mode != Mode::Bm25)?;
     if mode == Mode::Vector && encoder.is_none() {
         anyhow::bail!(
             "vector mode needs an encoder (set GREDA_MODEL / GREDA_TOKENIZER, build --features ort)"
