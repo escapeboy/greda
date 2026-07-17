@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 
 /// Loads the graph the engine produced. The app talks to `greda-engine` over the
 /// loopback admin API — exactly the `svod-ui-macos` → `svod-engine` shape — and
@@ -8,12 +9,34 @@ import Foundation
 ///   1. the loopback admin API (`GET /v1/ui/{subgraph,positions,coverage}`), and
 ///   2. a local fallback: the files `greda ui-export` wrote (so the app renders a
 ///      real graph even before the daemon is wired up in this stage).
+///
+/// Also owns two UI affordances that need no daemon at all: adding + indexing a
+/// repository from the sidebar (shelling out to the `greda` CLI, ADR-0006 bookmark),
+/// and detecting whether `intelephense` is on this machine (for the "0%
+/// LSP-resolved" honesty prompt).
 @MainActor
 final class AdminClient: ObservableObject {
     @Published var subgraph: Subgraph?
     @Published var positions: [Position] = []
     @Published var coverage: Coverage?
     @Published var status: String = "loading…"
+
+    /// Projects added via the sidebar "+" affordance and indexed on-device.
+    @Published var indexedProjects: [IndexedProject] = []
+    @Published var intelephenseStatus: IntelephenseStatus = .unknown
+
+    /// The live app's single instance. `SidebarView` (Views.swift) reads this
+    /// instead of taking a new init parameter, so it can stay wired to project
+    /// state without a call-site change in GredaApp.swift (out of scope here).
+    /// Stays nil in the offscreen `GREDA_RENDER` snapshot renderer, which never
+    /// constructs an AdminClient — SidebarView falls back to an inert instance
+    /// there (see Views.swift).
+    static private(set) var shared: AdminClient?
+
+    /// Fallback used by `SidebarView` when no live instance has registered
+    /// itself — keeps that call site crash-free without a parameter change to
+    /// RenderSnapshots.swift (out of scope here).
+    static let inert = AdminClient(repoRoot: FileManager.default.temporaryDirectory)
 
     /// Loopback admin API base (Bearer token from the OS keystore in S8; ADR-0006).
     static let adminBase = URL(string: "http://127.0.0.1:7749")!
@@ -22,12 +45,24 @@ final class AdminClient: ObservableObject {
     let fallbackWeb: URL
     let fallbackResults: URL
 
+    private static let projectsDefaultsKey = "greda.indexedProjects"
+    private static let defaultBinaryPath =
+        "/Users/katsarov/htdocs/greda/target/aarch64-apple-darwin/release/greda"
+
+    /// Processes currently running, keyed by IndexedProject.id — held so ARC
+    /// doesn't tear them down mid-run, and so a future "cancel" has something to
+    /// terminate.
+    private var runningProcesses: [UUID: Process] = [:]
+
     init(repoRoot: URL) {
         fallbackWeb = repoRoot.appendingPathComponent("web")
         fallbackResults = repoRoot.appendingPathComponent("bench/results")
+        loadPersistedProjects()
+        Self.shared = self
     }
 
     func load() async {
+        await detectIntelephenseIfNeeded()
         do {
             let sg: Subgraph = try await fetch(
                 api: "/v1/ui/subgraph",
@@ -67,5 +102,275 @@ final class AdminClient: ObservableObject {
         let lsp = sg.edges.filter { $0.provenance == "lsp" || $0.provenance == "runtime" }.count
         let frac = sg.edges.isEmpty ? 0 : Double(lsp) / Double(sg.edges.count)
         return Project(name: "koel-app", nodeCount: sg.nodes.count, lspFraction: frac, fresh: true)
+    }
+
+    // MARK: - Add a project (sidebar "+", ADR-0006 security-scoped bookmark)
+
+    /// Opens a Choose-folder panel, takes a security-scoped bookmark on the
+    /// chosen repo (the same ConnectModel mechanism, never a raw path), adds it
+    /// to the tracked project list, and kicks off a full index job.
+    func chooseAndIndexNewProject() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Index"
+        panel.message = "Choose the repository Greda should index."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let bookmark = try url.bookmarkData(options: .withSecurityScope,
+                                                 includingResourceValuesForKeys: nil, relativeTo: nil)
+            let project = IndexedProject(id: UUID(), name: url.lastPathComponent,
+                                          repoURL: url, bookmark: bookmark)
+            indexedProjects.append(project)
+            persistProjects()
+            startIndexJob(id: project.id, resolve: false)
+        } catch {
+            status = "Couldn't bookmark \(url.path): \(error.localizedDescription)"
+        }
+    }
+
+    /// Re-run the index for an already-tracked project. `resolve: true` promotes
+    /// syntactic edges to `lsp` via intelephense (`greda index --resolve`).
+    func reindex(_ id: UUID, resolve: Bool = false) {
+        startIndexJob(id: id, resolve: resolve)
+    }
+
+    /// Forget a project (default). `deleteDb: true` additionally removes
+    /// `<repo>/.greda/<name>.db` — the user's source files are never touched
+    /// either way (ADR-0006).
+    func remove(_ id: UUID, deleteDb: Bool = false) {
+        guard let idx = indexedProjects.firstIndex(where: { $0.id == id }) else { return }
+        let p = indexedProjects[idx]
+        runningProcesses[id]?.terminate()
+        runningProcesses[id] = nil
+        if deleteDb {
+            let scoped = p.repoURL.startAccessingSecurityScopedResource()
+            defer { if scoped { p.repoURL.stopAccessingSecurityScopedResource() } }
+            let db = p.repoURL.appendingPathComponent(".greda").appendingPathComponent("\(p.name).db")
+            try? FileManager.default.removeItem(at: db)
+        }
+        indexedProjects.remove(at: idx)
+        persistProjects()
+    }
+
+    /// Shells out to the `greda` binary: `index <folder> --mode full --project
+    /// <name>` (`--resolve` when asked). Streams stderr into the row's live
+    /// `jobState` (indeterminate — the CLI has no incremental progress today,
+    /// only a final stdout JSON record), and on exit parses that record for the
+    /// node/edge/file counts. Writes `<folder>/.greda/<name>.db`.
+    func startIndexJob(id: UUID, resolve: Bool = false) {
+        guard let idx = indexedProjects.firstIndex(where: { $0.id == id }) else { return }
+        if case .running = indexedProjects[idx].jobState { return }
+        let p = indexedProjects[idx]
+        indexedProjects[idx].jobState = .running(detail: "Indexing…")
+
+        let scoped = p.repoURL.startAccessingSecurityScopedResource()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: Self.resolveGredaBinary())
+        var args = ["index", p.repoURL.path, "--mode", "full", "--project", p.name]
+        if resolve { args.append("--resolve") }
+        process.arguments = args
+
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+        let collector = IndexOutputCollector()
+
+        stderrPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let chunk = handle.availableData
+            guard !chunk.isEmpty, let text = String(data: chunk, encoding: .utf8) else { return }
+            Task { @MainActor in
+                let line = await collector.appendStderr(text)
+                guard let self, let i = self.indexedProjects.firstIndex(where: { $0.id == id }) else { return }
+                if case .running = self.indexedProjects[i].jobState {
+                    self.indexedProjects[i].jobState = .running(detail: line)
+                }
+            }
+        }
+        stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            guard !chunk.isEmpty else { return }
+            Task { await collector.appendStdout(chunk) }
+        }
+
+        process.terminationHandler = { [weak self] proc in
+            stdoutPipe.fileHandleForReading.readabilityHandler = nil
+            stderrPipe.fileHandleForReading.readabilityHandler = nil
+            if scoped { p.repoURL.stopAccessingSecurityScopedResource() }
+            Task { @MainActor in
+                let stdout = await collector.stdoutData
+                self?.finishIndexJob(id: id, exitCode: proc.terminationStatus, stdout: stdout, resolve: resolve)
+            }
+        }
+
+        do {
+            try process.run()
+            runningProcesses[id] = process
+        } catch {
+            if scoped { p.repoURL.stopAccessingSecurityScopedResource() }
+            indexedProjects[idx].jobState = .failed("Couldn't launch greda: \(error.localizedDescription)")
+        }
+    }
+
+    private func finishIndexJob(id: UUID, exitCode: Int32, stdout: Data, resolve: Bool) {
+        runningProcesses[id] = nil
+        guard let idx = indexedProjects.firstIndex(where: { $0.id == id }) else { return }
+        guard exitCode == 0 else {
+            let tail = String(data: stdout, encoding: .utf8) ?? ""
+            let suffix = tail.isEmpty ? "" : " " + tail.suffix(200)
+            indexedProjects[idx].jobState = .failed("greda index exited with status \(exitCode).\(suffix)")
+            persistProjects()
+            return
+        }
+        if let obj = try? JSONSerialization.jsonObject(with: stdout) as? [String: Any] {
+            indexedProjects[idx].lastNodes = obj["nodes"] as? Int
+            indexedProjects[idx].lastEdges = obj["edges"] as? Int
+            indexedProjects[idx].lastFiles = obj["files"] as? Int
+        }
+        indexedProjects[idx].resolvedWithLsp = resolve
+        indexedProjects[idx].jobState = .done
+        persistProjects()
+    }
+
+    /// `GREDA_BIN` env var, else the release build path, else `which greda`
+    /// (via a login shell so the GUI app sees the same PATH as a Terminal).
+    private static func resolveGredaBinary() -> String {
+        if let env = ProcessInfo.processInfo.environment["GREDA_BIN"], !env.isEmpty { return env }
+        if FileManager.default.isExecutableFile(atPath: defaultBinaryPath) { return defaultBinaryPath }
+        let which = Process()
+        which.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        which.arguments = ["-l", "-c", "which greda"]
+        let pipe = Pipe()
+        which.standardOutput = pipe
+        which.standardError = Pipe()
+        guard (try? which.run()) != nil else { return defaultBinaryPath }
+        which.waitUntilExit()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        if let out = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !out.isEmpty {
+            return out
+        }
+        return defaultBinaryPath
+    }
+
+    // MARK: - Persistence (UserDefaults; bookmarks are the only durable state)
+
+    private func loadPersistedProjects() {
+        guard let data = UserDefaults.standard.data(forKey: Self.projectsDefaultsKey),
+              let entries = try? JSONDecoder().decode([PersistedProject].self, from: data) else { return }
+        indexedProjects = entries.compactMap { entry in
+            var stale = false
+            guard let url = try? URL(resolvingBookmarkData: entry.bookmark, options: .withSecurityScope,
+                                      relativeTo: nil, bookmarkDataIsStale: &stale) else { return nil }
+            return IndexedProject(id: UUID(), name: entry.name, repoURL: url, bookmark: entry.bookmark,
+                                   jobState: .idle, lastNodes: entry.lastNodes, lastEdges: entry.lastEdges,
+                                   lastFiles: entry.lastFiles, resolvedWithLsp: entry.resolvedWithLsp)
+        }
+    }
+
+    private func persistProjects() {
+        let entries = indexedProjects.map {
+            PersistedProject(name: $0.name, bookmark: $0.bookmark, lastNodes: $0.lastNodes,
+                              lastEdges: $0.lastEdges, lastFiles: $0.lastFiles,
+                              resolvedWithLsp: $0.resolvedWithLsp)
+        }
+        if let data = try? JSONEncoder().encode(entries) {
+            UserDefaults.standard.set(data, forKey: Self.projectsDefaultsKey)
+        }
+    }
+
+    // MARK: - intelephense detection (Task #3: the actionable "0% LSP" prompt)
+
+    private func detectIntelephenseIfNeeded() async {
+        guard intelephenseStatus == .unknown else { return }
+        intelephenseStatus = await Self.detectIntelephense()
+    }
+
+    /// Checks the two common Homebrew install locations first (fast, no
+    /// subprocess), then falls back to a login-shell `which` — GUI apps don't
+    /// inherit Terminal's PATH, so a bare `Process` + `/usr/bin/which` would
+    /// false-negative on a real install.
+    nonisolated private static func detectIntelephense() async -> IntelephenseStatus {
+        for path in ["/opt/homebrew/bin/intelephense", "/usr/local/bin/intelephense"] {
+            if FileManager.default.isExecutableFile(atPath: path) { return .present(path: path) }
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.arguments = ["-l", "-c", "which intelephense"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = Pipe()
+        guard (try? process.run()) != nil else { return .missing }
+        process.waitUntilExit()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        if let out = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !out.isEmpty, FileManager.default.isExecutableFile(atPath: out) {
+            return .present(path: out)
+        }
+        return .missing
+    }
+}
+
+// MARK: - Supporting types
+
+/// A project added via the sidebar "+" affordance and indexed on-device.
+struct IndexedProject: Identifiable {
+    let id: UUID
+    var name: String
+    var repoURL: URL
+    var bookmark: Data
+    var jobState: IndexJobState = .idle
+    var lastNodes: Int?
+    var lastEdges: Int?
+    var lastFiles: Int?
+    /// Whether the last successful index ran `--resolve` (intelephense-backed
+    /// LSP edges) rather than the default syntactic-only pass.
+    var resolvedWithLsp: Bool = false
+}
+
+enum IndexJobState: Equatable {
+    case idle
+    case running(detail: String)
+    case done
+    case failed(String)
+}
+
+/// intelephense detection result, cached for the session (Task #3).
+enum IntelephenseStatus: Equatable {
+    case unknown
+    case missing
+    case present(path: String)
+}
+
+private struct PersistedProject: Codable {
+    var name: String
+    var bookmark: Data
+    var lastNodes: Int?
+    var lastEdges: Int?
+    var lastFiles: Int?
+    var resolvedWithLsp: Bool
+}
+
+/// Accumulates a running index job's stdout/stderr off the main actor — the
+/// `Process` readability handlers fire on a background dispatch queue, and
+/// stdout/stderr are two independent FileHandles that could otherwise race on
+/// shared mutable state.
+private actor IndexOutputCollector {
+    private(set) var stdoutData = Data()
+    private var lastStderrLine = "Indexing…"
+
+    func appendStdout(_ chunk: Data) {
+        stdoutData.append(chunk)
+    }
+
+    @discardableResult
+    func appendStderr(_ text: String) -> String {
+        let lines = text.split(whereSeparator: { $0 == "\n" || $0 == "\r" })
+        if let last = lines.last, !last.isEmpty {
+            lastStderrLine = String(last)
+        }
+        return lastStderrLine
     }
 }

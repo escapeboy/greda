@@ -93,31 +93,68 @@ struct RoutesView: View {
 }
 
 /// Sidebar — projects with index freshness, node count, and the provenance
-/// honesty bar (LSP-resolved vs guessed) upstream does not have.
+/// honesty bar (LSP-resolved vs guessed) upstream does not have. Also owns the
+/// "index a repository…" affordance (Task #2) and the actionable "0%
+/// LSP-resolved" prompt (Task #3).
 struct SidebarView: View {
     let project: Project?
 
+    /// Reads the live app's single AdminClient instance (registered via
+    /// `AdminClient.shared` in its init) so this view can drive the add-project
+    /// flow without a call-site change in GredaApp.swift. Falls back to an
+    /// inert instance in the offscreen `GREDA_RENDER` snapshot renderer, which
+    /// never constructs an AdminClient (RenderSnapshots.swift, also out of scope
+    /// here) — that keeps snapshot generation crash-free with an empty list.
+    @ObservedObject private var client: AdminClient
+
+    init(project: Project?) {
+        self.project = project
+        self._client = ObservedObject(wrappedValue: AdminClient.shared ?? AdminClient.inert)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.lg) {
-            SectionLabel("Projects", systemImage: "shippingbox")
-            if let p = project {
-                Card(padding: Spacing.md) {
-                    VStack(alignment: .leading, spacing: Spacing.sm) {
-                        HStack {
-                            Text(p.name).font(Typography.headline)
-                                .foregroundStyle(ThemeColor.textPrimary)
-                            Spacer()
-                            StatusPill(p.fresh ? "fresh" : "stale", tone: p.fresh ? .success : .warning)
+            HStack {
+                SectionLabel("Projects", systemImage: "shippingbox")
+                Spacer()
+                Button {
+                    client.chooseAndIndexNewProject()
+                } label: {
+                    Image(systemName: "plus.circle.fill").imageScale(.medium)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(ThemeColor.accent)
+                .help("Index a repository…")
+                .accessibilityLabel("Index a repository")
+            }
+            SnapshotAwareScroll {
+                VStack(alignment: .leading, spacing: Spacing.md) {
+                    if let p = project {
+                        Card(padding: Spacing.md) {
+                            VStack(alignment: .leading, spacing: Spacing.sm) {
+                                HStack {
+                                    Text(p.name).font(Typography.headline)
+                                        .foregroundStyle(ThemeColor.textPrimary)
+                                    Spacer()
+                                    StatusPill(p.fresh ? "fresh" : "stale", tone: p.fresh ? .success : .warning)
+                                }
+                                Text("\(p.nodeCount) nodes").font(Typography.caption)
+                                    .foregroundStyle(ThemeColor.textTertiary)
+                                provenanceBar(p.lspFraction)
+                                Text("\(Int(p.lspFraction * 100))% LSP-resolved")
+                                    .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
+                                if p.lspFraction == 0 {
+                                    LspActionRow(status: client.intelephenseStatus)
+                                }
+                            }
                         }
-                        Text("\(p.nodeCount) nodes").font(Typography.caption)
-                            .foregroundStyle(ThemeColor.textTertiary)
-                        provenanceBar(p.lspFraction)
-                        Text("\(Int(p.lspFraction * 100))% LSP-resolved")
-                            .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
+                    } else {
+                        ProgressView().controlSize(.small)
+                    }
+                    ForEach(client.indexedProjects) { ip in
+                        indexedProjectCard(ip)
                     }
                 }
-            } else {
-                ProgressView().controlSize(.small)
             }
             Spacer()
         }
@@ -137,6 +174,144 @@ struct SidebarView: View {
         .clipShape(RoundedRectangle(cornerRadius: Radii.xs))
         .overlay(RoundedRectangle(cornerRadius: Radii.xs).strokeBorder(ThemeColor.borderSubtle, lineWidth: 1))
         .accessibilityLabel("Provenance: \(Int(lsp * 100)) percent LSP-resolved")
+    }
+
+    // MARK: - User-added projects (Task #2)
+
+    private func indexedProjectCard(_ ip: IndexedProject) -> some View {
+        Card(padding: Spacing.md) {
+            VStack(alignment: .leading, spacing: Spacing.sm) {
+                HStack {
+                    Text(ip.name).font(Typography.headline)
+                        .foregroundStyle(ThemeColor.textPrimary).lineLimit(1)
+                    Spacer()
+                    jobStatusPill(ip.jobState)
+                }
+                Text(ip.repoURL.path).font(Typography.caption2)
+                    .foregroundStyle(ThemeColor.textTertiary).lineLimit(1).truncationMode(.middle)
+
+                jobStateDetail(ip)
+
+                HStack(spacing: Spacing.sm) {
+                    Button {
+                        client.reindex(ip.id)
+                    } label: {
+                        Label("Re-index", systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(.bordered).controlSize(.small)
+                    .disabled(isRunning(ip.jobState))
+
+                    Button(role: .destructive) {
+                        client.remove(ip.id)
+                    } label: {
+                        Label("Remove", systemImage: "minus.circle")
+                    }
+                    .buttonStyle(.bordered).controlSize(.small)
+                    .disabled(isRunning(ip.jobState))
+                    Spacer()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func jobStateDetail(_ ip: IndexedProject) -> some View {
+        switch ip.jobState {
+        case .running(let detail):
+            HStack(spacing: Spacing.sm) {
+                ProgressView().controlSize(.small)
+                Text(detail).font(Typography.caption2).foregroundStyle(ThemeColor.textTertiary).lineLimit(1)
+            }
+        case .done:
+            if let n = ip.lastNodes, let e = ip.lastEdges {
+                Text("\(n) nodes · \(e) edges\(ip.resolvedWithLsp ? " · LSP-resolved" : "")")
+                    .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
+            }
+        case .failed(let message):
+            Text(message).font(Typography.caption2).foregroundStyle(ThemeColor.danger).lineLimit(3)
+        case .idle:
+            if let n = ip.lastNodes {
+                Text("\(n) nodes (last index)").font(Typography.caption2).foregroundStyle(ThemeColor.textTertiary)
+            } else {
+                Text("Not indexed yet").font(Typography.caption2).foregroundStyle(ThemeColor.textTertiary)
+            }
+        }
+    }
+
+    private func jobStatusPill(_ state: IndexJobState) -> some View {
+        switch state {
+        case .idle: return StatusPill("idle", tone: .neutral)
+        case .running: return StatusPill("indexing…", tone: .accent)
+        case .done: return StatusPill("indexed", tone: .success)
+        case .failed: return StatusPill("failed", tone: .danger)
+        }
+    }
+
+    private func isRunning(_ state: IndexJobState) -> Bool {
+        if case .running = state { return true }
+        return false
+    }
+}
+
+/// The actionable "0% LSP-resolved" prompt (Task #3). Distinguishes intelephense
+/// genuinely missing (needs an install) from present-but-unused (the index just
+/// needs `--resolve`) — collapsing the two into one message would tell an
+/// honest-provenance user with intelephense already on PATH to install
+/// something they already have.
+private struct LspActionRow: View {
+    let status: IntelephenseStatus
+    @State private var copied = false
+
+    private static let installCommand = "npm install -g intelephense"
+    private static let docsURL = URL(string: "https://www.npmjs.com/package/intelephense")!
+
+    var body: some View {
+        switch status {
+        case .unknown:
+            EmptyView()
+        case .missing:
+            row(message: "PHP resolution unavailable — intelephense not detected.", showsInstall: true)
+        case .present:
+            row(message: "Syntactic-only index — run with --resolve for type-resolved PHP edges.",
+                showsInstall: false)
+        }
+    }
+
+    private func row(message: String, showsInstall: Bool) -> some View {
+        HStack(alignment: .top, spacing: Spacing.sm) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(ThemeColor.warning)
+                .padding(.top, 1)
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                Text(message).font(Typography.caption).foregroundStyle(ThemeColor.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: Spacing.sm) {
+                    if showsInstall {
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(Self.installCommand, forType: .string)
+                            copied = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copied = false }
+                        } label: {
+                            Label(copied ? "Copied" : "Install", systemImage: copied ? "checkmark" : "arrow.down.circle")
+                        }
+                        .buttonStyle(.bordered).controlSize(.small)
+                        .help(Self.installCommand)
+                    }
+                    Button {
+                        NSWorkspace.shared.open(Self.docsURL)
+                    } label: {
+                        Text("Learn more").font(Typography.caption)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(ThemeColor.accent)
+                }
+            }
+        }
+        .padding(Spacing.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ThemeColor.warningSubtle, in: RoundedRectangle(cornerRadius: Radii.control))
     }
 }
 
