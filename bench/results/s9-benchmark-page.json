@@ -1,0 +1,9 @@
+{
+  "_doc": "S9 public benchmark page manifest. The page at docs/benchmark/index.html publishes every measured gate from real bench/results/*.json numbers over SHA-pinned corpora, including where upstream leads and where a comparison is 'not comparable' (build-plan S9). Node/edge counts are explicitly excluded as a quality signal. Nothing estimated.",
+  "page": "docs/benchmark/index.html",
+  "gates_published": ["S1", "S2", "S3", "S4", "S5"],
+  "structural_gates_noted": ["S6", "S7", "S8"],
+  "upstream": "codebase-memory-mcp 0.9.0 (from-source at tag v0.9.0, SHA b637e33), same machine",
+  "includes_upstream_wins": true,
+  "includes_not_comparable": true
+}

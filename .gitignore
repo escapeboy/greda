@@ -34,3 +34,7 @@ Cargo.lock.orig
 
 # Agent worktrees (claude-code)
 .claude/
+
+# Local release/signing proof artifacts (built, not source)
+/dist/
+__pycache__/

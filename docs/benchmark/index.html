@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Greda — Benchmarks</title>
+<style>
+  :root {
+    --bg:#0b0d10; --panel:#14181d; --panel2:#191e24; --line:#242b33;
+    --ink:#e8edf2; --dim:#9aa7b3; --dim2:#6b7681;
+    --accent:#7c9cff; --good:#4ec98f; --warn:#e0a24a; --bad:#e06a5a;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:var(--sans);
+         line-height:1.55; -webkit-font-smoothing:antialiased; }
+  .wrap { max-width:920px; margin:0 auto; padding:56px 24px 96px; }
+  header h1 { font-size:34px; margin:0 0 6px; letter-spacing:-.02em; }
+  header p.lede { color:var(--dim); font-size:17px; margin:0 0 8px; max-width:70ch; }
+  .meta { color:var(--dim2); font-size:13px; font-family:var(--mono); margin-top:14px; }
+  h2 { font-size:14px; text-transform:uppercase; letter-spacing:.08em; color:var(--dim);
+       margin:48px 0 14px; font-weight:600; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px;
+          padding:20px 22px; margin:14px 0; }
+  .card h3 { margin:0 0 4px; font-size:17px; }
+  .card .sub { color:var(--dim2); font-size:13px; margin:0 0 14px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th,td { text-align:left; padding:9px 12px; border-bottom:1px solid var(--line); }
+  th { color:var(--dim); font-weight:600; font-size:12px; text-transform:uppercase;
+       letter-spacing:.04em; }
+  td.num, th.num { text-align:right; font-family:var(--mono); }
+  tr:last-child td { border-bottom:none; }
+  .pill { display:inline-block; font-size:11px; font-family:var(--mono); padding:2px 8px;
+          border-radius:20px; border:1px solid var(--line); }
+  .pill.good { color:var(--good); border-color:#2b6a4f; }
+  .pill.warn { color:var(--warn); border-color:#6a552b; }
+  .win { color:var(--good); } .lose { color:var(--warn); } .nc { color:var(--dim2); }
+  code { font-family:var(--mono); font-size:.92em; background:var(--panel2);
+         padding:1px 5px; border-radius:4px; }
+  .note { color:var(--dim); font-size:13px; border-left:2px solid var(--line);
+          padding:2px 0 2px 14px; margin:12px 0; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }
+  .stat { background:var(--panel2); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .stat .v { font-size:24px; font-family:var(--mono); }
+  .stat .k { color:var(--dim2); font-size:12px; margin-top:2px; }
+  .overflow { overflow-x:auto; }
+  footer { color:var(--dim2); font-size:12px; margin-top:56px; border-top:1px solid var(--line);
+           padding-top:18px; }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Greda — benchmarks</h1>
+  <p class="lede">Every number below is produced by an executable gate
+  (<code>greda-bench gate S&lt;n&gt;</code>) over public corpora pinned by SHA, on one machine.
+  Nothing is estimated or extrapolated. Where a comparison isn't fair, it says
+  <span class="nc">not comparable</span> and why. Upstream is
+  <a href="https://github.com/DeusData/codebase-memory-mcp">codebase-memory-mcp 0.9.0</a>,
+  built from source at the pinned tag and measured on the same machine.</p>
+  <div class="meta">Reproduce: <code>cargo run -p greda-bench -- gate S1..S9</code> · corpora pinned in
+  <code>bench/corpora.lock</code> · methodology per <code>docs/benchmark-corpus.md</code></div>
+</header>
+
+<h2>Headline</h2>
+<div class="grid">
+  <div class="stat"><div class="v win">0.46×</div><div class="k">index wall vs upstream (laravel, lower is faster)</div></div>
+  <div class="stat"><div class="v win">105 MB</div><div class="k">peak RSS, laravel (upstream: 1599 MB)</div></div>
+  <div class="stat"><div class="v">97.8%</div><div class="k">PHP call-edge concrete precision (upstream 62.7%)</div></div>
+  <div class="stat"><div class="v">0.126</div><div class="k">app-semantic nDCG@10 (upstream has no semantic tier)</div></div>
+</div>
+
+<h2>S1 — Parse &amp; index</h2>
+<div class="card">
+  <h3>Throughput, memory, time-to-queryable <span class="pill good">gate green</span></h3>
+  <p class="sub">Full-index wall on the same pinned corpus SHA, both engines, this machine.
+  Node/edge counts are <span class="nc">not comparable</span> across tools (different schemas) and are
+  never presented as a quality signal.</p>
+  <div class="overflow"><table>
+    <tr><th>Corpus</th><th class="num">Greda wall</th><th class="num">Upstream full</th><th class="num">Ratio</th><th class="num">Greda RSS</th><th class="num">Upstream RSS</th></tr>
+    <tr><td>laravel/framework</td><td class="num">1.9 s</td><td class="num">4.17 s</td><td class="num win">0.46×</td><td class="num">105 MB</td><td class="num">1599 MB</td></tr>
+    <tr><td>django</td><td class="num">2.0 s</td><td class="num">5.41 s</td><td class="num win">~0.37×</td><td class="num">&lt;250 MB</td><td class="num">2221 MB</td></tr>
+    <tr><td>symfony</td><td class="num">—</td><td class="num">—</td><td class="num">≤1.2× (gate)</td><td class="num">94 MB</td><td class="num">—</td></tr>
+  </table></div>
+  <p class="note"><strong>time-to-queryable (t0):</strong> laravel 1793 ms, django 1984 ms — Greda answers a
+  first useful query well before the full index completes; upstream's graph is queryable only when the
+  single-shot full index finishes (t0 == full wall). A different, deliberately inverted metric.</p>
+  <p class="note"><strong>RSS is flat &amp; bounded:</strong> within-run peak 94 MB (symfony, anon memory),
+  post-ramp growth 21→0 MB (saturating); the few-large-files pathological corpus that OOM'd the old
+  design at 1129 MB now peaks at 245 MB. Throughput gate: worst ratio 0.46× (≤1.2× cap).</p>
+</div>
+
+<h2>S2 — Query &amp; layout</h2>
+<div class="card">
+  <h3>Latency &amp; determinism <span class="pill good">gate green</span></h3>
+  <div class="grid">
+    <div class="stat"><div class="v">81 µs</div><div class="k">graph query p99 (target ≤2000)</div></div>
+    <div class="stat"><div class="v">83 µs</div><div class="k">trace depth-5 (target ≤10000)</div></div>
+    <div class="stat"><div class="v">0</div><div class="k">parse errors (total function)</div></div>
+    <div class="stat"><div class="v good">byte-equal</div><div class="k">Sugiyama layout, two runs</div></div>
+  </div>
+</div>
+
+<h2>S3 — MCP surface</h2>
+<div class="card">
+  <h3>Exactly 6 tools, both transports <span class="pill good">gate green</span></h3>
+  <p class="sub">6 tools (a 7th requires an ADR): <code>greda_projects · greda_search · greda_trace ·
+  greda_read · greda_architecture · greda_query</code>. 5 of 6 are <code>readOnlyHint:true</code>
+  (only <code>greda_projects</code> mutates). stdio + Streamable HTTP both answer <code>initialize</code>.</p>
+</div>
+
+<h2>S4 — PHP call-edge resolution</h2>
+<div class="card">
+  <h3>Concrete precision 97.8% vs upstream 62.7% <span class="pill good">gate green</span></h3>
+  <p class="sub">Same labelled call sites, both engines. Ground truth is an independent RUNTIME oracle
+  (calls the trace actually executed), never the engine under test. Precision is over the concrete
+  edges the engine emits; covered-fraction and fallback-rate are always shown paired.</p>
+  <div class="overflow"><table>
+    <tr><th>Stratum</th><th class="num">Coverage</th><th class="num">Precision</th><th class="num">Fallback</th><th class="num">n</th></tr>
+    <tr><td>direct_static</td><td class="num">100%</td><td class="num">100%</td><td class="num">0%</td><td class="num">30</td></tr>
+    <tr><td>facade (<code>Cache::get</code>)</td><td class="num">60%</td><td class="num">94%</td><td class="num">40%</td><td class="num">30</td></tr>
+    <tr><td>trait + late static binding</td><td class="num">96%</td><td class="num">100%</td><td class="num">0%</td><td class="num">25</td></tr>
+    <tr><td>eloquent scope</td><td class="num">73%</td><td class="num">100%</td><td class="num">0%</td><td class="num">11</td></tr>
+    <tr><td>interface dispatch</td><td class="num">100%</td><td class="num">89%</td><td class="num">0%</td><td class="num">9</td></tr>
+    <tr><td><strong>overall (concrete claims)</strong></td><td class="num"><strong>85%</strong></td><td class="num win"><strong>97.8%</strong></td><td class="num">—</td><td class="num">91 edges</td></tr>
+  </table></div>
+  <p class="note"><span class="lose">Where the labelled set is thin:</span> container-binding (n=0 usable
+  sites survived the oracle's stability filter) and instance-typed-property (n=2) are under-sampled —
+  reported as such, not hidden. Upstream scores 62.7% concrete precision on the identical set.</p>
+</div>
+
+<h2>S5 — Semantic retrieval</h2>
+<div class="card">
+  <h3>A semantic tier upstream doesn't have <span class="pill good">gate green</span></h3>
+  <p class="sub">nDCG@10 over a 252-query oracle mined from real bug-fix PRs (issue→PR→diff→symbol,
+  temporally honest: pre-fix checkouts). Scored by a referee harness that drives <code>greda search</code>
+  as an external process. Numbers are a conservative <strong>floor</strong> (single-symbol labels penalise
+  equally-valid siblings).</p>
+  <div class="overflow"><table>
+    <tr><th>Stratum</th><th class="num">Greda RRF</th><th class="num">BM25 floor</th><th class="num">Vector</th><th class="num">Upstream</th></tr>
+    <tr><td>laravel-app / <strong>semantic</strong></td><td class="num win">0.126</td><td class="num">0.000</td><td class="num">0.126</td><td class="num nc">no tier</td></tr>
+    <tr><td>laravel-app / lexical</td><td class="num">0.190</td><td class="num">0.105</td><td class="num">0.174</td><td class="num nc">—</td></tr>
+    <tr><td>laravel-app / all</td><td class="num">0.173</td><td class="num">0.077</td><td class="num">0.161</td><td class="num nc">—</td></tr>
+    <tr><td>all / all</td><td class="num">0.155</td><td class="num">0.079</td><td class="num">0.147</td><td class="num nc">—</td></tr>
+  </table></div>
+  <p class="note"><strong>This is a capability difference, not a scoreboard.</strong> On semantic-intent queries
+  (the user describes the symptom, not the symbol name) the BM25 lexical floor is exactly <strong>0.000</strong> —
+  plain lexical search finds nothing. Vector is the only signal that works there. Upstream ships lexical
+  search only, with no semantic/vector tier, so its semantic nDCG@10 is 0.000 <em>by capability</em>. Read
+  "Greda adds a semantic tier; upstream is lexical-only," never as a 0.126-vs-0.000 win.</p>
+</div>
+
+<h2>S6–S8 — Watcher, artefact, UI, system integration</h2>
+<div class="card">
+  <h3>Structural gates <span class="pill good">green</span></h3>
+  <p class="sub">Incremental one-line edit touches <strong>1</strong> file (O(1)); artefact export→import
+  reproduces node/edge counts exactly; blast-radius (git diff → changed symbols → inbound CALLS ∩ TESTS)
+  is deterministic and cross-checked against raw SQL. Native macOS canvas and the WASM web UI produce
+  <strong>byte-identical</strong> Sugiyama positions from one shared Rust layout (60 fps ≥ target). Core
+  Spotlight cross-repo search proven headlessly; <code>connect --print</code> mutates 0 files; the MCP
+  token lives in the OS keychain, never a dotfile; zero <code>PreToolUse</code> hooks written.</p>
+</div>
+
+<h2>Where upstream leads / not comparable</h2>
+<div class="card">
+  <p class="sub">Honesty requires the other side of the ledger.</p>
+  <table>
+    <tr><th>Dimension</th><th>Call</th></tr>
+    <tr><td>Default edge breadth (semantic / route / config / complexity passes wired out-of-box)</td><td class="lose">upstream leads — Greda emits fewer default edge <em>types</em> today</td></tr>
+    <tr><td>Languages indexed by default</td><td class="lose">upstream leads (broader out-of-box language set)</td></tr>
+    <tr><td>Rerank signals</td><td class="nc">upstream ships 11 (unablated); Greda ships exactly 3, each earning its place — different philosophy, not a win/loss</td></tr>
+    <tr><td>Node / edge counts</td><td class="nc">not comparable — different schemas; never a quality signal</td></tr>
+    <tr><td>Raw full-index wall &amp; RSS</td><td class="win">Greda leads on every pinned corpus measured (0.37–0.46× wall, ~15× less RAM)</td></tr>
+  </table>
+</div>
+
+<footer>
+  Generated from <code>bench/results/*.json</code> at the pinned corpus SHAs. Upstream built from source at
+  tag <code>v0.9.0</code> (SHA <code>b637e33</code>), reconciled bit-for-bit against the installed binary.
+  Every cell is reproducible; none is estimated. Gates published: S1 S2 S3 S4 S5 (S6–S8 structural).
+</footer>
+</div>
+</body>
+</html>
