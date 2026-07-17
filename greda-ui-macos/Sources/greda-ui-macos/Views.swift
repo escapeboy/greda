@@ -4,43 +4,127 @@ import SwiftUI
 // All styling flows through the fleet design tokens (Tokens.swift) so greda-ui-macos
 // reads as one family with svod-ui-macos.
 
-/// Architecture map — community boxes (namespace-prefix proxy until greda-core
-/// exposes Louvain communities), sized by node count. The only big-picture view.
+/// Architecture — the real whole-project module dependency structure from
+/// `ui-export --architecture` (aggregated over the ENTIRE db, not the rooted
+/// call-chain subgraph). Each module is a directory-prefix module sized by
+/// symbols, listing what it depends on (weighted cross-module calls). A row is
+/// clickable: it re-roots the call chain at the module's representative symbol,
+/// so "project from above" drills straight into the call graph. The Overview
+/// tab is the same data as a force-directed graph; this is the scannable table.
 struct ArchitectureView: View {
-    let nodes: [SubgraphNode]
+    let graph: ModuleGraph?
+    var onOpenModule: ((_ entry: String) -> Void)? = nil
+    var onSelectModule: ((ModuleNode) -> Void)? = nil
+    var selectedModuleId: Int? = nil
 
-    private var communities: [(name: String, count: Int)] {
-        var groups: [String: Int] = [:]
-        for n in nodes {
-            let seg = n.qname.split(whereSeparator: { $0 == "\\" || $0 == "/" || $0 == ":" }).first.map(String.init) ?? "(root)"
-            groups[String(seg.prefix(24)), default: 0] += 1
-        }
-        return groups.sorted { $0.value > $1.value }.prefix(24).map { ($0.key, $0.value) }
+    @Environment(\.isSnapshot) private var isSnapshot
+
+    private var externalId: Int? { graph?.modules.first(where: { $0.isExternal })?.id }
+
+    /// Outbound dependencies of a module, widest first, external last.
+    private func deps(of m: ModuleNode) -> [(name: String, weight: Int, external: Bool)] {
+        guard let g = graph else { return [] }
+        let byId = Dictionary(uniqueKeysWithValues: g.modules.map { ($0.id, $0) })
+        return g.edges
+            .filter { $0.from == m.id }
+            .compactMap { e -> (String, Int, Bool)? in
+                guard let to = byId[e.to] else { return nil }
+                return (to.name, e.weight, to.isExternal)
+            }
+            .sorted { ($0.2 ? 0 : 1, $0.1) > ($1.2 ? 0 : 1, $1.1) }
     }
 
     var body: some View {
-        SnapshotAwareScroll {
-            VStack(alignment: .leading, spacing: Spacing.md) {
-                SectionLabel("Communities", systemImage: "square.grid.2x2")
-                Text("Namespace-prefix proxy (koel's PHP graph carries no community edges yet), sized by node count.")
+        Group {
+            if let g = graph, !g.modules.isEmpty {
+                content(g)
+            } else {
+                Text("No module graph yet — index a project (Overview and Architecture come from `ui-export --architecture`).")
+                    .font(Typography.callout).foregroundStyle(ThemeColor.textTertiary)
+                    .padding(Spacing.xl)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
+        .background(ThemeColor.background)
+    }
+
+    private func content(_ g: ModuleGraph) -> some View {
+        let sorted = g.modules.sorted { $0.symbols > $1.symbols }
+        // Snapshot has a fixed frame and no live scroll — cap to what fits so the
+        // header + biggest modules show rather than a center-clipped middle.
+        let modules = isSnapshot ? Array(sorted.prefix(13)) : sorted
+        let maxSym = Double(max(modules.first?.symbols ?? 1, 1))
+        return SnapshotAwareScroll {
+            VStack(alignment: .leading, spacing: Spacing.sm) {
+                SectionLabel("\(g.modules.count) modules · dependency structure", systemImage: "square.stack.3d.up")
+                Text("Directory-prefix modules aggregated over the whole project, sized by symbol count. Each shows what it depends on (weighted cross-module calls). Tap a module to open its call chain.\(g.overflow > 0 ? " +\(g.overflow) smaller modules not shown." : "")")
                     .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
-                let cols = [GridItem(.adaptive(minimum: 150), spacing: Spacing.md)]
-                LazyVGrid(columns: cols, alignment: .leading, spacing: Spacing.md) {
-                    ForEach(communities, id: \.name) { c in
-                        Card(padding: Spacing.md) {
-                            VStack(alignment: .leading, spacing: Spacing.xxs) {
-                                Text(c.name).font(Typography.headline)
-                                    .foregroundStyle(ThemeColor.textPrimary).lineLimit(1)
-                                Text("\(c.count) symbols").font(Typography.caption)
-                                    .foregroundStyle(ThemeColor.textTertiary)
-                            }
+                    .fixedSize(horizontal: false, vertical: true)
+                Card(padding: 0) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(modules.enumerated()), id: \.element.id) { idx, m in
+                            if idx > 0 { Divider() }
+                            moduleRow(m, maxSym: maxSym)
                         }
                     }
                 }
             }
+            // Same cap as the routes table: readable width, and the trailing
+            // count column never slides under the inspector in a wide window.
+            .frame(maxWidth: 900, alignment: .leading)
             .padding(Spacing.xl)
         }
-        .background(ThemeColor.background)
+    }
+
+    private func moduleRow(_ m: ModuleNode, maxSym: Double) -> some View {
+        let group = ModuleGroup.of(m.name)
+        let frac = CGFloat(Double(m.symbols) / maxSym)
+        let selected = m.id == selectedModuleId
+        let ds = deps(of: m).prefix(4)
+        return Button {
+            onSelectModule?(m)
+            if let entry = m.entry { onOpenModule?(entry) }
+        } label: {
+            VStack(alignment: .leading, spacing: Spacing.xxs) {
+                HStack(spacing: Spacing.sm) {
+                    Circle().fill(group.color).frame(width: 9, height: 9)
+                    Text(m.name).font(Typography.code)
+                        .foregroundStyle(ThemeColor.textPrimary).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: Spacing.sm)
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(ThemeColor.surfaceHover).frame(width: 70, height: 5)
+                        Capsule().fill(group.color).frame(width: max(70 * frac, 3), height: 5)
+                    }
+                    Text("\(m.symbols)").font(Typography.headline).monospacedDigit()
+                        .foregroundStyle(ThemeColor.textPrimary).frame(width: 46, alignment: .trailing)
+                }
+                HStack(spacing: Spacing.xs) {
+                    Text("\(m.files) files · \(m.internal_calls) internal")
+                        .font(Typography.caption2).foregroundStyle(ThemeColor.textTertiary)
+                    if !ds.isEmpty {
+                        Text("→").font(Typography.caption2).foregroundStyle(ThemeColor.textTertiary)
+                        ForEach(Array(ds.enumerated()), id: \.offset) { _, d in
+                            Text("\(shortName(d.name)) \(d.weight)")
+                                .font(Typography.caption2)
+                                .foregroundStyle(d.external ? ThemeColor.textTertiary : ThemeColor.textSecondary)
+                                .padding(.horizontal, 5).padding(.vertical, 1)
+                                .background(ThemeColor.surfaceHover, in: Capsule())
+                        }
+                    }
+                }
+                .padding(.leading, 17)
+            }
+            .padding(.horizontal, Spacing.md).padding(.vertical, Spacing.xs)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(selected ? ThemeColor.surfaceSelected : Color.clear)
+        .help(m.entry.map { "Open call chain at \($0)" } ?? m.name)
+    }
+
+    private func shortName(_ n: String) -> String {
+        n == "(external)" ? "external" : (n.split(separator: "/").last.map(String.init) ?? n)
     }
 }
 
@@ -54,6 +138,11 @@ struct ArchitectureView: View {
 struct RoutesView: View {
     let projectName: String
     let routes: [RouteEntry]
+    /// Tapping a route re-roots the call chain at its handler symbol (Laravel
+    /// `Controller@method` is normalised to the `Controller::method` qname the
+    /// graph uses). nil disables the affordance (e.g. no live db behind the
+    /// project).
+    var onSelect: ((_ handlerQname: String) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
@@ -108,23 +197,56 @@ struct RoutesView: View {
                 .clipped()
             }
         }
+        // Cap the width: a route table is readable at ~1000pt, and a full-width
+        // stretch in a wide window pushes the FILE column to the extreme right
+        // (under the inspector panel → clipped). Left-aligned, so it hugs the
+        // content edge instead of centring in an ocean of space.
+        .frame(maxWidth: 1080, alignment: .leading)
+    }
+
+    /// `Controller@method` / `Controller::method` / bare-invokable handler →
+    /// the qname the call graph indexes (`Controller::method`, or the class
+    /// itself for `__invoke`-style single-action controllers).
+    private func handlerQname(_ handler: String) -> String? {
+        let h = handler.trimmingCharacters(in: .whitespaces)
+        guard !h.isEmpty, h != "Closure", !h.hasPrefix("fn(") else { return nil }
+        if let at = h.range(of: "@") { return h.replacingCharacters(in: at, with: "::") }
+        return h // already a class or Class::method
     }
 
     private func routeRow(_ r: RouteEntry) -> some View {
-        HStack(spacing: Spacing.lg) {
-            Text(r.method).font(Typography.codeSmall).foregroundStyle(methodColor(r.method))
-                .frame(width: 70, alignment: .leading)
-            Text(r.path).font(Typography.code).foregroundStyle(ThemeColor.textPrimary)
-                .lineLimit(1).truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Text(r.handler).font(Typography.codeSmall).foregroundStyle(ThemeColor.textSecondary)
-                .lineLimit(1).truncationMode(.tail)
-                .frame(width: 220, alignment: .leading)
-            Text("\(r.file):\(r.line)").font(Typography.caption2).foregroundStyle(ThemeColor.textTertiary)
-                .lineLimit(1).truncationMode(.head)
-                .frame(width: 200, alignment: .leading)
+        let qname = onSelect != nil ? handlerQname(r.handler) : nil
+        return Button {
+            if let q = qname { onSelect?(q) }
+        } label: {
+            HStack(spacing: Spacing.md) {
+                Text(r.method).font(Typography.codeSmall).foregroundStyle(methodColor(r.method))
+                    .frame(width: 52, alignment: .leading)
+                Text(r.path).font(Typography.code).foregroundStyle(ThemeColor.textPrimary)
+                    .lineLimit(1).truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
+                Text(r.handler).font(Typography.codeSmall)
+                    .foregroundStyle(qname != nil ? ThemeColor.accent : ThemeColor.textSecondary)
+                    .lineLimit(1).truncationMode(.tail)
+                    .frame(width: 210, alignment: .leading)
+                Text("\(fileBasename(r.file)):\(r.line)").font(Typography.caption2)
+                    .foregroundStyle(ThemeColor.textTertiary)
+                    .lineLimit(1).truncationMode(.middle)
+                    .frame(width: 130, alignment: .leading)
+                    .help("\(r.file):\(r.line)")
+            }
+            .padding(.leading, Spacing.md).padding(.trailing, Spacing.lg).padding(.vertical, Spacing.xs)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, Spacing.md).padding(.vertical, Spacing.xs)
+        .buttonStyle(.plain)
+        .disabled(qname == nil)
+        .help(qname.map { "Open call chain at \($0)" } ?? "No resolvable handler")
+    }
+
+    /// Just the file's basename — the `routes/` prefix is noise and the widest,
+    /// least-useful part of the path in a tight column (full path in the tooltip).
+    private func fileBasename(_ path: String) -> String {
+        path.split(separator: "/").last.map(String.init) ?? path
     }
 
     private func methodColor(_ m: String) -> Color {
@@ -140,14 +262,14 @@ struct RoutesView: View {
     @ViewBuilder
     private func tableShell<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 0) {
-            HStack(spacing: Spacing.lg) {
-                Text("METHOD").frame(width: 70, alignment: .leading)
-                Text("PATH").frame(maxWidth: .infinity, alignment: .leading)
-                Text("HANDLER").frame(width: 220, alignment: .leading)
-                Text("FILE").frame(width: 200, alignment: .leading)
+            HStack(spacing: Spacing.md) {
+                Text("METHOD").frame(width: 52, alignment: .leading)
+                Text("PATH").frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
+                Text("HANDLER").frame(width: 210, alignment: .leading)
+                Text("FILE").frame(width: 130, alignment: .leading)
             }
             .font(Typography.caption).tracking(0.6).foregroundStyle(ThemeColor.textTertiary)
-            .padding(.horizontal, Spacing.md).padding(.vertical, Spacing.sm)
+            .padding(.leading, Spacing.md).padding(.trailing, Spacing.lg).padding(.vertical, Spacing.sm)
             .background(ThemeColor.surfaceHover)
             Divider()
             content()
@@ -331,6 +453,9 @@ struct SidebarView: View {
 
                 jobStateDetail(ip)
 
+                // Compact action row so the card never forces the sidebar wider
+                // than its column: "View" keeps its label (the primary action);
+                // re-index/remove are icon-only with tooltips.
                 HStack(spacing: Spacing.sm) {
                     Button {
                         Task { await client.loadProject(ip) }
@@ -341,22 +466,25 @@ struct SidebarView: View {
                     .disabled(isRunning(ip.jobState) || ip.lastNodes == nil)
                     .help(ip.lastNodes == nil ? "Index this project first" : "Show this project's graph in the canvas")
 
+                    Spacer(minLength: Spacing.xs)
+
                     Button {
                         client.reindex(ip.id)
                     } label: {
-                        Label("Re-index", systemImage: "arrow.clockwise")
+                        Image(systemName: "arrow.clockwise")
                     }
                     .buttonStyle(.bordered).controlSize(.small)
                     .disabled(isRunning(ip.jobState))
+                    .help("Re-index this project")
 
                     Button(role: .destructive) {
                         client.remove(ip.id)
                     } label: {
-                        Label("Remove", systemImage: "minus.circle")
+                        Image(systemName: "minus.circle")
                     }
                     .buttonStyle(.bordered).controlSize(.small)
                     .disabled(isRunning(ip.jobState))
-                    Spacer()
+                    .help("Remove this project (source files untouched)")
                 }
             }
         }
@@ -529,7 +657,8 @@ struct InspectorView: View {
                                 HStack {
                                     Text(resourceURI(s)).font(Typography.codeSmall)
                                         .foregroundStyle(ThemeColor.textSecondary).textSelection(.enabled)
-                                    Spacer()
+                                        .lineLimit(1).truncationMode(.middle)
+                                    Spacer(minLength: Spacing.xs)
                                     Button {
                                         NSPasteboard.general.clearContents()
                                         NSPasteboard.general.setString(resourceURI(s), forType: .string)
@@ -553,7 +682,7 @@ struct InspectorView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .frame(minWidth: Spacing.inspectorMinWidth)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(ThemeColor.surface)
     }
 

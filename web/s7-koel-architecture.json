@@ -1,0 +1,1239 @@
+{
+  "communities": [
+    {
+      "god_degree": 299,
+      "god_node": "create",
+      "id": 4,
+      "label": "create",
+      "size": 393
+    },
+    {
+      "god_degree": 202,
+      "god_node": "test",
+      "id": 1,
+      "label": "test",
+      "size": 323
+    },
+    {
+      "god_degree": 55,
+      "god_node": "error",
+      "id": 15,
+      "label": "error",
+      "size": 192
+    },
+    {
+      "god_degree": 132,
+      "god_node": "query",
+      "id": 8,
+      "label": "query",
+      "size": 160
+    },
+    {
+      "god_degree": 101,
+      "god_node": "config",
+      "id": 10,
+      "label": "config",
+      "size": 138
+    },
+    {
+      "god_degree": 60,
+      "god_node": "delete",
+      "id": 5,
+      "label": "delete",
+      "size": 132
+    },
+    {
+      "god_degree": 67,
+      "god_node": "shouldReceive",
+      "id": 3,
+      "label": "shouldReceive",
+      "size": 115
+    },
+    {
+      "god_degree": 42,
+      "god_node": "now",
+      "id": 0,
+      "label": "now",
+      "size": 106
+    },
+    {
+      "god_degree": 56,
+      "god_node": "up",
+      "id": 32,
+      "label": "up",
+      "size": 106
+    },
+    {
+      "god_degree": 57,
+      "god_node": "response",
+      "id": 29,
+      "label": "response",
+      "size": 104
+    },
+    {
+      "god_degree": 41,
+      "god_node": "resources/assets/js/visualizers/fluid-cube/index.ts",
+      "id": 18,
+      "label": "ts",
+      "size": 102
+    },
+    {
+      "god_degree": 220,
+      "god_node": "get",
+      "id": 2,
+      "label": "get",
+      "size": 100
+    },
+    {
+      "god_degree": 57,
+      "god_node": "test_path",
+      "id": 6,
+      "label": "test_path",
+      "size": 85
+    },
+    {
+      "god_degree": 25,
+      "god_node": "collection",
+      "id": 30,
+      "label": "collection",
+      "size": 75
+    },
+    {
+      "god_degree": 120,
+      "god_node": "make",
+      "id": 13,
+      "label": "make",
+      "size": 74
+    },
+    {
+      "god_degree": 36,
+      "god_node": "uuid",
+      "id": 11,
+      "label": "uuid",
+      "size": 73
+    },
+    {
+      "god_degree": 35,
+      "god_node": "toArray",
+      "id": 24,
+      "label": "toArray",
+      "size": 67
+    },
+    {
+      "god_degree": 33,
+      "god_node": "reactive",
+      "id": 7,
+      "label": "reactive",
+      "size": 65
+    },
+    {
+      "god_degree": 65,
+      "god_node": "app",
+      "id": 9,
+      "label": "app",
+      "size": 60
+    },
+    {
+      "god_degree": 26,
+      "god_node": "isPlus",
+      "id": 17,
+      "label": "isPlus",
+      "size": 58
+    },
+    {
+      "god_degree": 17,
+      "god_node": "App\\Providers\\AppServiceProvider::boot",
+      "id": 25,
+      "label": "boot",
+      "size": 53
+    },
+    {
+      "god_degree": 15,
+      "god_node": "routes/api.base.php",
+      "id": 12,
+      "label": "php",
+      "size": 52
+    },
+    {
+      "god_degree": 11,
+      "god_node": "setFile",
+      "id": 14,
+      "label": "setFile",
+      "size": 47
+    },
+    {
+      "god_degree": 19,
+      "god_node": "resources/assets/js/composables/useUpload.ts",
+      "id": 36,
+      "label": "ts",
+      "size": 46
+    },
+    {
+      "god_degree": 38,
+      "god_node": "__construct",
+      "id": 26,
+      "label": "__construct",
+      "size": 43
+    },
+    {
+      "god_degree": 14,
+      "god_node": "json_decode",
+      "id": 21,
+      "label": "json_decode",
+      "size": 35
+    },
+    {
+      "god_degree": 14,
+      "god_node": "App\\Services\\PodcastService::addPodcast",
+      "id": 41,
+      "label": "addPodcast",
+      "size": 25
+    },
+    {
+      "god_degree": 11,
+      "god_node": "resources/assets/js/composables/useErrorHandler.ts",
+      "id": 43,
+      "label": "ts",
+      "size": 22
+    },
+    {
+      "god_degree": 8,
+      "god_node": "App\\Http\\Controllers\\LastfmController::connect",
+      "id": 28,
+      "label": "connect",
+      "size": 19
+    },
+    {
+      "god_degree": 8,
+      "god_node": "NoiseBlob.initShader",
+      "id": 27,
+      "label": "initShader",
+      "size": 15
+    },
+    {
+      "god_degree": 15,
+      "god_node": "resources/assets/js/utils/crypto.ts",
+      "id": 35,
+      "label": "ts",
+      "size": 15
+    },
+    {
+      "god_degree": 10,
+      "god_node": "App\\Services\\SongService::updateSongs",
+      "id": 37,
+      "label": "updateSongs",
+      "size": 15
+    },
+    {
+      "god_degree": 8,
+      "god_node": "belongsToMany",
+      "id": 49,
+      "label": "belongsToMany",
+      "size": 14
+    },
+    {
+      "god_degree": 12,
+      "god_node": "belongsTo",
+      "id": 51,
+      "label": "belongsTo",
+      "size": 13
+    },
+    {
+      "god_degree": 6,
+      "god_node": "resources/assets/js/app.ts",
+      "id": 33,
+      "label": "ts",
+      "size": 12
+    },
+    {
+      "god_degree": 9,
+      "god_node": "NoiseBlob.setPBR",
+      "id": 39,
+      "label": "setPBR",
+      "size": 12
+    },
+    {
+      "god_degree": 10,
+      "god_node": "App\\Providers\\AuthServiceProvider::boot",
+      "id": 23,
+      "label": "boot",
+      "size": 11
+    },
+    {
+      "god_degree": 21,
+      "god_node": "post",
+      "id": 19,
+      "label": "post",
+      "size": 10
+    },
+    {
+      "god_degree": 9,
+      "god_node": "hasMany",
+      "id": 48,
+      "label": "hasMany",
+      "size": 10
+    },
+    {
+      "god_degree": 9,
+      "god_node": "drop",
+      "id": 68,
+      "label": "drop",
+      "size": 10
+    },
+    {
+      "god_degree": 6,
+      "god_node": "method",
+      "id": 20,
+      "label": "method",
+      "size": 7
+    },
+    {
+      "god_degree": 5,
+      "god_node": "jsonAs",
+      "id": 45,
+      "label": "jsonAs",
+      "size": 6
+    },
+    {
+      "god_degree": 4,
+      "god_node": "NoiseBlob.constructor",
+      "id": 38,
+      "label": "constructor",
+      "size": 5
+    },
+    {
+      "god_degree": 4,
+      "god_node": "App\\Values\\SSOUser::fromSocialite",
+      "id": 74,
+      "label": "fromSocialite",
+      "size": 5
+    },
+    {
+      "god_degree": 3,
+      "god_node": "App\\Http\\Integrations\\Lastfm\\Auth\\LastfmAuthenticator::set",
+      "id": 56,
+      "label": "set",
+      "size": 4
+    },
+    {
+      "god_degree": 3,
+      "god_node": "eventExists",
+      "id": 76,
+      "label": "eventExists",
+      "size": 4
+    },
+    {
+      "god_degree": 4,
+      "god_node": "UnitTestCase.render",
+      "id": 58,
+      "label": "render",
+      "size": 3
+    },
+    {
+      "god_degree": 2,
+      "god_node": "App\\Services\\Streamer\\Streamer::__construct",
+      "id": 64,
+      "label": "__construct",
+      "size": 3
+    },
+    {
+      "god_degree": 2,
+      "god_node": "App\\Providers\\EventServiceProvider::boot",
+      "id": 65,
+      "label": "boot",
+      "size": 3
+    },
+    {
+      "god_degree": 2,
+      "god_node": "App\\Console\\Kernel::schedule",
+      "id": 66,
+      "label": "schedule",
+      "size": 3
+    },
+    {
+      "god_degree": 2,
+      "god_node": "getImageFieldName",
+      "id": 67,
+      "label": "getImageFieldName",
+      "size": 3
+    },
+    {
+      "god_degree": 2,
+      "god_node": "App\\Console\\Commands\\ScanCommand::configure",
+      "id": 69,
+      "label": "configure",
+      "size": 3
+    },
+    {
+      "god_degree": 2,
+      "god_node": "tryFrom",
+      "id": 72,
+      "label": "tryFrom",
+      "size": 3
+    },
+    {
+      "god_degree": 2,
+      "god_node": "batchToggleLoveTracks",
+      "id": 79,
+      "label": "batchToggleLoveTracks",
+      "size": 3
+    },
+    {
+      "god_degree": 2,
+      "god_node": "App\\Services\\PlaylistFolderService::createFolder",
+      "id": 16,
+      "label": "createFolder",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "DeviceChecker.isRetina",
+      "id": 22,
+      "label": "isRetina",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "App\\Services\\AuthenticationService::trySendResetPasswordLink",
+      "id": 31,
+      "label": "trySendResetPasswordLink",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "resources/assets/js/utils/eventBus.ts",
+      "id": 34,
+      "label": "ts",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "ThreeSharedRenderer.render",
+      "id": 40,
+      "label": "render",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "App\\Policies\\UserPolicy::destroy",
+      "id": 42,
+      "label": "destroy",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "resources/assets/js/symbols.ts",
+      "id": 44,
+      "label": "ts",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "App\\Exceptions\\Handler::report",
+      "id": 46,
+      "label": "report",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "App\\Services\\PlaylistService::removePlayablesFromPlaylist",
+      "id": 47,
+      "label": "removePlayablesFromPlaylist",
+      "size": 2
+    },
+    {
+      "god_degree": 2,
+      "god_node": "start",
+      "id": 50,
+      "label": "start",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "App\\Services\\PodcastService::unsubscribeUserFromPodcast",
+      "id": 52,
+      "label": "unsubscribeUserFromPodcast",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "App\\Services\\PodcastService::createParser",
+      "id": 53,
+      "label": "createParser",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "Http.hideLoadingIndicator",
+      "id": 54,
+      "label": "hideLoadingIndicator",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "App\\Services\\ImageWriter::__construct",
+      "id": 55,
+      "label": "__construct",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "App\\Repositories\\PodcastRepository::findOneByUrl",
+      "id": 57,
+      "label": "findOneByUrl",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "UnitTestCase.stub",
+      "id": 59,
+      "label": "stub",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "UnitTestCase.setReadOnlyProperty",
+      "id": 60,
+      "label": "setReadOnlyProperty",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "UnitTestCase.trigger",
+      "id": 61,
+      "label": "trigger",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "UnitTestCase.supplyRequiredProvides",
+      "id": 62,
+      "label": "supplyRequiredProvides",
+      "size": 2
+    },
+    {
+      "god_degree": 2,
+      "god_node": "SceneInit.render",
+      "id": 63,
+      "label": "render",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "App\\Rules\\CustomizableUserPreference::validate",
+      "id": 70,
+      "label": "validate",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "App\\Console\\Commands\\InstallSchedulerCommand::schedulerInstalled",
+      "id": 71,
+      "label": "schedulerInstalled",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "App\\Filesystems\\DropboxFilesystem::temporaryUrl",
+      "id": 73,
+      "label": "temporaryUrl",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "App\\Values\\UserPreferences::assertValidKey",
+      "id": 75,
+      "label": "assertValidKey",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "CreatePersonalAccessTokensTable::down",
+      "id": 77,
+      "label": "down",
+      "size": 2
+    },
+    {
+      "god_degree": 2,
+      "god_node": "App\\Http\\Resources\\SongResource::toArray",
+      "id": 78,
+      "label": "toArray",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "App\\Builders\\SongBuilder::normalizeSortColumn",
+      "id": 80,
+      "label": "normalizeSortColumn",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "App\\Providers\\RouteServiceProvider::map",
+      "id": 81,
+      "label": "map",
+      "size": 2
+    }
+  ],
+  "community_count": 82,
+  "edges": [
+    {
+      "from": 1,
+      "to": 0,
+      "weight": 1506
+    },
+    {
+      "from": 2,
+      "to": 0,
+      "weight": 574
+    },
+    {
+      "from": 2,
+      "to": 1,
+      "weight": 30
+    },
+    {
+      "from": 2,
+      "to": 23,
+      "weight": 3
+    },
+    {
+      "from": 3,
+      "to": 0,
+      "weight": 756
+    },
+    {
+      "from": 3,
+      "to": 1,
+      "weight": 90
+    },
+    {
+      "from": 3,
+      "to": 23,
+      "weight": 10
+    },
+    {
+      "from": 4,
+      "to": 0,
+      "weight": 1296
+    },
+    {
+      "from": 4,
+      "to": 1,
+      "weight": 175
+    },
+    {
+      "from": 4,
+      "to": 23,
+      "weight": 1
+    },
+    {
+      "from": 5,
+      "to": 0,
+      "weight": 1185
+    },
+    {
+      "from": 5,
+      "to": 1,
+      "weight": 158
+    },
+    {
+      "from": 5,
+      "to": 23,
+      "weight": 5
+    },
+    {
+      "from": 6,
+      "to": 0,
+      "weight": 118
+    },
+    {
+      "from": 6,
+      "to": 1,
+      "weight": 8
+    },
+    {
+      "from": 6,
+      "to": 23,
+      "weight": 1
+    },
+    {
+      "from": 7,
+      "to": 0,
+      "weight": 169
+    },
+    {
+      "from": 7,
+      "to": 1,
+      "weight": 40
+    },
+    {
+      "from": 7,
+      "to": 23,
+      "weight": 10
+    },
+    {
+      "from": 8,
+      "to": 0,
+      "weight": 297
+    },
+    {
+      "from": 8,
+      "to": 1,
+      "weight": 12
+    },
+    {
+      "from": 8,
+      "to": 23,
+      "weight": 2
+    },
+    {
+      "from": 9,
+      "to": 0,
+      "weight": 425
+    },
+    {
+      "from": 9,
+      "to": 1,
+      "weight": 16
+    },
+    {
+      "from": 10,
+      "to": 0,
+      "weight": 337
+    },
+    {
+      "from": 10,
+      "to": 1,
+      "weight": 45
+    },
+    {
+      "from": 10,
+      "to": 23,
+      "weight": 4
+    },
+    {
+      "from": 11,
+      "to": 0,
+      "weight": 267
+    },
+    {
+      "from": 11,
+      "to": 1,
+      "weight": 35
+    },
+    {
+      "from": 12,
+      "to": 0,
+      "weight": 25
+    },
+    {
+      "from": 13,
+      "to": 0,
+      "weight": 50
+    },
+    {
+      "from": 14,
+      "to": 0,
+      "weight": 89
+    },
+    {
+      "from": 14,
+      "to": 1,
+      "weight": 3
+    },
+    {
+      "from": 15,
+      "to": 0,
+      "weight": 46
+    },
+    {
+      "from": 15,
+      "to": 1,
+      "weight": 10
+    },
+    {
+      "from": 16,
+      "to": 0,
+      "weight": 30
+    },
+    {
+      "from": 17,
+      "to": 0,
+      "weight": 26
+    },
+    {
+      "from": 17,
+      "to": 1,
+      "weight": 2
+    },
+    {
+      "from": 18,
+      "to": 0,
+      "weight": 348
+    },
+    {
+      "from": 18,
+      "to": 1,
+      "weight": 67
+    },
+    {
+      "from": 20,
+      "to": 0,
+      "weight": 24
+    },
+    {
+      "from": 20,
+      "to": 1,
+      "weight": 1
+    },
+    {
+      "from": 21,
+      "to": 0,
+      "weight": 43
+    },
+    {
+      "from": 22,
+      "to": 0,
+      "weight": 2
+    },
+    {
+      "from": 23,
+      "to": 0,
+      "weight": 34
+    },
+    {
+      "from": 23,
+      "to": 1,
+      "weight": 1
+    },
+    {
+      "from": 24,
+      "to": 0,
+      "weight": 2
+    },
+    {
+      "from": 25,
+      "to": 0,
+      "weight": 13
+    },
+    {
+      "from": 25,
+      "to": 1,
+      "weight": 1
+    },
+    {
+      "from": 26,
+      "to": 0,
+      "weight": 17
+    },
+    {
+      "from": 29,
+      "to": 0,
+      "weight": 3
+    },
+    {
+      "from": 30,
+      "to": 0,
+      "weight": 9
+    },
+    {
+      "from": 30,
+      "to": 1,
+      "weight": 4
+    },
+    {
+      "from": 31,
+      "to": 0,
+      "weight": 11
+    },
+    {
+      "from": 32,
+      "to": 0,
+      "weight": 2
+    },
+    {
+      "from": 33,
+      "to": 0,
+      "weight": 1
+    },
+    {
+      "from": 34,
+      "to": 0,
+      "weight": 1
+    },
+    {
+      "from": 35,
+      "to": 0,
+      "weight": 4
+    },
+    {
+      "from": 37,
+      "to": 0,
+      "weight": 2
+    }
+  ],
+  "modules": [
+    {
+      "community": 1,
+      "entry": "create",
+      "files": 0,
+      "id": 0,
+      "internal_calls": 0,
+      "name": "(external)",
+      "symbols": 2050
+    },
+    {
+      "community": 1,
+      "entry": "factory",
+      "files": 290,
+      "id": 1,
+      "internal_calls": 479,
+      "name": "resources/assets",
+      "symbols": 675
+    },
+    {
+      "community": 29,
+      "entry": "App\\Http\\Controllers\\API\\FetchInitialDataController::__invoke",
+      "files": 178,
+      "id": 2,
+      "internal_calls": 0,
+      "name": "app/Http",
+      "symbols": 633
+    },
+    {
+      "community": 5,
+      "entry": "App\\Services\\FileScanner::getCoverFileUnderSameDirectory",
+      "files": 55,
+      "id": 3,
+      "internal_calls": 0,
+      "name": "app/Services",
+      "symbols": 348
+    },
+    {
+      "community": 4,
+      "entry": "Tests\\Feature\\LastfmTest::testCallback",
+      "files": 55,
+      "id": 4,
+      "internal_calls": 0,
+      "name": "tests/Feature",
+      "symbols": 306
+    },
+    {
+      "community": 4,
+      "entry": "Tests\\Integration\\KoelPlus\\Services\\SongStorages\\DropboxStorageTest::storeUploadedFile",
+      "files": 37,
+      "id": 5,
+      "internal_calls": 0,
+      "name": "tests/Integration",
+      "symbols": 276
+    },
+    {
+      "community": 24,
+      "entry": "App\\Values\\TranscodeResult::createForSong",
+      "files": 35,
+      "id": 6,
+      "internal_calls": 0,
+      "name": "app/Values",
+      "symbols": 203
+    },
+    {
+      "community": 10,
+      "entry": "App\\Models\\Concerns\\SupportsDeleteWhereValueNotIn::deleteWhereValueNotIn",
+      "files": 15,
+      "id": 7,
+      "internal_calls": 0,
+      "name": "app/Models",
+      "symbols": 135
+    },
+    {
+      "community": 32,
+      "entry": "up",
+      "files": 54,
+      "id": 8,
+      "internal_calls": 0,
+      "name": "database/migrations",
+      "symbols": 128
+    },
+    {
+      "community": 15,
+      "entry": "App\\Console\\Commands\\Storage\\SetupDropboxStorageCommand::handle",
+      "files": 20,
+      "id": 9,
+      "internal_calls": 0,
+      "name": "app/Console",
+      "symbols": 126
+    },
+    {
+      "community": 3,
+      "entry": "Tests\\Unit\\Services\\MediaInformationServiceTest::getArtistInformation",
+      "files": 22,
+      "id": 10,
+      "internal_calls": 0,
+      "name": "tests/Unit",
+      "symbols": 117
+    },
+    {
+      "community": 8,
+      "entry": "App\\Repositories\\ArtistRepository::getMostPlayed",
+      "files": 11,
+      "id": 11,
+      "internal_calls": 0,
+      "name": "app/Repositories",
+      "symbols": 79
+    },
+    {
+      "community": 26,
+      "entry": "App\\Exceptions\\FailedToActivateLicenseException::fromRequestException",
+      "files": 21,
+      "id": 12,
+      "internal_calls": 0,
+      "name": "app/Exceptions",
+      "symbols": 61
+    },
+    {
+      "community": 21,
+      "entry": "App\\Casts\\LicenseInstanceCast::get",
+      "files": 13,
+      "id": 13,
+      "internal_calls": 0,
+      "name": "app/Casts",
+      "symbols": 52
+    },
+    {
+      "community": 9,
+      "entry": "App\\Providers\\AppServiceProvider::boot",
+      "files": 14,
+      "id": 14,
+      "internal_calls": 0,
+      "name": "app/Providers",
+      "symbols": 46
+    },
+    {
+      "community": 11,
+      "entry": "Database\\Factories\\SongFactory::definition",
+      "files": 12,
+      "id": 15,
+      "internal_calls": 0,
+      "name": "database/factories",
+      "symbols": 42
+    },
+    {
+      "community": 17,
+      "entry": "App\\Policies\\AlbumPolicy::update",
+      "files": 8,
+      "id": 16,
+      "internal_calls": 0,
+      "name": "app/Policies",
+      "symbols": 33
+    },
+    {
+      "community": 0,
+      "entry": "App\\Listeners\\WriteSyncLog::handle",
+      "files": 8,
+      "id": 17,
+      "internal_calls": 0,
+      "name": "app/Listeners",
+      "symbols": 31
+    },
+    {
+      "community": 2,
+      "entry": "cypress/integration/playlists.spec.ts",
+      "files": 22,
+      "id": 18,
+      "internal_calls": 5,
+      "name": "cypress/integration",
+      "symbols": 27
+    },
+    {
+      "community": null,
+      "entry": "App\\Events\\Event",
+      "files": 8,
+      "id": 19,
+      "internal_calls": 0,
+      "name": "app/Events",
+      "symbols": 23
+    },
+    {
+      "community": 29,
+      "entry": "App\\Rules\\AllPlayablesAreAccessibleBy::validate",
+      "files": 7,
+      "id": 20,
+      "internal_calls": 0,
+      "name": "app/Rules",
+      "symbols": 23
+    },
+    {
+      "community": 8,
+      "entry": "App\\Builders\\SongBuilder::accessible",
+      "files": 4,
+      "id": 21,
+      "internal_calls": 0,
+      "name": "app/Builders",
+      "symbols": 21
+    },
+    {
+      "community": 17,
+      "entry": "App\\Enums\\SmartPlaylistModel::isDate",
+      "files": 7,
+      "id": 22,
+      "internal_calls": 0,
+      "name": "app/Enums",
+      "symbols": 18
+    },
+    {
+      "community": 10,
+      "entry": "static_url",
+      "files": 1,
+      "id": 23,
+      "internal_calls": 6,
+      "name": "app/Helpers.php",
+      "symbols": 18
+    },
+    {
+      "community": 5,
+      "entry": "App\\Facades\\License::requirePlus",
+      "files": 5,
+      "id": 24,
+      "internal_calls": 0,
+      "name": "app/Facades",
+      "symbols": 16
+    },
+    {
+      "community": 32,
+      "entry": "Database\\Seeders\\AlbumTableSeeder::run",
+      "files": 4,
+      "id": 25,
+      "internal_calls": 0,
+      "name": "database/seeders",
+      "symbols": 14
+    },
+    {
+      "community": 45,
+      "entry": "Tests\\Traits\\CreatesApplication::createApplication",
+      "files": 2,
+      "id": 26,
+      "internal_calls": 0,
+      "name": "tests/Traits",
+      "symbols": 12
+    },
+    {
+      "community": null,
+      "entry": "resources/views/base.blade.php",
+      "files": 9,
+      "id": 27,
+      "internal_calls": 0,
+      "name": "resources/views",
+      "symbols": 9
+    },
+    {
+      "community": null,
+      "entry": "resources/lang/en/auth.php",
+      "files": 8,
+      "id": 28,
+      "internal_calls": 0,
+      "name": "resources/lang",
+      "symbols": 8
+    },
+    {
+      "community": 20,
+      "entry": "Tests\\Fakes\\FakePlusLicenseService::activate",
+      "files": 1,
+      "id": 29,
+      "internal_calls": 0,
+      "name": "tests/Fakes",
+      "symbols": 7
+    },
+    {
+      "community": 4,
+      "entry": "Tests\\create_admin",
+      "files": 1,
+      "id": 30,
+      "internal_calls": 0,
+      "name": "tests/Helpers.php",
+      "symbols": 6
+    },
+    {
+      "community": 6,
+      "entry": "Tests\\TestCase::setUp",
+      "files": 1,
+      "id": 31,
+      "internal_calls": 0,
+      "name": "tests/TestCase.php",
+      "symbols": 6
+    },
+    {
+      "community": 26,
+      "entry": "App\\Filesystems\\DropboxFilesystem::__construct",
+      "files": 1,
+      "id": 32,
+      "internal_calls": 0,
+      "name": "app/Filesystems",
+      "symbols": 5
+    },
+    {
+      "community": 2,
+      "entry": "App\\Mail\\UserInvite::content",
+      "files": 1,
+      "id": 33,
+      "internal_calls": 0,
+      "name": "app/Mail",
+      "symbols": 5
+    },
+    {
+      "community": 1,
+      "entry": "App\\Jobs\\ScrobbleJob::handle",
+      "files": 1,
+      "id": 34,
+      "internal_calls": 0,
+      "name": "app/Jobs",
+      "symbols": 4
+    },
+    {
+      "community": 9,
+      "entry": "Tests\\PlusTestCase::enablePlusLicense",
+      "files": 1,
+      "id": 35,
+      "internal_calls": 0,
+      "name": "tests/PlusTestCase.php",
+      "symbols": 4
+    },
+    {
+      "community": null,
+      "entry": "App\\Attributes\\DisabledInDemo",
+      "files": 1,
+      "id": 36,
+      "internal_calls": 0,
+      "name": "app/Attributes",
+      "symbols": 3
+    },
+    {
+      "community": 0,
+      "entry": "App\\Observers\\AlbumObserver::deleted",
+      "files": 1,
+      "id": 37,
+      "internal_calls": 0,
+      "name": "app/Observers",
+      "symbols": 3
+    },
+    {
+      "community": null,
+      "entry": "Chainable",
+      "files": 1,
+      "id": 38,
+      "internal_calls": 0,
+      "name": "cypress/types.d.ts",
+      "symbols": 3
+    },
+    {
+      "community": null,
+      "entry": "bootstrap/cache/packages.php",
+      "files": 2,
+      "id": 39,
+      "internal_calls": 0,
+      "name": "bootstrap/cache",
+      "symbols": 2
+    }
+  ],
+  "overflow": 34
+}

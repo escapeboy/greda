@@ -2156,6 +2156,7 @@ dependencies = [
  "greda-core",
  "greda-mcp",
  "greda-semantics",
+ "rusqlite",
  "serde",
  "serde_json",
  "tokio",

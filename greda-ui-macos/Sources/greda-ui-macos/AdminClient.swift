@@ -19,6 +19,10 @@ final class AdminClient: ObservableObject {
     @Published var subgraph: Subgraph?
     @Published var positions: [Position] = []
     @Published var coverage: Coverage?
+    /// The whole-project module graph (`ui-export --architecture`) — the data
+    /// behind the Overview + Architecture views. Independent of the rooted
+    /// call-chain subgraph, so re-rooting the canvas leaves it unchanged.
+    @Published var moduleGraph: ModuleGraph?
     @Published var status: String = "loading…"
 
     /// The db + repo behind the currently-loaded graph — nil for the bundled
@@ -100,10 +104,27 @@ final class AdminClient: ObservableObject {
             let cov: Coverage? = try? await fetch(
                 api: "/v1/ui/coverage",
                 file: fallbackWeb.appendingPathComponent("s7-koel-coverage.json"))
+            let arch: ModuleGraph? = try? await fetch(
+                api: "/v1/ui/architecture",
+                file: fallbackWeb.appendingPathComponent("s7-koel-architecture.json"))
             self.subgraph = sg
             self.positions = pos
             self.coverage = cov
+            self.moduleGraph = arch
             self.status = "\(pos.count) nodes · \(sg.edges.count) CALLS edges"
+
+            // Dev default: if the real koel index is on disk, wire it LIVE so the
+            // bundled demo is fully interactive — module/route clicks re-root the
+            // call chain, symbol search works, and the Routes tab populates —
+            // instead of being a static, non-navigable preview. Guarded on
+            // existence so it's a no-op on any other machine.
+            let demoRepo = URL(fileURLWithPath: "/Users/katsarov/htdocs/greda-corpora-s5/koel-app")
+            let demoDb = demoRepo.appendingPathComponent(".greda/koel.db")
+            if FileManager.default.fileExists(atPath: demoDb.path) {
+                self.currentDbPath = demoDb.path
+                self.currentRepoURL = demoRepo
+                await fetchRoutes(bin: Self.resolveGredaBinary(), repoURL: demoRepo)
+            }
         } catch {
             self.status = "error: \(error.localizedDescription)"
         }
@@ -152,6 +173,7 @@ final class AdminClient: ObservableObject {
         subgraph = loaded.subgraph
         positions = loaded.positions
         coverage = loaded.coverage
+        moduleGraph = loaded.moduleGraph
         currentProjectName = name
         currentDbPath = dbPath
         currentRepoURL = repoURL
@@ -272,11 +294,13 @@ final class AdminClient: ObservableObject {
         let sub = tmp.appendingPathComponent("subgraph.json")
         let pos = tmp.appendingPathComponent("positions.json")
         let cov = tmp.appendingPathComponent("coverage.json")
+        let arch = tmp.appendingPathComponent("architecture.json")
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: bin)
         var args = ["ui-export", "--db", dbPath, "--subgraph", sub.path,
-                    "--positions", pos.path, "--coverage", cov.path, "--max-nodes", "500"]
+                    "--positions", pos.path, "--coverage", cov.path,
+                    "--architecture", arch.path, "--max-nodes", "500"]
         if let root { args += ["--root", root] }
         proc.arguments = args
         proc.standardOutput = FileHandle.nullDevice
@@ -290,7 +314,8 @@ final class AdminClient: ObservableObject {
               let ps = try? JSONDecoder().decode([Position].self, from: psData)
         else { return nil }
         let cv = (try? Data(contentsOf: cov)).flatMap { try? JSONDecoder().decode(Coverage.self, from: $0) }
-        return LoadedGraph(subgraph: sg, positions: ps, coverage: cv)
+        let mg = (try? Data(contentsOf: arch)).flatMap { try? JSONDecoder().decode(ModuleGraph.self, from: $0) }
+        return LoadedGraph(subgraph: sg, positions: ps, coverage: cv, moduleGraph: mg)
     }
 
     /// Runs `greda search` and decodes its stdout JSON array. Output is small
@@ -576,11 +601,12 @@ enum IndexJobState: Equatable {
     case failed(String)
 }
 
-/// The three graph artefacts `ui-export` writes, decoded together.
+/// The graph artefacts `ui-export` writes, decoded together.
 private struct LoadedGraph {
     let subgraph: Subgraph
     let positions: [Position]
     let coverage: Coverage?
+    let moduleGraph: ModuleGraph?
 }
 
 /// intelephense detection result, cached for the session (Task #3).

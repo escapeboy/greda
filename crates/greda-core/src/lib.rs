@@ -10,6 +10,7 @@
 
 pub mod artefact;
 pub mod blast;
+pub mod community;
 pub mod embed;
 pub mod error;
 pub mod graph;
