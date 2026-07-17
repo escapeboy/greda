@@ -78,7 +78,9 @@ pub fn run(
     let t = Instant::now();
     let mut store = Store::open(&db_path)?;
     let stats = index::index_project(&root, &mut store)?;
-    // Retrieval prep: BM25 index always; embeddings when --embed and an encoder is set.
+    // Retrieval prep: BM25 index ALWAYS (no model needed — the T0 promise);
+    // embeddings only with --embed (may fetch the model on first use).
+    crate::retrieval::populate_bm25(&store)?;
     let embedded = if embed {
         crate::retrieval::embed_after_index(&root, &store, embed)?
     } else {

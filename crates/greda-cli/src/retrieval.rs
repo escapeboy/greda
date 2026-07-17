@@ -71,14 +71,19 @@ pub fn build_encoder(allow_download: bool) -> Result<Option<Box<dyn greda_core::
     Ok(None)
 }
 
-/// Post-index retrieval prep: always (re)build the BM25 index; embed symbols too
-/// when an encoder is available. Returns the number of symbols embedded (0 if no
-/// encoder). `root` is the indexed checkout (embeddings read source spans from it).
-/// `want_embed` (the `index --embed` flag) authorises the download-on-first-use
-/// fetch of the default model — without it, index stays BM25-only and never
-/// downloads.
-pub fn embed_after_index(root: &Path, store: &Store, want_embed: bool) -> Result<usize> {
+/// Build the BM25 lexical index over the indexed symbols. Runs on EVERY index —
+/// it needs no model, so lexical search is the T0 promise: works with zero
+/// dependencies right after `greda index`.
+pub fn populate_bm25(store: &Store) -> Result<()> {
     search::populate_fts(store.conn()).context("populate symbols_fts")?;
+    Ok(())
+}
+
+/// Embed symbols for vector/rrf search. Returns the number embedded (0 if no
+/// encoder is configured/resolvable). `root` is the indexed checkout (embeddings
+/// read source spans from it). Called only under `index --embed`, which also
+/// authorises the download-on-first-use fetch of the default model.
+pub fn embed_after_index(root: &Path, store: &Store, want_embed: bool) -> Result<usize> {
     if let Some(enc) = build_encoder(want_embed)? {
         let n =
             search::embed_symbols(store.conn(), enc.as_ref(), root, 16).context("embed symbols")?;
