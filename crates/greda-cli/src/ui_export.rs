@@ -7,10 +7,18 @@
 //! admin API); it never computes layout itself (ADR-0007, `docs/ux-design.md`).
 //!
 //! Output:
-//!   * `--subgraph` — `{root, nodes:[{id,qname}], edges:[{src,dst,provenance,edge_type}]}`
+//!   * `--subgraph` — `{root, nodes:[{id,qname,...bucket fields}], edges:[{src,dst,provenance,edge_type}]}`
 //!     (the web UI loads the SAME file, so both renderers lay out one input).
 //!   * `--positions` — `[{id,layer,x,y}]` from the native layout. Byte-identical
 //!     to the WASM dump the web UI produces → the S7 `native-wasm-parity` gate.
+//!
+//! Star-topology clustering: a node with a huge inbound-caller fan-in (e.g. a
+//! factory `create()` called from 298 test methods) would otherwise land 298
+//! nodes wide in a single layer — unreadable. When a node's caller count
+//! exceeds [`CLUSTER_THRESHOLD`], its direct callers are grouped into synthetic
+//! **bucket** nodes (one per caller's containing directory) *before* layout
+//! runs, so native and WASM lay out the identical, already-clustered input and
+//! the `native-wasm-parity` gate still holds.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
@@ -27,6 +35,135 @@ struct CallEdge {
     src: i64,
     dst: i64,
     provenance: String,
+}
+
+/// A node's qname + repo-relative file, kept together for bucket-key derivation.
+struct NodeInfo {
+    qname: String,
+    file: String,
+}
+
+/// Inbound-caller count above which a node's direct callers are clustered into
+/// bucket nodes instead of being rendered individually (see module docs).
+const CLUSTER_THRESHOLD: usize = 30;
+/// Max caller qnames listed per bucket (for drill-in); the rest are summarised
+/// by the bucket's `members_overflow` count.
+const MAX_BUCKET_MEMBERS: usize = 25;
+
+/// One synthesised bucket node: the callers living under `key` (the containing
+/// directory, or a synthetic label for file-less nodes). A bucket may fan out
+/// to several hubs — its members' calls are aggregated, not split per hub, so
+/// a project with many high fan-in helpers doesn't multiply the same handful
+/// of directories into dozens of near-duplicate bucket nodes.
+struct Bucket {
+    id: i64,
+    key: String,
+    members: Vec<i64>,
+}
+
+/// Directory-of-file bucket key. Callers without a file (e.g. builtin/external
+/// symbols) collapse into a single `(external)` bucket; root-level files (no
+/// parent directory) use the file name itself.
+fn bucket_key(file: &str) -> String {
+    if file.is_empty() {
+        return "(external)".to_string();
+    }
+    match Path::new(file).parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_string_lossy().into_owned(),
+        _ => file.to_string(),
+    }
+}
+
+/// Cluster high fan-in callers of `subgraph` nodes into bucket nodes.
+///
+/// Mutates `nodes` (removing caller nodes absorbed into a bucket and adding
+/// bucket nodes) and `edges` (removing the individual caller->hub edges and
+/// adding bucket->hub edges). Returns the buckets created (for the JSON
+/// fixture's `kind`/`count`/`label`/`members`) plus each clustered hub's
+/// original caller count (for its `inbound_total`).
+fn cluster_high_fanin(
+    nodes: &mut BTreeMap<i64, NodeInfo>,
+    edges: &mut Vec<(i64, i64, String)>,
+) -> (Vec<Bucket>, BTreeMap<i64, usize>) {
+    let mut indeg: BTreeMap<i64, usize> = BTreeMap::new();
+    for (_, dst, _) in edges.iter() {
+        *indeg.entry(*dst).or_insert(0) += 1;
+    }
+    let hub_ids: BTreeSet<i64> = indeg
+        .into_iter()
+        .filter(|(_, c)| *c > CLUSTER_THRESHOLD)
+        .map(|(id, _)| id)
+        .collect();
+    if hub_ids.is_empty() {
+        return (Vec::new(), BTreeMap::new());
+    }
+
+    // Every non-hub caller of a hub is bucketed by its containing directory —
+    // one bucket per directory (not per hub × directory): a caller commonly
+    // calls several over-threshold helpers (`create()`, `factory()`,
+    // `assertSame()`, ...), and splitting per hub would turn the same handful
+    // of directories into dozens of near-duplicate buckets. Each bucket fans
+    // out to every hub its members actually call.
+    let mut caller_hubs: BTreeMap<i64, BTreeSet<i64>> = BTreeMap::new();
+    let mut hub_totals: BTreeMap<i64, usize> = BTreeMap::new();
+    for (src, dst, _) in edges.iter() {
+        if hub_ids.contains(dst) && !hub_ids.contains(src) {
+            caller_hubs.entry(*src).or_default().insert(*dst);
+            *hub_totals.entry(*dst).or_insert(0) += 1;
+        }
+    }
+    if caller_hubs.is_empty() {
+        return (Vec::new(), BTreeMap::new());
+    }
+
+    let mut grouped: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+    for &caller in caller_hubs.keys() {
+        let key = nodes
+            .get(&caller)
+            .map(|n| bucket_key(&n.file))
+            .unwrap_or_else(|| "(external)".to_string());
+        grouped.entry(key).or_default().push(caller);
+    }
+
+    let mut buckets = Vec::with_capacity(grouped.len());
+    let mut bucket_edges: BTreeSet<(i64, i64)> = BTreeSet::new();
+    let mut next_id = -1i64;
+    for (key, mut members) in grouped {
+        members.sort_unstable();
+        members.dedup();
+        let id = next_id;
+        next_id -= 1;
+        for &m in &members {
+            for &hub in &caller_hubs[&m] {
+                bucket_edges.insert((id, hub));
+            }
+        }
+        buckets.push(Bucket { id, key, members });
+    }
+
+    // A bucket absorbs its members' identity: once a caller is represented by a
+    // bucket, it no longer renders as its own node (that's the point of the
+    // abstraction — its detail lives in `Bucket::members` for drill-in). Drop it
+    // and every edge it had (including to un-clustered helpers) too, or it
+    // would still crowd the layer it was clustered away from.
+    let absorbed: BTreeSet<i64> = caller_hubs.into_keys().collect();
+    edges.retain(|(s, d, _)| !absorbed.contains(s) && !absorbed.contains(d));
+    for &m in &absorbed {
+        nodes.remove(&m);
+    }
+    for (bid, hub) in bucket_edges {
+        edges.push((bid, hub, "cluster".to_string()));
+    }
+    for b in &buckets {
+        nodes.insert(
+            b.id,
+            NodeInfo {
+                qname: b.key.clone(),
+                file: String::new(),
+            },
+        );
+    }
+    (buckets, hub_totals)
 }
 
 #[derive(Serialize)]
@@ -115,36 +252,69 @@ pub fn run(
         }
     }
 
-    // Node id → qname for the selected set.
-    let qnames: BTreeMap<i64, String> = {
+    // Node id → (qname, file) for the selected set.
+    let mut nodes: BTreeMap<i64, NodeInfo> = {
         let mut out = BTreeMap::new();
-        let mut stmt = conn.prepare("SELECT qname FROM nodes WHERE id = ?1")?;
+        let mut stmt = conn.prepare("SELECT qname, file FROM nodes WHERE id = ?1")?;
         for &id in &selected {
-            let qname: String = stmt.query_row([id], |r| r.get(0))?;
-            out.insert(id, qname);
+            let (qname, file): (String, String) =
+                stmt.query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            out.insert(id, NodeInfo { qname, file });
         }
         out
     };
+    let raw_node_count = nodes.len();
 
     // Keep only edges fully inside the selected set; dedup and sort.
-    let mut kept: Vec<&CallEdge> = edges
+    let mut kept: Vec<(i64, i64, String)> = edges
         .iter()
         .filter(|e| selected.contains(&e.src) && selected.contains(&e.dst))
+        .map(|e| (e.src, e.dst, e.provenance.clone()))
         .collect();
-    kept.sort_by(|a, b| a.src.cmp(&b.src).then(a.dst.cmp(&b.dst)));
-    kept.dedup_by(|a, b| a.src == b.src && a.dst == b.dst);
+    kept.sort();
+    kept.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
+    let raw_edge_count = kept.len();
+
+    // Star-topology defence: cluster any node's high fan-in callers into bucket
+    // nodes before layout runs (see module docs). `hub_totals` is each clustered
+    // hub's original caller count, so the UI can show "298 callers → N buckets"
+    // instead of just the bucket count.
+    let (buckets, hub_totals) = cluster_high_fanin(&mut nodes, &mut kept);
+    let bucket_info: BTreeMap<i64, &Bucket> = buckets.iter().map(|b| (b.id, b)).collect();
 
     // --- Shared subgraph fixture (the layout INPUT, read by both renderers) ---
-    let node_json: Vec<_> = qnames
+    let node_json: Vec<_> = nodes
         .iter()
-        .map(|(id, qname)| json!({ "id": id, "qname": qname }))
+        .map(|(id, info)| match bucket_info.get(id) {
+            Some(b) => {
+                let shown: Vec<&str> = b
+                    .members
+                    .iter()
+                    .filter_map(|m| nodes.get(m).map(|n| n.qname.as_str()))
+                    .take(MAX_BUCKET_MEMBERS)
+                    .collect();
+                json!({
+                    "id": id,
+                    "qname": info.qname,
+                    "kind": "bucket",
+                    "label": info.qname,
+                    "count": b.members.len(),
+                    "members": shown,
+                    "members_overflow": b.members.len().saturating_sub(shown.len()),
+                })
+            }
+            None => match hub_totals.get(id) {
+                Some(&total) => json!({ "id": id, "qname": info.qname, "inbound_total": total }),
+                None => json!({ "id": id, "qname": info.qname }),
+            },
+        })
         .collect();
     let edge_json: Vec<_> = kept
         .iter()
-        .map(|e| json!({ "src": e.src, "dst": e.dst, "provenance": e.provenance, "edge_type": "CALLS" }))
+        .map(|(src, dst, prov)| json!({ "src": src, "dst": dst, "provenance": prov, "edge_type": "CALLS" }))
         .collect();
     let subgraph_doc = json!({
-        "root": qnames.get(&root_id),
+        "root": nodes.get(&root_id).map(|n| &n.qname),
         "root_id": root_id,
         "nodes": node_json,
         "edges": edge_json,
@@ -153,20 +323,20 @@ pub fn run(
 
     // --- Native layout via the shared greda_core::layout::Sugiyama ---
     let subgraph = Subgraph {
-        nodes: qnames
+        nodes: nodes
             .iter()
-            .map(|(id, qname)| LayoutNode {
+            .map(|(id, info)| LayoutNode {
                 id: *id,
-                qname: qname.clone(),
+                qname: info.qname.clone(),
             })
             .collect(),
         edges: kept
             .iter()
-            .map(|e| LayoutEdge {
-                src: e.src,
-                dst: e.dst,
+            .map(|(src, dst, prov)| LayoutEdge {
+                src: *src,
+                dst: *dst,
                 edge_type: EdgeType::Calls,
-                provenance: parse_provenance(&e.provenance),
+                provenance: parse_provenance(prov),
             })
             .collect(),
     };
@@ -183,8 +353,9 @@ pub fn run(
     write_json(positions_out, &wire)?;
 
     // --- Test-coverage sidecar (blast-radius rings): a selected node is covered
-    // iff it is the target (dst) of a TESTS edge. The engine computes coverage;
-    // the app only renders the red/green ring. ---
+    // iff it is the target (dst) of a TESTS edge. Bucket nodes (synthetic, no db
+    // row) are never covered. The engine computes coverage; the app only renders
+    // the red/green ring. ---
     if let Some(cov_path) = coverage_out {
         let covered: BTreeSet<i64> = {
             let mut out = BTreeSet::new();
@@ -196,11 +367,12 @@ pub fn run(
             }
             out
         };
-        let cov_json: Vec<_> = qnames
-            .keys()
+        let real_ids = nodes.keys().filter(|&&id| id > 0);
+        let cov_json: Vec<_> = real_ids
+            .clone()
             .map(|id| json!({ "id": id, "covered": covered.contains(id) }))
             .collect();
-        let n_cov = qnames.keys().filter(|id| covered.contains(id)).count();
+        let n_cov = real_ids.filter(|id| covered.contains(id)).count();
         write_json(
             &cov_path,
             &json!({ "root_id": root_id, "covered_count": n_cov, "nodes": cov_json }),
@@ -208,9 +380,12 @@ pub fn run(
     }
 
     eprintln!(
-        "greda ui-export: root `{}` — {} nodes, {} edges → {subgraph_out}, {positions_out}",
-        qnames.get(&root_id).map(String::as_str).unwrap_or("?"),
-        selected.len(),
+        "greda ui-export: root `{}` — {} raw callers/{} raw edges clustered into {} buckets → {} nodes, {} edges → {subgraph_out}, {positions_out}",
+        nodes.get(&root_id).map(|n| n.qname.as_str()).unwrap_or("?"),
+        raw_node_count,
+        raw_edge_count,
+        buckets.len(),
+        nodes.len(),
         kept.len(),
     );
     Ok(())
