@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Greda — code intelligence</title>
+<style>
+  :root {
+    --bg: #ffffff; --panel: #f5f6f8; --border: #d8dbe0; --fg: #1b1e24;
+    --muted: #6b7280; --accent: #2f6df6; --lsp: #2f6df6; --syn: #7a52d6;
+    --heur: #b0762a; --ok: #1f9d55; --risk: #d84343; --node: #3a4351;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1216; --panel: #171b21; --border: #2a2f38; --fg: #e6e9ee;
+      --muted: #9aa3b0; --accent: #5b8cff; --lsp: #5b8cff; --syn: #a988ff;
+      --heur: #d6a24a; --ok: #38c172; --risk: #ff6b6b; --node: #cbd3df;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f1216; --panel: #171b21; --border: #2a2f38; --fg: #e6e9ee;
+    --muted: #9aa3b0; --accent: #5b8cff; --lsp: #5b8cff; --syn: #a988ff;
+    --heur: #d6a24a; --ok: #38c172; --risk: #ff6b6b; --node: #cbd3df;
+  }
+  :root[data-theme="light"] {
+    --bg: #ffffff; --panel: #f5f6f8; --border: #d8dbe0; --fg: #1b1e24;
+    --muted: #6b7280; --accent: #2f6df6; --lsp: #2f6df6; --syn: #7a52d6;
+    --heur: #b0762a; --ok: #1f9d55; --risk: #d84343; --node: #3a4351;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    color: var(--fg); background: var(--bg);
+    display: grid; grid-template-columns: 240px 1fr; height: 100vh; overflow: hidden;
+  }
+  /* Sidebar */
+  aside {
+    background: var(--panel); border-right: 1px solid var(--border);
+    padding: 14px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto;
+  }
+  aside h1 { font-size: 15px; margin: 0; letter-spacing: .2px; }
+  aside h1 small { color: var(--muted); font-weight: 400; }
+  .proj { border: 1px solid var(--border); border-radius: 8px; padding: 10px; background: var(--bg); }
+  .proj .name { font-weight: 600; }
+  .proj .meta { color: var(--muted); font-size: 12px; margin-top: 3px; }
+  .fresh { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); margin-right: 5px; }
+  .provbar { height: 8px; border-radius: 4px; overflow: hidden; display: flex; margin-top: 8px; border: 1px solid var(--border); }
+  .provbar i { display: block; height: 100%; }
+  .legend { font-size: 11px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+  .legend .row { display: flex; align-items: center; gap: 6px; }
+  .swatch { width: 22px; height: 0; border-top-width: 2px; border-top-style: solid; }
+  /* Content */
+  main { display: flex; flex-direction: column; min-width: 0; }
+  .bar {
+    display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+    border-bottom: 1px solid var(--border); background: var(--panel);
+  }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .seg button {
+    border: 0; background: transparent; color: var(--fg); padding: 6px 12px;
+    cursor: pointer; font: inherit; border-right: 1px solid var(--border);
+  }
+  .seg button:last-child { border-right: 0; }
+  .seg button[aria-selected="true"] { background: var(--accent); color: #fff; }
+  .bar .status { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .view { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+  .view[hidden] { display: none; }
+  canvas { display: block; width: 100%; height: 100%; }
+  .hint { position: absolute; left: 12px; bottom: 10px; color: var(--muted); font-size: 11px; pointer-events: none; }
+  #inspector {
+    position: absolute; top: 12px; right: 12px; width: 260px; max-height: 80%;
+    overflow: auto; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 12px; font-size: 12px; display: none;
+  }
+  #inspector h3 { margin: 0 0 6px; font-size: 13px; word-break: break-all; }
+  #inspector .k { color: var(--muted); }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  .tablewrap { overflow: auto; height: 100%; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--border); }
+  th { position: sticky; top: 0; background: var(--panel); }
+  .empty { color: var(--muted); padding: 24px; }
+  .arch { padding: 16px; overflow: auto; height: 100%; }
+  .box {
+    display: inline-block; margin: 6px; padding: 10px 12px; border-radius: 10px;
+    border: 1px solid var(--border); background: var(--panel); vertical-align: top;
+  }
+  .box .t { font-weight: 600; }
+  .box .c { color: var(--muted); }
+</style>
+</head>
+<body>
+<aside>
+  <h1>Greda <small>· S7</small></h1>
+  <div class="proj">
+    <div class="name" id="p-name">…</div>
+    <div class="meta"><span class="fresh"></span><span id="p-fresh">indexed</span></div>
+    <div class="meta" id="p-nodes">— nodes</div>
+    <div class="provbar" id="p-provbar" title="graph provenance: LSP / syntactic / heuristic"></div>
+    <div class="meta" id="p-provtext">provenance</div>
+  </div>
+  <div class="legend">
+    <div class="row"><span class="swatch" style="border-top-color:var(--lsp)"></span> LSP-resolved (solid)</div>
+    <div class="row"><span class="swatch" style="border-top-color:var(--syn); border-top-style:dashed"></span> syntactic (dashed)</div>
+    <div class="row"><span class="swatch" style="border-top-color:var(--heur); border-top-style:dotted"></span> heuristic (dotted)</div>
+  </div>
+  <div class="legend" id="blast-legend" hidden>
+    <div class="row">🟢 covered by a test</div>
+    <div class="row">🔴 no test coverage</div>
+  </div>
+</aside>
+<main>
+  <div class="bar">
+    <div class="seg" role="tablist" id="seg">
+      <button role="tab" data-view="callchain" aria-selected="true">Call chain</button>
+      <button role="tab" data-view="blast" aria-selected="false">Blast radius</button>
+      <button role="tab" data-view="arch" aria-selected="false">Architecture</button>
+      <button role="tab" data-view="routes" aria-selected="false">Routes</button>
+    </div>
+    <div class="status" id="status">loading…</div>
+  </div>
+
+  <section class="view" id="v-callchain">
+    <canvas id="cv-call"></canvas>
+    <div class="hint">drag to pan · scroll to zoom · click a node to inspect</div>
+    <div id="inspector"></div>
+  </section>
+
+  <section class="view" id="v-blast" hidden>
+    <canvas id="cv-blast"></canvas>
+    <div class="hint">root centred · inbound CALLS by depth · ring = test coverage</div>
+  </section>
+
+  <section class="view" id="v-arch" hidden>
+    <div class="arch" id="arch-boxes"></div>
+  </section>
+
+  <section class="view" id="v-routes" hidden>
+    <div class="tablewrap" id="routes-wrap"></div>
+  </section>
+</main>
+<script type="module" src="main.js"></script>
+</body>
+</html>

@@ -2201,6 +2201,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "greda-wasm"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "hash32"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
