@@ -1,0 +1,964 @@
+{
+  "communities": [
+    {
+      "god_degree": 14,
+      "god_node": "App\\Http\\Controllers\\Api\\LexiconsController::getList",
+      "id": 39,
+      "label": "getList",
+      "size": 29
+    },
+    {
+      "god_degree": 14,
+      "god_node": "Lexicon\\Jobs\\StoreLexiconHandler::handle",
+      "id": 5,
+      "label": "handle",
+      "size": 22
+    },
+    {
+      "god_degree": 12,
+      "god_node": "middleware",
+      "id": 22,
+      "label": "middleware",
+      "size": 22
+    },
+    {
+      "god_degree": 10,
+      "god_node": "Lexicon\\Support\\Doctrine\\Scout\\SearchableRepository::chunk",
+      "id": 8,
+      "label": "chunk",
+      "size": 20
+    },
+    {
+      "god_degree": 13,
+      "god_node": "env",
+      "id": 15,
+      "label": "env",
+      "size": 20
+    },
+    {
+      "god_degree": 7,
+      "god_node": "make",
+      "id": 21,
+      "label": "make",
+      "size": 20
+    },
+    {
+      "god_degree": 7,
+      "god_node": "str_replace",
+      "id": 17,
+      "label": "str_replace",
+      "size": 16
+    },
+    {
+      "god_degree": 15,
+      "god_node": "Lexicon\\Support\\Doctrine\\Scout\\Console\\ImportCommand::handle",
+      "id": 55,
+      "label": "handle",
+      "size": 16
+    },
+    {
+      "god_degree": 9,
+      "god_node": "Lexicon\\Support\\Doctrine\\Scout\\SearchableRepository::makeAllSearchable",
+      "id": 29,
+      "label": "makeAllSearchable",
+      "size": 15
+    },
+    {
+      "god_degree": 6,
+      "god_node": "App\\Providers\\AppServiceProvider::register",
+      "id": 20,
+      "label": "register",
+      "size": 14
+    },
+    {
+      "god_degree": 8,
+      "god_node": "CreateUsersTable::up",
+      "id": 58,
+      "label": "up",
+      "size": 14
+    },
+    {
+      "god_degree": 13,
+      "god_node": "sprintf",
+      "id": 0,
+      "label": "sprintf",
+      "size": 12
+    },
+    {
+      "god_degree": 9,
+      "god_node": "Lexicon\\Support\\Images\\ImageService::storeImage",
+      "id": 12,
+      "label": "storeImage",
+      "size": 11
+    },
+    {
+      "god_degree": 10,
+      "god_node": "view",
+      "id": 30,
+      "label": "view",
+      "size": 11
+    },
+    {
+      "god_degree": 7,
+      "god_node": "parse_url",
+      "id": 10,
+      "label": "parse_url",
+      "size": 10
+    },
+    {
+      "god_degree": 5,
+      "god_node": "routes/web.php",
+      "id": 6,
+      "label": "php",
+      "size": 9
+    },
+    {
+      "god_degree": 5,
+      "god_node": "Lexicon\\Support\\Json\\Parser::getIterator",
+      "id": 19,
+      "label": "getIterator",
+      "size": 8
+    },
+    {
+      "god_degree": 10,
+      "god_node": "App\\Http\\Controllers\\Auth\\RegisterController::create",
+      "id": 56,
+      "label": "create",
+      "size": 8
+    },
+    {
+      "god_degree": 8,
+      "god_node": "App\\Http\\Controllers\\Api\\LexiconsController::getQuestions",
+      "id": 7,
+      "label": "getQuestions",
+      "size": 7
+    },
+    {
+      "god_degree": 4,
+      "god_node": "get_object_vars",
+      "id": 11,
+      "label": "get_object_vars",
+      "size": 7
+    },
+    {
+      "god_degree": 6,
+      "god_node": "preg_replace",
+      "id": 13,
+      "label": "preg_replace",
+      "size": 7
+    },
+    {
+      "god_degree": 5,
+      "god_node": "getValue",
+      "id": 2,
+      "label": "getValue",
+      "size": 6
+    },
+    {
+      "god_degree": 2,
+      "god_node": "Lexicon\\Support\\Email::__construct",
+      "id": 1,
+      "label": "__construct",
+      "size": 5
+    },
+    {
+      "god_degree": 4,
+      "god_node": "routes/console.php",
+      "id": 14,
+      "label": "php",
+      "size": 5
+    },
+    {
+      "god_degree": 2,
+      "god_node": "filter_var",
+      "id": 3,
+      "label": "filter_var",
+      "size": 4
+    },
+    {
+      "god_degree": 3,
+      "god_node": "App\\Http\\Middleware\\RedirectIfAuthenticated::handle",
+      "id": 32,
+      "label": "handle",
+      "size": 4
+    },
+    {
+      "god_degree": 3,
+      "god_node": "getVarcharTypeDeclarationSQL",
+      "id": 40,
+      "label": "getVarcharTypeDeclarationSQL",
+      "size": 4
+    },
+    {
+      "god_degree": 3,
+      "god_node": "Lexicon\\Support\\Doctrine\\Scout\\Subscribers\\SearchableSubscriber::postFlush",
+      "id": 53,
+      "label": "postFlush",
+      "size": 4
+    },
+    {
+      "god_degree": 3,
+      "god_node": "dropIfExists",
+      "id": 59,
+      "label": "dropIfExists",
+      "size": 4
+    },
+    {
+      "god_degree": 2,
+      "god_node": "strip_tags",
+      "id": 9,
+      "label": "strip_tags",
+      "size": 3
+    },
+    {
+      "god_degree": 3,
+      "god_node": "Lexicon\\Lexicon::addQuestion",
+      "id": 16,
+      "label": "addQuestion",
+      "size": 3
+    },
+    {
+      "god_degree": 2,
+      "god_node": "trim",
+      "id": 18,
+      "label": "trim",
+      "size": 3
+    },
+    {
+      "god_degree": 2,
+      "god_node": "Lexicon\\Support\\Json\\StreamBytes::__construct",
+      "id": 24,
+      "label": "__construct",
+      "size": 3
+    },
+    {
+      "god_degree": 2,
+      "god_node": "__construct",
+      "id": 31,
+      "label": "__construct",
+      "size": 3
+    },
+    {
+      "god_degree": 2,
+      "god_node": "App\\Http\\Controllers\\Auth\\LoginController::sendFailedLoginResponse",
+      "id": 34,
+      "label": "sendFailedLoginResponse",
+      "size": 3
+    },
+    {
+      "god_degree": 2,
+      "god_node": "App\\Http\\Middleware\\Authenticate::redirectTo",
+      "id": 37,
+      "label": "redirectTo",
+      "size": 3
+    },
+    {
+      "god_degree": 2,
+      "god_node": "boot",
+      "id": 41,
+      "label": "boot",
+      "size": 3
+    },
+    {
+      "god_degree": 2,
+      "god_node": "App\\Providers\\RouteServiceProvider::map",
+      "id": 42,
+      "label": "map",
+      "size": 3
+    },
+    {
+      "god_degree": 2,
+      "god_node": "App\\Providers\\BusServiceProvider::boot",
+      "id": 46,
+      "label": "boot",
+      "size": 3
+    },
+    {
+      "god_degree": 2,
+      "god_node": "bootstrap/app.php",
+      "id": 57,
+      "label": "php",
+      "size": 3
+    },
+    {
+      "god_degree": 2,
+      "god_node": "scheduleIndexing",
+      "id": 60,
+      "label": "scheduleIndexing",
+      "size": 3
+    },
+    {
+      "god_degree": 2,
+      "god_node": "getObject",
+      "id": 61,
+      "label": "getObject",
+      "size": 3
+    },
+    {
+      "god_degree": 1,
+      "god_node": "routes/channels.php",
+      "id": 4,
+      "label": "php",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "Lexicon\\Support\\Json\\JsonIterator::fromFile",
+      "id": 23,
+      "label": "fromFile",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "Lexicon\\Support\\Json\\StreamBytes::getIterator",
+      "id": 25,
+      "label": "getIterator",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "Lexicon\\Support\\Helpers\\StringProcessor::limit",
+      "id": 26,
+      "label": "limit",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "Lexicon\\Support\\Helpers\\StringProcessor::getHash",
+      "id": 27,
+      "label": "getHash",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "Lexicon\\Support\\Helpers\\StringProcessor::isEqual",
+      "id": 28,
+      "label": "isEqual",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "Lexicon\\Support\\Doctrine\\Scout\\SearchableExtension::addSubscribers",
+      "id": 33,
+      "label": "addSubscribers",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "Lexicon\\Support\\Doctrine\\BaseRepository::delete",
+      "id": 35,
+      "label": "delete",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "Lexicon\\Support\\Json\\Parser::error",
+      "id": 36,
+      "label": "error",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "Lexicon\\Support\\Doctrine\\Scout\\ScoutServiceProvider::register",
+      "id": 38,
+      "label": "register",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "Lexicon\\Support\\Doctrine\\Scout\\Indexable::toSearchableArray",
+      "id": 43,
+      "label": "toSearchableArray",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "App\\Exceptions\\Handler::report",
+      "id": 44,
+      "label": "report",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "App\\Exceptions\\Handler::render",
+      "id": 45,
+      "label": "render",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "Lexicon\\Support\\Doctrine\\Types\\Price::getSQLDeclaration",
+      "id": 47,
+      "label": "getSQLDeclaration",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "Lexicon\\Support\\Doctrine\\Types\\Price::convertToPHPValue",
+      "id": 48,
+      "label": "convertToPHPValue",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "Lexicon\\Support\\Doctrine\\Types\\Price::convertToDatabaseValue",
+      "id": 49,
+      "label": "convertToDatabaseValue",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "Tests\\Unit\\ExampleTest::testBasicTest",
+      "id": 50,
+      "label": "testBasicTest",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "Lexicon\\Support\\Doctrine\\Scout\\SearchableRepository::searchableUsing",
+      "id": 51,
+      "label": "searchableUsing",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "Lexicon\\Support\\Doctrine\\Scout\\SearchableRepository::getQualifiedKeyName",
+      "id": 52,
+      "label": "getQualifiedKeyName",
+      "size": 2
+    },
+    {
+      "god_degree": 1,
+      "god_node": "Lexicon\\Support\\Doctrine\\Scout\\SearchableRepository::whereIn",
+      "id": 54,
+      "label": "whereIn",
+      "size": 2
+    }
+  ],
+  "community_count": 62,
+  "edges": [
+    {
+      "from": 1,
+      "to": 0,
+      "weight": 156
+    },
+    {
+      "from": 2,
+      "to": 0,
+      "weight": 139
+    },
+    {
+      "from": 3,
+      "to": 0,
+      "weight": 1
+    },
+    {
+      "from": 4,
+      "to": 0,
+      "weight": 17
+    },
+    {
+      "from": 5,
+      "to": 0,
+      "weight": 20
+    },
+    {
+      "from": 6,
+      "to": 0,
+      "weight": 25
+    },
+    {
+      "from": 7,
+      "to": 0,
+      "weight": 5
+    },
+    {
+      "from": 8,
+      "to": 0,
+      "weight": 1
+    },
+    {
+      "from": 9,
+      "to": 0,
+      "weight": 11
+    },
+    {
+      "from": 11,
+      "to": 0,
+      "weight": 22
+    },
+    {
+      "from": 13,
+      "to": 0,
+      "weight": 5
+    },
+    {
+      "from": 14,
+      "to": 0,
+      "weight": 2
+    },
+    {
+      "from": 15,
+      "to": 0,
+      "weight": 2
+    },
+    {
+      "from": 18,
+      "to": 0,
+      "weight": 1
+    },
+    {
+      "from": 19,
+      "to": 0,
+      "weight": 2
+    },
+    {
+      "from": 20,
+      "to": 0,
+      "weight": 2
+    },
+    {
+      "from": 21,
+      "to": 0,
+      "weight": 2
+    },
+    {
+      "from": 22,
+      "to": 0,
+      "weight": 1
+    },
+    {
+      "from": 25,
+      "to": 0,
+      "weight": 2
+    },
+    {
+      "from": 26,
+      "to": 0,
+      "weight": 1
+    },
+    {
+      "from": 28,
+      "to": 0,
+      "weight": 1
+    },
+    {
+      "from": 29,
+      "to": 0,
+      "weight": 3
+    },
+    {
+      "from": 30,
+      "to": 0,
+      "weight": 5
+    },
+    {
+      "from": 31,
+      "to": 0,
+      "weight": 3
+    },
+    {
+      "from": 32,
+      "to": 0,
+      "weight": 2
+    },
+    {
+      "from": 33,
+      "to": 0,
+      "weight": 1
+    },
+    {
+      "from": 34,
+      "to": 0,
+      "weight": 2
+    },
+    {
+      "from": 35,
+      "to": 0,
+      "weight": 2
+    },
+    {
+      "from": 36,
+      "to": 0,
+      "weight": 1
+    },
+    {
+      "from": 37,
+      "to": 0,
+      "weight": 1
+    },
+    {
+      "from": 38,
+      "to": 0,
+      "weight": 3
+    },
+    {
+      "from": 39,
+      "to": 0,
+      "weight": 4
+    }
+  ],
+  "modules": [
+    {
+      "community": 39,
+      "entry": "env",
+      "files": 0,
+      "id": 0,
+      "internal_calls": 0,
+      "name": "(external)",
+      "symbols": 378
+    },
+    {
+      "community": 17,
+      "entry": "Lexicon\\Support\\Doctrine\\Scout\\Console\\ImportCommand::handle",
+      "files": 43,
+      "id": 1,
+      "internal_calls": 0,
+      "name": "src/Support",
+      "symbols": 208
+    },
+    {
+      "community": 22,
+      "entry": "App\\Http\\Controllers\\Api\\LexiconsController::getList",
+      "files": 21,
+      "id": 2,
+      "internal_calls": 0,
+      "name": "app/Http",
+      "symbols": 79
+    },
+    {
+      "community": 5,
+      "entry": "Lexicon\\Users\\User::getKey",
+      "files": 3,
+      "id": 3,
+      "internal_calls": 0,
+      "name": "src/Users",
+      "symbols": 57
+    },
+    {
+      "community": 5,
+      "entry": "Lexicon\\Jobs\\StoreLexiconHandler::handle",
+      "files": 6,
+      "id": 4,
+      "internal_calls": 0,
+      "name": "src/Jobs",
+      "symbols": 35
+    },
+    {
+      "community": 8,
+      "entry": "Lexicon\\Repositories\\DoctrineLexiconsRepository::searchPaginatedFromRequest",
+      "files": 10,
+      "id": 5,
+      "internal_calls": 0,
+      "name": "src/Repositories",
+      "symbols": 26
+    },
+    {
+      "community": 20,
+      "entry": "App\\Providers\\AppServiceProvider::register",
+      "files": 6,
+      "id": 6,
+      "internal_calls": 0,
+      "name": "app/Providers",
+      "symbols": 22
+    },
+    {
+      "community": 5,
+      "entry": "Lexicon\\Lexicon::addQuestion",
+      "files": 1,
+      "id": 7,
+      "internal_calls": 0,
+      "name": "src/Lexicon.php",
+      "symbols": 22
+    },
+    {
+      "community": 11,
+      "entry": "Lexicon\\Question::toArray",
+      "files": 1,
+      "id": 8,
+      "internal_calls": 0,
+      "name": "src/Question.php",
+      "symbols": 22
+    },
+    {
+      "community": 0,
+      "entry": "Lexicon\\Exceptions\\InvalidEmail::forValue",
+      "files": 4,
+      "id": 9,
+      "internal_calls": 0,
+      "name": "src/Exceptions",
+      "symbols": 19
+    },
+    {
+      "community": null,
+      "entry": "resources/views/auth/login.blade.php",
+      "files": 14,
+      "id": 10,
+      "internal_calls": 0,
+      "name": "resources/views",
+      "symbols": 14
+    },
+    {
+      "community": 58,
+      "entry": "CreateUsersTable::up",
+      "files": 3,
+      "id": 11,
+      "internal_calls": 0,
+      "name": "database/migrations",
+      "symbols": 12
+    },
+    {
+      "community": null,
+      "entry": "Lexicon\\Auth\\OAuth\\OauthAccessToken",
+      "files": 5,
+      "id": 12,
+      "internal_calls": 0,
+      "name": "src/Auth",
+      "symbols": 10
+    },
+    {
+      "community": 11,
+      "entry": "Lexicon\\Image::toArray",
+      "files": 1,
+      "id": 13,
+      "internal_calls": 0,
+      "name": "src/Image.php",
+      "symbols": 10
+    },
+    {
+      "community": 22,
+      "entry": "App\\Console\\Kernel::commands",
+      "files": 1,
+      "id": 14,
+      "internal_calls": 0,
+      "name": "app/Console",
+      "symbols": 4
+    },
+    {
+      "community": 44,
+      "entry": "App\\Exceptions\\Handler::render",
+      "files": 1,
+      "id": 15,
+      "internal_calls": 0,
+      "name": "app/Exceptions",
+      "symbols": 4
+    },
+    {
+      "community": null,
+      "entry": "resources/lang/en/auth.php",
+      "files": 4,
+      "id": 16,
+      "internal_calls": 0,
+      "name": "resources/lang",
+      "symbols": 4
+    },
+    {
+      "community": null,
+      "entry": "DatabaseSeeder",
+      "files": 1,
+      "id": 17,
+      "internal_calls": 0,
+      "name": "database/seeds",
+      "symbols": 3
+    },
+    {
+      "community": 11,
+      "entry": "Lexicon\\Answer::toArray",
+      "files": 1,
+      "id": 18,
+      "internal_calls": 0,
+      "name": "src/Answer.php",
+      "symbols": 3
+    },
+    {
+      "community": 20,
+      "entry": "Lexicon\\Providers\\LexiconServiceProvider::register",
+      "files": 1,
+      "id": 19,
+      "internal_calls": 0,
+      "name": "src/Providers",
+      "symbols": 3
+    },
+    {
+      "community": 21,
+      "entry": "Tests\\CreatesApplication::createApplication",
+      "files": 1,
+      "id": 20,
+      "internal_calls": 0,
+      "name": "tests/CreatesApplication.php",
+      "symbols": 3
+    },
+    {
+      "community": 8,
+      "entry": "Tests\\Feature\\ExampleTest::testBasicTest",
+      "files": 1,
+      "id": 21,
+      "internal_calls": 0,
+      "name": "tests/Feature",
+      "symbols": 3
+    },
+    {
+      "community": 50,
+      "entry": "Tests\\Unit\\ExampleTest::testBasicTest",
+      "files": 1,
+      "id": 22,
+      "internal_calls": 0,
+      "name": "tests/Unit",
+      "symbols": 3
+    },
+    {
+      "community": null,
+      "entry": "App\\User",
+      "files": 1,
+      "id": 23,
+      "internal_calls": 0,
+      "name": "app/User.php",
+      "symbols": 2
+    },
+    {
+      "community": null,
+      "entry": "Tests\\TestCase",
+      "files": 1,
+      "id": 24,
+      "internal_calls": 0,
+      "name": "tests/TestCase.php",
+      "symbols": 2
+    },
+    {
+      "community": 57,
+      "entry": "bootstrap/app.php",
+      "files": 1,
+      "id": 25,
+      "internal_calls": 0,
+      "name": "bootstrap/app.php",
+      "symbols": 1
+    },
+    {
+      "community": 15,
+      "entry": "config/app.php",
+      "files": 1,
+      "id": 26,
+      "internal_calls": 0,
+      "name": "config/app.php",
+      "symbols": 1
+    },
+    {
+      "community": null,
+      "entry": "config/auth.php",
+      "files": 1,
+      "id": 27,
+      "internal_calls": 0,
+      "name": "config/auth.php",
+      "symbols": 1
+    },
+    {
+      "community": 15,
+      "entry": "config/broadcasting.php",
+      "files": 1,
+      "id": 28,
+      "internal_calls": 0,
+      "name": "config/broadcasting.php",
+      "symbols": 1
+    },
+    {
+      "community": 15,
+      "entry": "config/cache.php",
+      "files": 1,
+      "id": 29,
+      "internal_calls": 0,
+      "name": "config/cache.php",
+      "symbols": 1
+    },
+    {
+      "community": 15,
+      "entry": "config/database.php",
+      "files": 1,
+      "id": 30,
+      "internal_calls": 0,
+      "name": "config/database.php",
+      "symbols": 1
+    },
+    {
+      "community": 22,
+      "entry": "config/doctrine.php",
+      "files": 1,
+      "id": 31,
+      "internal_calls": 0,
+      "name": "config/doctrine.php",
+      "symbols": 1
+    },
+    {
+      "community": 15,
+      "entry": "config/filesystems.php",
+      "files": 1,
+      "id": 32,
+      "internal_calls": 0,
+      "name": "config/filesystems.php",
+      "symbols": 1
+    },
+    {
+      "community": 15,
+      "entry": "config/hashing.php",
+      "files": 1,
+      "id": 33,
+      "internal_calls": 0,
+      "name": "config/hashing.php",
+      "symbols": 1
+    },
+    {
+      "community": 15,
+      "entry": "config/logging.php",
+      "files": 1,
+      "id": 34,
+      "internal_calls": 0,
+      "name": "config/logging.php",
+      "symbols": 1
+    },
+    {
+      "community": 15,
+      "entry": "config/mail.php",
+      "files": 1,
+      "id": 35,
+      "internal_calls": 0,
+      "name": "config/mail.php",
+      "symbols": 1
+    },
+    {
+      "community": 15,
+      "entry": "config/queue.php",
+      "files": 1,
+      "id": 36,
+      "internal_calls": 0,
+      "name": "config/queue.php",
+      "symbols": 1
+    },
+    {
+      "community": 15,
+      "entry": "config/services.php",
+      "files": 1,
+      "id": 37,
+      "internal_calls": 0,
+      "name": "config/services.php",
+      "symbols": 1
+    },
+    {
+      "community": 15,
+      "entry": "config/session.php",
+      "files": 1,
+      "id": 38,
+      "internal_calls": 0,
+      "name": "config/session.php",
+      "symbols": 1
+    },
+    {
+      "community": 15,
+      "entry": "config/view.php",
+      "files": 1,
+      "id": 39,
+      "internal_calls": 0,
+      "name": "config/view.php",
+      "symbols": 1
+    }
+  ],
+  "overflow": 7
+}

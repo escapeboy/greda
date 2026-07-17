@@ -430,6 +430,12 @@ final class AdminClient: ObservableObject {
         indexedProjects[idx].jobState = .running(detail: "Indexing…")
 
         let scoped = p.repoURL.startAccessingSecurityScopedResource()
+        // Clean re-index: a full index adds/updates nodes but doesn't delete
+        // nodes for files that are no longer discovered (e.g. now-excluded
+        // generated dirs). Remove the db first so the graph reflects exactly the
+        // current file set — no stale garbage carried across re-indexes.
+        let dbURL = p.repoURL.appendingPathComponent(".greda").appendingPathComponent("\(p.name).db")
+        try? FileManager.default.removeItem(at: dbURL)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Self.resolveGredaBinary())
         var args = ["index", p.repoURL.path, "--mode", "full", "--project", p.name]

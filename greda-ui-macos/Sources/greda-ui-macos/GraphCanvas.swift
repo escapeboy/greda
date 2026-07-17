@@ -123,22 +123,144 @@ struct GraphCanvas: View {
     }
 
     var body: some View {
+        // A "call chain" is who-calls-this / what-this-calls — inherently a LIST,
+        // not a node graph (a 2-layer star of N callers only ever smears into a
+        // horizontal band). High fan-in groups callers by directory (bucketList);
+        // everything else is a plain, readable callers/callees tree.
         if isHighFanIn {
             bucketList
-        } else if isSnapshot, let sz = snapshotSize {
-            canvas(size: sz).frame(width: sz.width, height: sz.height)
         } else {
-            GeometryReader { geo in
-                canvas(size: geo.size)
-                    .gesture(
-                        DragGesture()
-                            .onChanged { v in offset = CGSize(width: dragBase.width + v.translation.width,
-                                                              height: dragBase.height + v.translation.height) }
-                            .onEnded { _ in dragBase = offset }
-                    )
-                    .gesture(MagnificationGesture().onChanged { scale = max(0.1, $0) })
+            callList
+        }
+    }
+
+    // MARK: - call list (the default: a readable callers/callees tree)
+
+    private var rootNode: SubgraphNode? { nodeById[rootId] }
+
+    /// One-hop callers (inbound CALLS) with the edge's provenance, deduped by
+    /// qname, sorted by (file, qname). Bucket/synthetic nodes excluded.
+    private var callerRows: [(node: SubgraphNode, provenance: String)] {
+        oneHop(inbound: true)
+    }
+    private var calleeRows: [(node: SubgraphNode, provenance: String)] {
+        oneHop(inbound: false)
+    }
+    private func oneHop(inbound: Bool) -> [(node: SubgraphNode, provenance: String)] {
+        let byId = nodeById
+        var seen = Set<String>()
+        var out: [(SubgraphNode, String)] = []
+        for e in edges {
+            let other = inbound ? (e.dst == rootId ? e.src : nil) : (e.src == rootId ? e.dst : nil)
+            guard let oid = other, oid != rootId, let n = byId[oid], !n.isBucket else { continue }
+            if seen.insert(n.qname).inserted { out.append((n, e.provenance)) }
+        }
+        return out.sorted { ($0.0.file ?? "", $0.0.qname) < ($1.0.file ?? "", $1.0.qname) }
+    }
+
+    private func provColor(_ p: String) -> Color {
+        switch EdgeStyleKind.forProvenance(p) {
+        case .solid: return ThemeColor.provLsp
+        case .dotted: return ThemeColor.provHeuristic
+        case .dashed: return ThemeColor.provSyntactic
+        }
+    }
+
+    private var callList: some View {
+        let callers = callerRows, callees = calleeRows
+        let rootName = rootNode?.qname ?? "symbol"
+        let covered = coveredIds.contains(rootId)
+        return SnapshotAwareScroll {
+            VStack(alignment: .leading, spacing: Spacing.md) {
+                // Root header.
+                VStack(alignment: .leading, spacing: Spacing.xxs) {
+                    SectionLabel(blast ? "Blast radius" : "Call chain",
+                                 systemImage: blast ? "shield.lefthalf.filled" : "arrow.triangle.branch")
+                    Text(local(rootName)).font(Typography.title3).foregroundStyle(ThemeColor.textPrimary)
+                    Text(rootName).font(Typography.codeSmall).foregroundStyle(ThemeColor.textTertiary)
+                        .lineLimit(1).truncationMode(.middle)
+                    Text("\(callers.count) callers · \(callees.count) callees\(blast ? (covered ? " · covered by tests" : " · not covered") : "")")
+                        .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
+                }
+                if blast {
+                    Text("Impact: changing \(local(rootName)) can affect its \(callers.count) caller(s). Green = covered by a test, red = uncovered. Tap any to focus there.")
+                        .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !callers.isEmpty {
+                    section(title: blast ? "Callers — impact set" : "Callers (who calls this)",
+                            rows: callers, inbound: true)
+                }
+                if !callees.isEmpty {
+                    section(title: "Callees (what this calls)", rows: callees, inbound: false)
+                }
+                if callers.isEmpty && callees.isEmpty {
+                    Text("No resolved call edges for \(local(rootName)) on this index. On a syntactic-only index a symbol with no bare-name matches shows nothing — LSP resolution fills these in.")
+                        .font(Typography.callout).foregroundStyle(ThemeColor.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, Spacing.sm)
+                }
+            }
+            .padding(Spacing.xl)
+            .frame(maxWidth: 900, alignment: .leading)
+        }
+        .background(ThemeColor.background)
+    }
+
+    private func section(title: String, rows: [(node: SubgraphNode, provenance: String)], inbound: Bool) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.xs) {
+            Text(title).font(Typography.caption).tracking(0.4).foregroundStyle(ThemeColor.textTertiary)
+            Card(padding: 0) {
+                VStack(spacing: 0) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { idx, row in
+                        if idx > 0 { Divider() }
+                        callRow(row.node, provenance: row.provenance, inbound: inbound)
+                    }
+                }
             }
         }
+    }
+
+    private func callRow(_ node: SubgraphNode, provenance: String, inbound: Bool) -> some View {
+        let isSel = selectedQname == node.qname
+        let cov = blast ? coveredIds.contains(node.id) : nil
+        return Button {
+            onSelectMember?(node.qname, node.file)
+            onFocusRoot?(node.qname)
+        } label: {
+            HStack(spacing: Spacing.sm) {
+                Image(systemName: inbound ? "arrow.left" : "arrow.right")
+                    .font(.system(size: 10)).foregroundStyle(ThemeColor.textTertiary).frame(width: 12)
+                // Provenance dot — lsp vs syntactic vs heuristic, so a reader knows
+                // what's resolved vs guessed (the honesty channel).
+                Circle().fill(provColor(provenance)).frame(width: 7, height: 7)
+                    .help("edge: \(provenance)")
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(local(node.qname)).font(Typography.code)
+                        .foregroundStyle(isSel ? ThemeColor.accent : ThemeColor.textPrimary)
+                        .lineLimit(1).truncationMode(.middle)
+                    if let f = node.file, !f.isEmpty {
+                        Text(f).font(Typography.caption2).foregroundStyle(ThemeColor.textTertiary)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                }
+                Spacer(minLength: Spacing.sm)
+                if let cov {
+                    StatusPill(cov ? "covered" : "uncovered", tone: cov ? .success : .danger, showsDot: true)
+                }
+                Image(systemName: "scope").font(.system(size: 10)).foregroundStyle(ThemeColor.textTertiary)
+            }
+            .padding(.horizontal, Spacing.md).padding(.vertical, Spacing.xs)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(isSel ? ThemeColor.surfaceSelected : Color.clear)
+        .help("Focus \(node.qname)")
+    }
+
+    private func local(_ qname: String) -> String {
+        let afterColon = qname.components(separatedBy: "::").last ?? qname
+        return afterColon.components(separatedBy: "\\").last ?? afterColon
     }
 
     // MARK: - bucket list (high fan-in)

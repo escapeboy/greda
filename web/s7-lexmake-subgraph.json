@@ -1,0 +1,3518 @@
+{
+  "edges": [
+    {
+      "dst": 10,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 9
+    },
+    {
+      "dst": 32,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 31
+    },
+    {
+      "dst": 33,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 31
+    },
+    {
+      "dst": 34,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 31
+    },
+    {
+      "dst": 35,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 31
+    },
+    {
+      "dst": 36,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 31
+    },
+    {
+      "dst": 37,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 31
+    },
+    {
+      "dst": 38,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 31
+    },
+    {
+      "dst": 39,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 31
+    },
+    {
+      "dst": 40,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 31
+    },
+    {
+      "dst": 41,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 31
+    },
+    {
+      "dst": 42,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 31
+    },
+    {
+      "dst": 43,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 31
+    },
+    {
+      "dst": 44,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 31
+    },
+    {
+      "dst": 45,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 31
+    },
+    {
+      "dst": 93,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 84
+    },
+    {
+      "dst": 94,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 84
+    },
+    {
+      "dst": 95,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 84
+    },
+    {
+      "dst": 96,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 91
+    },
+    {
+      "dst": 97,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 91
+    },
+    {
+      "dst": 115,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 114
+    },
+    {
+      "dst": 116,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 114
+    },
+    {
+      "dst": 117,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 114
+    },
+    {
+      "dst": 118,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 114
+    },
+    {
+      "dst": 32,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 135
+    },
+    {
+      "dst": 32,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 136
+    },
+    {
+      "dst": 140,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 136
+    },
+    {
+      "dst": 141,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 136
+    },
+    {
+      "dst": 94,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 139
+    },
+    {
+      "dst": 10,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 161
+    },
+    {
+      "dst": 10,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 162
+    },
+    {
+      "dst": 10,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 163
+    },
+    {
+      "dst": 10,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 164
+    },
+    {
+      "dst": 10,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 165
+    },
+    {
+      "dst": 10,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 166
+    },
+    {
+      "dst": 10,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 167
+    },
+    {
+      "dst": 10,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 168
+    },
+    {
+      "dst": 177,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 172
+    },
+    {
+      "dst": 178,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 172
+    },
+    {
+      "dst": 196,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 187
+    },
+    {
+      "dst": 197,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 187
+    },
+    {
+      "dst": 198,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 187
+    },
+    {
+      "dst": 199,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 187
+    },
+    {
+      "dst": 200,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 187
+    },
+    {
+      "dst": 33,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 213
+    },
+    {
+      "dst": 214,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 213
+    },
+    {
+      "dst": 215,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 213
+    },
+    {
+      "dst": 10,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 217
+    },
+    {
+      "dst": 43,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 219
+    },
+    {
+      "dst": 220,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 219
+    },
+    {
+      "dst": 221,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 219
+    },
+    {
+      "dst": 222,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 219
+    },
+    {
+      "dst": 223,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 219
+    },
+    {
+      "dst": 94,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 229
+    },
+    {
+      "dst": 94,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 250
+    },
+    {
+      "dst": 32,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 288
+    },
+    {
+      "dst": 43,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 288
+    },
+    {
+      "dst": 292,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 288
+    },
+    {
+      "dst": 293,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 288
+    },
+    {
+      "dst": 294,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 288
+    },
+    {
+      "dst": 295,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 288
+    },
+    {
+      "dst": 296,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 288
+    },
+    {
+      "dst": 292,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 289
+    },
+    {
+      "dst": 293,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 289
+    },
+    {
+      "dst": 294,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 289
+    },
+    {
+      "dst": 296,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 289
+    },
+    {
+      "dst": 297,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 289
+    },
+    {
+      "dst": 304,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 303
+    },
+    {
+      "dst": 305,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 303
+    },
+    {
+      "dst": 306,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 303
+    },
+    {
+      "dst": 307,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 303
+    },
+    {
+      "dst": 10,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 311
+    },
+    {
+      "dst": 116,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 312
+    },
+    {
+      "dst": 118,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 312
+    },
+    {
+      "dst": 43,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 316
+    },
+    {
+      "dst": 215,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 316
+    },
+    {
+      "dst": 221,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 316
+    },
+    {
+      "dst": 222,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 316
+    },
+    {
+      "dst": 223,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 316
+    },
+    {
+      "dst": 43,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 363
+    },
+    {
+      "dst": 292,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 363
+    },
+    {
+      "dst": 293,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 363
+    },
+    {
+      "dst": 294,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 363
+    },
+    {
+      "dst": 295,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 363
+    },
+    {
+      "dst": 296,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 363
+    },
+    {
+      "dst": 365,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 363
+    },
+    {
+      "dst": 366,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 363
+    },
+    {
+      "dst": 116,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 379
+    },
+    {
+      "dst": 118,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 379
+    },
+    {
+      "dst": 198,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 383
+    },
+    {
+      "dst": 306,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 383
+    },
+    {
+      "dst": 307,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 383
+    },
+    {
+      "dst": 384,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 383
+    },
+    {
+      "dst": 385,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 383
+    },
+    {
+      "dst": 386,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 383
+    },
+    {
+      "dst": 387,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 383
+    },
+    {
+      "dst": 32,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 404
+    },
+    {
+      "dst": 306,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 436
+    },
+    {
+      "dst": 438,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 436
+    },
+    {
+      "dst": 10,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 437
+    },
+    {
+      "dst": 96,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 437
+    },
+    {
+      "dst": 439,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 437
+    },
+    {
+      "dst": 440,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 437
+    },
+    {
+      "dst": 441,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 437
+    },
+    {
+      "dst": 442,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 437
+    },
+    {
+      "dst": 443,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 437
+    },
+    {
+      "dst": 444,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 437
+    },
+    {
+      "dst": 445,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 437
+    },
+    {
+      "dst": 471,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 469
+    },
+    {
+      "dst": 472,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 469
+    },
+    {
+      "dst": 486,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 479
+    },
+    {
+      "dst": 486,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 495
+    },
+    {
+      "dst": 515,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 513
+    },
+    {
+      "dst": 516,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 513
+    },
+    {
+      "dst": 306,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 543
+    },
+    {
+      "dst": 544,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 543
+    },
+    {
+      "dst": 486,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 548
+    },
+    {
+      "dst": 486,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 565
+    },
+    {
+      "dst": 567,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 565
+    },
+    {
+      "dst": 45,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 573
+    },
+    {
+      "dst": 178,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 582
+    },
+    {
+      "dst": 588,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 582
+    },
+    {
+      "dst": 589,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 582
+    },
+    {
+      "dst": 590,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 582
+    },
+    {
+      "dst": 591,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 582
+    },
+    {
+      "dst": 600,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 599
+    },
+    {
+      "dst": 601,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 599
+    },
+    {
+      "dst": 486,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 623
+    },
+    {
+      "dst": 628,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 624
+    },
+    {
+      "dst": 629,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 624
+    },
+    {
+      "dst": 630,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 624
+    },
+    {
+      "dst": 631,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 624
+    },
+    {
+      "dst": 632,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 624
+    },
+    {
+      "dst": 633,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 624
+    },
+    {
+      "dst": 634,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 624
+    },
+    {
+      "dst": 635,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 624
+    },
+    {
+      "dst": 631,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 625
+    },
+    {
+      "dst": 633,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 625
+    },
+    {
+      "dst": 634,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 625
+    },
+    {
+      "dst": 635,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 625
+    },
+    {
+      "dst": 636,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 625
+    },
+    {
+      "dst": 637,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 625
+    },
+    {
+      "dst": 638,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 625
+    },
+    {
+      "dst": 639,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 625
+    },
+    {
+      "dst": 631,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 626
+    },
+    {
+      "dst": 633,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 626
+    },
+    {
+      "dst": 634,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 626
+    },
+    {
+      "dst": 635,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 626
+    },
+    {
+      "dst": 636,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 626
+    },
+    {
+      "dst": 640,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 626
+    },
+    {
+      "dst": 629,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 627
+    },
+    {
+      "dst": 630,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 627
+    },
+    {
+      "dst": 631,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 627
+    },
+    {
+      "dst": 632,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 627
+    },
+    {
+      "dst": 633,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 627
+    },
+    {
+      "dst": 634,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 627
+    },
+    {
+      "dst": 635,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 627
+    },
+    {
+      "dst": 641,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 627
+    },
+    {
+      "dst": 222,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 661
+    },
+    {
+      "dst": 486,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 661
+    },
+    {
+      "dst": 516,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 661
+    },
+    {
+      "dst": 666,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 661
+    },
+    {
+      "dst": 222,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 662
+    },
+    {
+      "dst": 486,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 662
+    },
+    {
+      "dst": 516,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 662
+    },
+    {
+      "dst": 666,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 662
+    },
+    {
+      "dst": 667,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 662
+    },
+    {
+      "dst": 486,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 682
+    },
+    {
+      "dst": 220,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 696
+    },
+    {
+      "dst": 516,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 696
+    },
+    {
+      "dst": 43,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 710
+    },
+    {
+      "dst": 712,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 710
+    },
+    {
+      "dst": 116,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 732
+    },
+    {
+      "dst": 118,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 732
+    },
+    {
+      "dst": 733,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 732
+    },
+    {
+      "dst": 486,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 752
+    },
+    {
+      "dst": 32,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 753
+    },
+    {
+      "dst": 93,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 753
+    },
+    {
+      "dst": 601,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 753
+    },
+    {
+      "dst": 629,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 753
+    },
+    {
+      "dst": 631,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 753
+    },
+    {
+      "dst": 634,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 753
+    },
+    {
+      "dst": 635,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 753
+    },
+    {
+      "dst": 759,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 753
+    },
+    {
+      "dst": 760,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 753
+    },
+    {
+      "dst": 761,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 753
+    },
+    {
+      "dst": 762,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 753
+    },
+    {
+      "dst": 763,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 753
+    },
+    {
+      "dst": 764,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 753
+    },
+    {
+      "dst": 765,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 753
+    },
+    {
+      "dst": 42,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 754
+    },
+    {
+      "dst": 93,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 754
+    },
+    {
+      "dst": 634,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 754
+    },
+    {
+      "dst": 635,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 754
+    },
+    {
+      "dst": 760,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 754
+    },
+    {
+      "dst": 761,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 754
+    },
+    {
+      "dst": 32,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 755
+    },
+    {
+      "dst": 37,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 755
+    },
+    {
+      "dst": 43,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 755
+    },
+    {
+      "dst": 365,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 755
+    },
+    {
+      "dst": 631,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 755
+    },
+    {
+      "dst": 634,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 755
+    },
+    {
+      "dst": 635,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 755
+    },
+    {
+      "dst": 636,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 755
+    },
+    {
+      "dst": 763,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 755
+    },
+    {
+      "dst": 766,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 755
+    },
+    {
+      "dst": 767,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 755
+    },
+    {
+      "dst": 32,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 756
+    },
+    {
+      "dst": 631,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 756
+    },
+    {
+      "dst": 634,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 756
+    },
+    {
+      "dst": 635,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 756
+    },
+    {
+      "dst": 764,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 756
+    },
+    {
+      "dst": 767,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 756
+    },
+    {
+      "dst": 768,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 756
+    },
+    {
+      "dst": 769,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 756
+    },
+    {
+      "dst": 32,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 757
+    },
+    {
+      "dst": 42,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 757
+    },
+    {
+      "dst": 631,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 757
+    },
+    {
+      "dst": 634,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 757
+    },
+    {
+      "dst": 635,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 757
+    },
+    {
+      "dst": 760,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 757
+    },
+    {
+      "dst": 770,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 757
+    },
+    {
+      "dst": 771,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 757
+    },
+    {
+      "dst": 32,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 758
+    },
+    {
+      "dst": 43,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 758
+    },
+    {
+      "dst": 631,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 758
+    },
+    {
+      "dst": 634,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 758
+    },
+    {
+      "dst": 635,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 758
+    },
+    {
+      "dst": 767,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 758
+    },
+    {
+      "dst": 33,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 775
+    },
+    {
+      "dst": 197,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 775
+    },
+    {
+      "dst": 220,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 775
+    },
+    {
+      "dst": 471,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 775
+    },
+    {
+      "dst": 777,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 775
+    },
+    {
+      "dst": 778,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 775
+    },
+    {
+      "dst": 116,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 788
+    },
+    {
+      "dst": 733,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 788
+    },
+    {
+      "dst": 789,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 788
+    },
+    {
+      "dst": 790,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 788
+    },
+    {
+      "dst": 791,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 788
+    },
+    {
+      "dst": 472,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 796
+    },
+    {
+      "dst": 805,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 796
+    },
+    {
+      "dst": 472,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 798
+    },
+    {
+      "dst": 807,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 798
+    },
+    {
+      "dst": 472,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 800
+    },
+    {
+      "dst": 760,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 800
+    },
+    {
+      "dst": 809,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 800
+    },
+    {
+      "dst": 810,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 800
+    },
+    {
+      "dst": 811,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 800
+    },
+    {
+      "dst": 812,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 800
+    },
+    {
+      "dst": 813,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 800
+    },
+    {
+      "dst": 814,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 800
+    },
+    {
+      "dst": 815,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 800
+    },
+    {
+      "dst": 813,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 801
+    },
+    {
+      "dst": 814,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 801
+    },
+    {
+      "dst": 215,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 802
+    },
+    {
+      "dst": 813,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 802
+    },
+    {
+      "dst": 292,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 803
+    },
+    {
+      "dst": 296,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 803
+    },
+    {
+      "dst": 588,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 803
+    },
+    {
+      "dst": 816,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 803
+    },
+    {
+      "dst": 817,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 803
+    },
+    {
+      "dst": 818,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 803
+    },
+    {
+      "dst": 819,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 803
+    },
+    {
+      "dst": 820,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 803
+    },
+    {
+      "dst": 821,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 803
+    },
+    {
+      "dst": 822,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 803
+    },
+    {
+      "dst": 116,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 832
+    },
+    {
+      "dst": 10,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 834
+    },
+    {
+      "dst": 306,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 834
+    },
+    {
+      "dst": 472,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 834
+    },
+    {
+      "dst": 588,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 834
+    },
+    {
+      "dst": 836,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 834
+    },
+    {
+      "dst": 837,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 834
+    },
+    {
+      "dst": 838,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 834
+    },
+    {
+      "dst": 839,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 834
+    },
+    {
+      "dst": 840,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 834
+    },
+    {
+      "dst": 841,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 834
+    },
+    {
+      "dst": 842,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 834
+    },
+    {
+      "dst": 843,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 834
+    },
+    {
+      "dst": 844,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 834
+    },
+    {
+      "dst": 845,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 834
+    },
+    {
+      "dst": 846,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 834
+    },
+    {
+      "dst": 116,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 851
+    },
+    {
+      "dst": 855,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 854
+    },
+    {
+      "dst": 116,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 857
+    },
+    {
+      "dst": 116,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 858
+    },
+    {
+      "dst": 220,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 865
+    },
+    {
+      "dst": 866,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 865
+    },
+    {
+      "dst": 384,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 869
+    },
+    {
+      "dst": 870,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 869
+    },
+    {
+      "dst": 871,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 869
+    },
+    {
+      "dst": 872,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 869
+    },
+    {
+      "dst": 486,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 879
+    },
+    {
+      "dst": 634,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 880
+    },
+    {
+      "dst": 635,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 880
+    },
+    {
+      "dst": 759,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 880
+    },
+    {
+      "dst": 32,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 881
+    },
+    {
+      "dst": 34,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 881
+    },
+    {
+      "dst": 37,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 881
+    },
+    {
+      "dst": 43,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 881
+    },
+    {
+      "dst": 44,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 881
+    },
+    {
+      "dst": 45,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 881
+    },
+    {
+      "dst": 197,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 881
+    },
+    {
+      "dst": 631,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 881
+    },
+    {
+      "dst": 634,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 881
+    },
+    {
+      "dst": 635,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 881
+    },
+    {
+      "dst": 855,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 881
+    },
+    {
+      "dst": 882,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 881
+    },
+    {
+      "dst": 883,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 881
+    },
+    {
+      "dst": 889,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 886
+    },
+    {
+      "dst": 890,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 886
+    },
+    {
+      "dst": 891,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 886
+    },
+    {
+      "dst": 892,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 886
+    },
+    {
+      "dst": 893,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 886
+    },
+    {
+      "dst": 116,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 905
+    },
+    {
+      "dst": 118,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 905
+    },
+    {
+      "dst": 516,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 905
+    },
+    {
+      "dst": 486,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 908
+    },
+    {
+      "dst": 306,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 909
+    },
+    {
+      "dst": 45,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 910
+    },
+    {
+      "dst": 197,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 910
+    },
+    {
+      "dst": 306,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 910
+    },
+    {
+      "dst": 855,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 910
+    },
+    {
+      "dst": 889,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 910
+    },
+    {
+      "dst": 911,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 910
+    },
+    {
+      "dst": 912,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 910
+    },
+    {
+      "dst": 913,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 910
+    },
+    {
+      "dst": 914,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 910
+    },
+    {
+      "dst": 915,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 910
+    },
+    {
+      "dst": 486,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 925
+    },
+    {
+      "dst": 926,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 925
+    },
+    {
+      "dst": 115,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 929
+    },
+    {
+      "dst": 116,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 929
+    },
+    {
+      "dst": 116,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 930
+    },
+    {
+      "dst": 118,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 930
+    },
+    {
+      "dst": 733,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 930
+    },
+    {
+      "dst": 870,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 933
+    },
+    {
+      "dst": 889,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 933
+    },
+    {
+      "dst": 890,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 933
+    },
+    {
+      "dst": 892,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 933
+    },
+    {
+      "dst": 893,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 933
+    },
+    {
+      "dst": 935,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 933
+    },
+    {
+      "dst": 936,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 933
+    },
+    {
+      "dst": 937,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 933
+    },
+    {
+      "dst": 889,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 941
+    },
+    {
+      "dst": 892,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 941
+    },
+    {
+      "dst": 935,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 941
+    },
+    {
+      "dst": 943,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 941
+    },
+    {
+      "dst": 944,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 941
+    },
+    {
+      "dst": 945,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 941
+    },
+    {
+      "dst": 116,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 946
+    },
+    {
+      "dst": 820,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 950
+    },
+    {
+      "dst": 959,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 950
+    },
+    {
+      "dst": 960,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 950
+    },
+    {
+      "dst": 838,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 955
+    },
+    {
+      "dst": 963,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 955
+    },
+    {
+      "dst": 838,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 956
+    },
+    {
+      "dst": 964,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 956
+    },
+    {
+      "dst": 304,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 957
+    },
+    {
+      "dst": 472,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 957
+    },
+    {
+      "dst": 810,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 957
+    },
+    {
+      "dst": 811,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 957
+    },
+    {
+      "dst": 812,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 957
+    },
+    {
+      "dst": 838,
+      "edge_type": "CALLS",
+      "provenance": "syntactic",
+      "src": 957
+    }
+  ],
+  "nodes": [
+    {
+      "file": "src/Exceptions/InvalidLinkException.php",
+      "id": 9,
+      "qname": "Lexicon\\Exceptions\\InvalidLinkException::invalidLink"
+    },
+    {
+      "file": "",
+      "id": 10,
+      "qname": "sprintf"
+    },
+    {
+      "file": "src/Jobs/StoreLexiconHandler.php",
+      "id": 31,
+      "qname": "Lexicon\\Jobs\\StoreLexiconHandler::handle"
+    },
+    {
+      "file": "",
+      "id": 32,
+      "qname": "getId"
+    },
+    {
+      "file": "",
+      "id": 33,
+      "qname": "find"
+    },
+    {
+      "file": "",
+      "id": 34,
+      "qname": "setTitle"
+    },
+    {
+      "file": "",
+      "id": 35,
+      "qname": "getTitle"
+    },
+    {
+      "file": "",
+      "id": 36,
+      "qname": "getAuthorId"
+    },
+    {
+      "file": "",
+      "id": 37,
+      "qname": "setAuthor"
+    },
+    {
+      "file": "",
+      "id": 38,
+      "qname": "setIsPublic"
+    },
+    {
+      "file": "",
+      "id": 39,
+      "qname": "isPublic"
+    },
+    {
+      "file": "",
+      "id": 40,
+      "qname": "getImageId"
+    },
+    {
+      "file": "",
+      "id": 41,
+      "qname": "setImage"
+    },
+    {
+      "file": "",
+      "id": 42,
+      "qname": "getQuestions"
+    },
+    {
+      "file": "",
+      "id": 43,
+      "qname": "get"
+    },
+    {
+      "file": "",
+      "id": 44,
+      "qname": "addQuestion"
+    },
+    {
+      "file": "",
+      "id": 45,
+      "qname": "persist"
+    },
+    {
+      "file": "src/Image.php",
+      "id": 84,
+      "qname": "Lexicon\\Image::toArray"
+    },
+    {
+      "file": "src/Image.php",
+      "id": 91,
+      "qname": "Lexicon\\Image::getLink"
+    },
+    {
+      "file": "",
+      "id": 93,
+      "qname": "array_merge"
+    },
+    {
+      "file": "",
+      "id": 94,
+      "qname": "get_object_vars"
+    },
+    {
+      "file": "",
+      "id": 95,
+      "qname": "getLink"
+    },
+    {
+      "file": "",
+      "id": 96,
+      "qname": "disk"
+    },
+    {
+      "file": "",
+      "id": 97,
+      "qname": "url"
+    },
+    {
+      "file": "config/view.php",
+      "id": 114,
+      "qname": "config/view.php"
+    },
+    {
+      "file": "",
+      "id": 115,
+      "qname": "resource_path"
+    },
+    {
+      "file": "",
+      "id": 116,
+      "qname": "env"
+    },
+    {
+      "file": "",
+      "id": 117,
+      "qname": "realpath"
+    },
+    {
+      "file": "",
+      "id": 118,
+      "qname": "storage_path"
+    },
+    {
+      "file": "src/Lexicon.php",
+      "id": 135,
+      "qname": "Lexicon\\Lexicon::isAuthor"
+    },
+    {
+      "file": "src/Lexicon.php",
+      "id": 136,
+      "qname": "Lexicon\\Lexicon::addQuestion"
+    },
+    {
+      "file": "src/Lexicon.php",
+      "id": 139,
+      "qname": "Lexicon\\Lexicon::toArray"
+    },
+    {
+      "file": "",
+      "id": 140,
+      "qname": "exists"
+    },
+    {
+      "file": "",
+      "id": 141,
+      "qname": "add"
+    },
+    {
+      "file": "src/Exceptions/ItemNotFound.php",
+      "id": 161,
+      "qname": "Lexicon\\Exceptions\\ItemNotFound::forProductId"
+    },
+    {
+      "file": "src/Exceptions/ItemNotFound.php",
+      "id": 162,
+      "qname": "Lexicon\\Exceptions\\ItemNotFound::forHash"
+    },
+    {
+      "file": "src/Exceptions/ItemNotFound.php",
+      "id": 163,
+      "qname": "Lexicon\\Exceptions\\ItemNotFound::forField"
+    },
+    {
+      "file": "src/Exceptions/ItemNotFound.php",
+      "id": 164,
+      "qname": "Lexicon\\Exceptions\\ItemNotFound::forCategoryId"
+    },
+    {
+      "file": "src/Exceptions/ItemNotFound.php",
+      "id": 165,
+      "qname": "Lexicon\\Exceptions\\ItemNotFound::forImageId"
+    },
+    {
+      "file": "src/Exceptions/ItemNotFound.php",
+      "id": 166,
+      "qname": "Lexicon\\Exceptions\\ItemNotFound::forReviewId"
+    },
+    {
+      "file": "src/Exceptions/ItemNotFound.php",
+      "id": 167,
+      "qname": "Lexicon\\Exceptions\\ItemNotFound::forUserId"
+    },
+    {
+      "file": "src/Exceptions/ItemNotFound.php",
+      "id": 168,
+      "qname": "Lexicon\\Exceptions\\ItemNotFound::forFeatureId"
+    },
+    {
+      "file": "src/Support/Json/Lexer.php",
+      "id": 172,
+      "qname": "Lexicon\\Support\\Json\\Lexer::getIterator"
+    },
+    {
+      "file": "",
+      "id": 177,
+      "qname": "strlen"
+    },
+    {
+      "file": "",
+      "id": 178,
+      "qname": "isset"
+    },
+    {
+      "file": "src/Support/Link.php",
+      "id": 187,
+      "qname": "Lexicon\\Support\\Link::getValue"
+    },
+    {
+      "file": "",
+      "id": 196,
+      "qname": "getPipes"
+    },
+    {
+      "file": "",
+      "id": 197,
+      "qname": "app"
+    },
+    {
+      "file": "",
+      "id": 198,
+      "qname": "send"
+    },
+    {
+      "file": "",
+      "id": 199,
+      "qname": "through"
+    },
+    {
+      "file": "",
+      "id": 200,
+      "qname": "then"
+    },
+    {
+      "file": "src/Jobs/DeleteLexiconHandler.php",
+      "id": 213,
+      "qname": "Lexicon\\Jobs\\DeleteLexiconHandler::handle"
+    },
+    {
+      "file": "",
+      "id": 214,
+      "qname": "getLexiconId"
+    },
+    {
+      "file": "",
+      "id": 215,
+      "qname": "delete"
+    },
+    {
+      "file": "src/Exceptions/InvalidEmail.php",
+      "id": 217,
+      "qname": "Lexicon\\Exceptions\\InvalidEmail::forValue"
+    },
+    {
+      "file": "routes/web.php",
+      "id": 219,
+      "qname": "routes/web.php"
+    },
+    {
+      "file": "",
+      "id": 220,
+      "qname": "routes"
+    },
+    {
+      "file": "",
+      "id": 221,
+      "qname": "name"
+    },
+    {
+      "file": "",
+      "id": 222,
+      "qname": "group"
+    },
+    {
+      "file": "",
+      "id": 223,
+      "qname": "post"
+    },
+    {
+      "file": "src/Answer.php",
+      "id": 229,
+      "qname": "Lexicon\\Answer::toArray"
+    },
+    {
+      "file": "src/Question.php",
+      "id": 250,
+      "qname": "Lexicon\\Question::toArray"
+    },
+    {
+      "file": "src/Repositories/DoctrineQuestionsRepository.php",
+      "id": 288,
+      "qname": "Lexicon\\Repositories\\DoctrineQuestionsRepository::searchPaginatedFromRequest"
+    },
+    {
+      "file": "src/Repositories/DoctrineQuestionsRepository.php",
+      "id": 289,
+      "qname": "Lexicon\\Repositories\\DoctrineQuestionsRepository::findByTitle"
+    },
+    {
+      "file": "",
+      "id": 292,
+      "qname": "createQueryBuilder"
+    },
+    {
+      "file": "",
+      "id": 293,
+      "qname": "where"
+    },
+    {
+      "file": "",
+      "id": 294,
+      "qname": "setParameter"
+    },
+    {
+      "file": "",
+      "id": 295,
+      "qname": "paginate"
+    },
+    {
+      "file": "",
+      "id": 296,
+      "qname": "getQuery"
+    },
+    {
+      "file": "",
+      "id": 297,
+      "qname": "getSingleScalarResult"
+    },
+    {
+      "file": "src/Support/Bus/Middleware/DispatchingMiddleware.php",
+      "id": 303,
+      "qname": "Lexicon\\Support\\Bus\\Middleware\\DispatchingMiddleware::handle"
+    },
+    {
+      "file": "",
+      "id": 304,
+      "qname": "get_class"
+    },
+    {
+      "file": "",
+      "id": 305,
+      "qname": "class_exists"
+    },
+    {
+      "file": "",
+      "id": 306,
+      "qname": "make"
+    },
+    {
+      "file": "",
+      "id": 307,
+      "qname": "handle"
+    },
+    {
+      "file": "src/Exceptions/ObjectNotFound.php",
+      "id": 311,
+      "qname": "Lexicon\\Exceptions\\ObjectNotFound::withField"
+    },
+    {
+      "file": "config/logging.php",
+      "id": 312,
+      "qname": "config/logging.php"
+    },
+    {
+      "file": "routes/api.php",
+      "id": 316,
+      "qname": "routes/api.php"
+    },
+    {
+      "file": "src/Repositories/DoctrineLexiconsRepository.php",
+      "id": 363,
+      "qname": "Lexicon\\Repositories\\DoctrineLexiconsRepository::searchPaginatedFromRequest"
+    },
+    {
+      "file": "",
+      "id": 365,
+      "qname": "has"
+    },
+    {
+      "file": "",
+      "id": 366,
+      "qname": "orderBy"
+    },
+    {
+      "file": "config/filesystems.php",
+      "id": 379,
+      "qname": "config/filesystems.php"
+    },
+    {
+      "file": "public/index.php",
+      "id": 383,
+      "qname": "public/index.php"
+    },
+    {
+      "file": "",
+      "id": 384,
+      "qname": "define"
+    },
+    {
+      "file": "",
+      "id": 385,
+      "qname": "microtime"
+    },
+    {
+      "file": "",
+      "id": 386,
+      "qname": "capture"
+    },
+    {
+      "file": "",
+      "id": 387,
+      "qname": "terminate"
+    },
+    {
+      "file": "src/Users/User.php",
+      "id": 404,
+      "qname": "Lexicon\\Users\\User::getKey"
+    },
+    {
+      "file": "src/Support/Images/ImageService.php",
+      "id": 436,
+      "qname": "Lexicon\\Support\\Images\\ImageService::fromSource"
+    },
+    {
+      "file": "src/Support/Images/ImageService.php",
+      "id": 437,
+      "qname": "Lexicon\\Support\\Images\\ImageService::storeImage"
+    },
+    {
+      "file": "",
+      "id": 438,
+      "qname": "pathinfo"
+    },
+    {
+      "file": "",
+      "id": 439,
+      "qname": "uuid"
+    },
+    {
+      "file": "",
+      "id": 440,
+      "qname": "fromSource"
+    },
+    {
+      "file": "",
+      "id": 441,
+      "qname": "put"
+    },
+    {
+      "file": "",
+      "id": 442,
+      "qname": "encode"
+    },
+    {
+      "file": "",
+      "id": 443,
+      "qname": "setDisk"
+    },
+    {
+      "file": "",
+      "id": 444,
+      "qname": "setId"
+    },
+    {
+      "file": "",
+      "id": 445,
+      "qname": "setFilepath"
+    },
+    {
+      "file": "src/Providers/LexiconServiceProvider.php",
+      "id": 469,
+      "qname": "Lexicon\\Providers\\LexiconServiceProvider::register"
+    },
+    {
+      "file": "",
+      "id": 471,
+      "qname": "bind"
+    },
+    {
+      "file": "",
+      "id": 472,
+      "qname": "getClassMetadata"
+    },
+    {
+      "file": "app/Http/Controllers/LexiconsController.php",
+      "id": 479,
+      "qname": "App\\Http\\Controllers\\LexiconsController::__construct"
+    },
+    {
+      "file": "",
+      "id": 486,
+      "qname": "middleware"
+    },
+    {
+      "file": "app/Http/Controllers/HomeController.php",
+      "id": 495,
+      "qname": "App\\Http\\Controllers\\HomeController::__construct"
+    },
+    {
+      "file": "app/Console/Kernel.php",
+      "id": 513,
+      "qname": "App\\Console\\Kernel::commands"
+    },
+    {
+      "file": "",
+      "id": 515,
+      "qname": "load"
+    },
+    {
+      "file": "",
+      "id": 516,
+      "qname": "base_path"
+    },
+    {
+      "file": "tests/CreatesApplication.php",
+      "id": 543,
+      "qname": "Tests\\CreatesApplication::createApplication"
+    },
+    {
+      "file": "",
+      "id": 544,
+      "qname": "bootstrap"
+    },
+    {
+      "file": "app/Http/Controllers/UsersController.php",
+      "id": 548,
+      "qname": "App\\Http\\Controllers\\UsersController::__construct"
+    },
+    {
+      "file": "app/Http/Controllers/Auth/LoginController.php",
+      "id": 565,
+      "qname": "App\\Http\\Controllers\\Auth\\LoginController::__construct"
+    },
+    {
+      "file": "",
+      "id": 567,
+      "qname": "except"
+    },
+    {
+      "file": "src/Support/Doctrine/BaseRepository.php",
+      "id": 573,
+      "qname": "Lexicon\\Support\\Doctrine\\BaseRepository::persist"
+    },
+    {
+      "file": "src/Support/Json/Parser.php",
+      "id": 582,
+      "qname": "Lexicon\\Support\\Json\\Parser::getIterator"
+    },
+    {
+      "file": "",
+      "id": 588,
+      "qname": "count"
+    },
+    {
+      "file": "",
+      "id": 589,
+      "qname": "error"
+    },
+    {
+      "file": "",
+      "id": 590,
+      "qname": "json_decode"
+    },
+    {
+      "file": "",
+      "id": 591,
+      "qname": "json_last_error_msg"
+    },
+    {
+      "file": "app/Http/Middleware/Authenticate.php",
+      "id": 599,
+      "qname": "App\\Http\\Middleware\\Authenticate::redirectTo"
+    },
+    {
+      "file": "",
+      "id": 600,
+      "qname": "expectsJson"
+    },
+    {
+      "file": "",
+      "id": 601,
+      "qname": "route"
+    },
+    {
+      "file": "app/Http/Controllers/Api/UsersController.php",
+      "id": 623,
+      "qname": "App\\Http\\Controllers\\Api\\UsersController::__construct"
+    },
+    {
+      "file": "app/Http/Controllers/Api/UsersController.php",
+      "id": 624,
+      "qname": "App\\Http\\Controllers\\Api\\UsersController::getList"
+    },
+    {
+      "file": "app/Http/Controllers/Api/UsersController.php",
+      "id": 625,
+      "qname": "App\\Http\\Controllers\\Api\\UsersController::addFriend"
+    },
+    {
+      "file": "app/Http/Controllers/Api/UsersController.php",
+      "id": 626,
+      "qname": "App\\Http\\Controllers\\Api\\UsersController::removeFriend"
+    },
+    {
+      "file": "app/Http/Controllers/Api/UsersController.php",
+      "id": 627,
+      "qname": "App\\Http\\Controllers\\Api\\UsersController::getFriends"
+    },
+    {
+      "file": "",
+      "id": 628,
+      "qname": "paginateAll"
+    },
+    {
+      "file": "",
+      "id": 629,
+      "qname": "getCollection"
+    },
+    {
+      "file": "",
+      "id": 630,
+      "qname": "transform"
+    },
+    {
+      "file": "",
+      "id": 631,
+      "qname": "user"
+    },
+    {
+      "file": "",
+      "id": 632,
+      "qname": "hasSentFriendRequestTo"
+    },
+    {
+      "file": "",
+      "id": 633,
+      "qname": "isFriendWith"
+    },
+    {
+      "file": "",
+      "id": 634,
+      "qname": "response"
+    },
+    {
+      "file": "",
+      "id": 635,
+      "qname": "json"
+    },
+    {
+      "file": "",
+      "id": 636,
+      "qname": "getName"
+    },
+    {
+      "file": "",
+      "id": 637,
+      "qname": "hasFriendRequestFrom"
+    },
+    {
+      "file": "",
+      "id": 638,
+      "qname": "acceptFriendRequest"
+    },
+    {
+      "file": "",
+      "id": 639,
+      "qname": "befriend"
+    },
+    {
+      "file": "",
+      "id": 640,
+      "qname": "unfriend"
+    },
+    {
+      "file": "",
+      "id": 641,
+      "qname": "getFriends"
+    },
+    {
+      "file": "app/Providers/RouteServiceProvider.php",
+      "id": 661,
+      "qname": "App\\Providers\\RouteServiceProvider::mapWebRoutes"
+    },
+    {
+      "file": "app/Providers/RouteServiceProvider.php",
+      "id": 662,
+      "qname": "App\\Providers\\RouteServiceProvider::mapApiRoutes"
+    },
+    {
+      "file": "",
+      "id": 666,
+      "qname": "namespace"
+    },
+    {
+      "file": "",
+      "id": 667,
+      "qname": "prefix"
+    },
+    {
+      "file": "app/Http/Controllers/Auth/ConfirmPasswordController.php",
+      "id": 682,
+      "qname": "App\\Http\\Controllers\\Auth\\ConfirmPasswordController::__construct"
+    },
+    {
+      "file": "app/Providers/BroadcastServiceProvider.php",
+      "id": 696,
+      "qname": "App\\Providers\\BroadcastServiceProvider::boot"
+    },
+    {
+      "file": "tests/Feature/ExampleTest.php",
+      "id": 710,
+      "qname": "Tests\\Feature\\ExampleTest::testBasicTest"
+    },
+    {
+      "file": "",
+      "id": 712,
+      "qname": "assertStatus"
+    },
+    {
+      "file": "config/session.php",
+      "id": 732,
+      "qname": "config/session.php"
+    },
+    {
+      "file": "",
+      "id": 733,
+      "qname": "slug"
+    },
+    {
+      "file": "app/Http/Controllers/Api/LexiconsController.php",
+      "id": 752,
+      "qname": "App\\Http\\Controllers\\Api\\LexiconsController::__construct"
+    },
+    {
+      "file": "app/Http/Controllers/Api/LexiconsController.php",
+      "id": 753,
+      "qname": "App\\Http\\Controllers\\Api\\LexiconsController::getList"
+    },
+    {
+      "file": "app/Http/Controllers/Api/LexiconsController.php",
+      "id": 754,
+      "qname": "App\\Http\\Controllers\\Api\\LexiconsController::getItem"
+    },
+    {
+      "file": "app/Http/Controllers/Api/LexiconsController.php",
+      "id": 755,
+      "qname": "App\\Http\\Controllers\\Api\\LexiconsController::post"
+    },
+    {
+      "file": "app/Http/Controllers/Api/LexiconsController.php",
+      "id": 756,
+      "qname": "App\\Http\\Controllers\\Api\\LexiconsController::delete"
+    },
+    {
+      "file": "app/Http/Controllers/Api/LexiconsController.php",
+      "id": 757,
+      "qname": "App\\Http\\Controllers\\Api\\LexiconsController::getQuestions"
+    },
+    {
+      "file": "app/Http/Controllers/Api/LexiconsController.php",
+      "id": 758,
+      "qname": "App\\Http\\Controllers\\Api\\LexiconsController::postAnswer"
+    },
+    {
+      "file": "",
+      "id": 759,
+      "qname": "searchPaginatedFromRequest"
+    },
+    {
+      "file": "",
+      "id": 760,
+      "qname": "map"
+    },
+    {
+      "file": "",
+      "id": 761,
+      "qname": "toArray"
+    },
+    {
+      "file": "",
+      "id": 762,
+      "qname": "getAnswers"
+    },
+    {
+      "file": "",
+      "id": 763,
+      "qname": "getAuthor"
+    },
+    {
+      "file": "",
+      "id": 764,
+      "qname": "isAuthor"
+    },
+    {
+      "file": "",
+      "id": 765,
+      "qname": "setCollection"
+    },
+    {
+      "file": "",
+      "id": 766,
+      "qname": "storeImage"
+    },
+    {
+      "file": "",
+      "id": 767,
+      "qname": "dispatch_now"
+    },
+    {
+      "file": "",
+      "id": 768,
+      "qname": "getMessage"
+    },
+    {
+      "file": "",
+      "id": 769,
+      "qname": "getCode"
+    },
+    {
+      "file": "",
+      "id": 770,
+      "qname": "findOneBy"
+    },
+    {
+      "file": "",
+      "id": 771,
+      "qname": "setAnswer"
+    },
+    {
+      "file": "app/Providers/AppServiceProvider.php",
+      "id": 775,
+      "qname": "App\\Providers\\AppServiceProvider::register"
+    },
+    {
+      "file": "",
+      "id": 777,
+      "qname": "addGlobalIgnoredName"
+    },
+    {
+      "file": "",
+      "id": 778,
+      "qname": "ignoreMigrations"
+    },
+    {
+      "file": "config/database.php",
+      "id": 788,
+      "qname": "config/database.php"
+    },
+    {
+      "file": "",
+      "id": 789,
+      "qname": "database_path"
+    },
+    {
+      "file": "",
+      "id": 790,
+      "qname": "extension_loaded"
+    },
+    {
+      "file": "",
+      "id": 791,
+      "qname": "array_filter"
+    },
+    {
+      "file": "src/Support/Doctrine/Scout/SearchableRepository.php",
+      "id": 796,
+      "qname": "Lexicon\\Support\\Doctrine\\Scout\\SearchableRepository::searchableAs"
+    },
+    {
+      "file": "src/Support/Doctrine/Scout/SearchableRepository.php",
+      "id": 798,
+      "qname": "Lexicon\\Support\\Doctrine\\Scout\\SearchableRepository::getKeyName"
+    },
+    {
+      "file": "src/Support/Doctrine/Scout/SearchableRepository.php",
+      "id": 800,
+      "qname": "Lexicon\\Support\\Doctrine\\Scout\\SearchableRepository::makeAllSearchable"
+    },
+    {
+      "file": "src/Support/Doctrine/Scout/SearchableRepository.php",
+      "id": 801,
+      "qname": "Lexicon\\Support\\Doctrine\\Scout\\SearchableRepository::makeEntitiesSearchable"
+    },
+    {
+      "file": "src/Support/Doctrine/Scout/SearchableRepository.php",
+      "id": 802,
+      "qname": "Lexicon\\Support\\Doctrine\\Scout\\SearchableRepository::removeSearchableEntities"
+    },
+    {
+      "file": "src/Support/Doctrine/Scout/SearchableRepository.php",
+      "id": 803,
+      "qname": "Lexicon\\Support\\Doctrine\\Scout\\SearchableRepository::chunk"
+    },
+    {
+      "file": "",
+      "id": 805,
+      "qname": "getTableName"
+    },
+    {
+      "file": "",
+      "id": 807,
+      "qname": "getIdentifierFieldNames"
+    },
+    {
+      "file": "",
+      "id": 809,
+      "qname": "chunk"
+    },
+    {
+      "file": "",
+      "id": 810,
+      "qname": "setSearchableAs"
+    },
+    {
+      "file": "",
+      "id": 811,
+      "qname": "searchableAs"
+    },
+    {
+      "file": "",
+      "id": 812,
+      "qname": "setClassMetaData"
+    },
+    {
+      "file": "",
+      "id": 813,
+      "qname": "searchableUsing"
+    },
+    {
+      "file": "",
+      "id": 814,
+      "qname": "update"
+    },
+    {
+      "file": "",
+      "id": 815,
+      "qname": "event"
+    },
+    {
+      "file": "",
+      "id": 816,
+      "qname": "setMaxResults"
+    },
+    {
+      "file": "",
+      "id": 817,
+      "qname": "getResult"
+    },
+    {
+      "file": "",
+      "id": 818,
+      "qname": "call_user_func"
+    },
+    {
+      "file": "",
+      "id": 819,
+      "qname": "collect"
+    },
+    {
+      "file": "",
+      "id": 820,
+      "qname": "getEntityManager"
+    },
+    {
+      "file": "",
+      "id": 821,
+      "qname": "clear"
+    },
+    {
+      "file": "",
+      "id": 822,
+      "qname": "setFirstResult"
+    },
+    {
+      "file": "config/broadcasting.php",
+      "id": 832,
+      "qname": "config/broadcasting.php"
+    },
+    {
+      "file": "src/Support/Doctrine/Scout/Console/ImportCommand.php",
+      "id": 834,
+      "qname": "Lexicon\\Support\\Doctrine\\Scout\\Console\\ImportCommand::handle"
+    },
+    {
+      "file": "",
+      "id": 836,
+      "qname": "argument"
+    },
+    {
+      "file": "",
+      "id": 837,
+      "qname": "getManagerForClass"
+    },
+    {
+      "file": "",
+      "id": 838,
+      "qname": "getRepository"
+    },
+    {
+      "file": "",
+      "id": 839,
+      "qname": "getLaravel"
+    },
+    {
+      "file": "",
+      "id": 840,
+      "qname": "listen"
+    },
+    {
+      "file": "",
+      "id": 841,
+      "qname": "line"
+    },
+    {
+      "file": "",
+      "id": 842,
+      "qname": "last"
+    },
+    {
+      "file": "",
+      "id": 843,
+      "qname": "getKey"
+    },
+    {
+      "file": "",
+      "id": 844,
+      "qname": "makeAllSearchable"
+    },
+    {
+      "file": "",
+      "id": 845,
+      "qname": "forget"
+    },
+    {
+      "file": "",
+      "id": 846,
+      "qname": "info"
+    },
+    {
+      "file": "config/app.php",
+      "id": 851,
+      "qname": "config/app.php"
+    },
+    {
+      "file": "src/Support/Doctrine/Middleware/FlushingMiddleware.php",
+      "id": 854,
+      "qname": "Lexicon\\Support\\Doctrine\\Middleware\\FlushingMiddleware::handle"
+    },
+    {
+      "file": "",
+      "id": 855,
+      "qname": "flush"
+    },
+    {
+      "file": "config/queue.php",
+      "id": 857,
+      "qname": "config/queue.php"
+    },
+    {
+      "file": "config/hashing.php",
+      "id": 858,
+      "qname": "config/hashing.php"
+    },
+    {
+      "file": "app/Providers/AuthServiceProvider.php",
+      "id": 865,
+      "qname": "App\\Providers\\AuthServiceProvider::boot"
+    },
+    {
+      "file": "",
+      "id": 866,
+      "qname": "registerPolicies"
+    },
+    {
+      "file": "database/factories/UserFactory.php",
+      "id": 869,
+      "qname": "database/factories/UserFactory.php"
+    },
+    {
+      "file": "",
+      "id": 870,
+      "qname": "unique"
+    },
+    {
+      "file": "",
+      "id": 871,
+      "qname": "now"
+    },
+    {
+      "file": "",
+      "id": 872,
+      "qname": "random"
+    },
+    {
+      "file": "app/Http/Controllers/Api/QuestionsController.php",
+      "id": 879,
+      "qname": "App\\Http\\Controllers\\Api\\QuestionsController::__construct"
+    },
+    {
+      "file": "app/Http/Controllers/Api/QuestionsController.php",
+      "id": 880,
+      "qname": "App\\Http\\Controllers\\Api\\QuestionsController::index"
+    },
+    {
+      "file": "app/Http/Controllers/Api/QuestionsController.php",
+      "id": 881,
+      "qname": "App\\Http\\Controllers\\Api\\QuestionsController::postQuestion"
+    },
+    {
+      "file": "",
+      "id": 882,
+      "qname": "is_string"
+    },
+    {
+      "file": "",
+      "id": 883,
+      "qname": "findByTitle"
+    },
+    {
+      "file": "database/migrations/2014_10_12_100000_create_password_resets_table.php",
+      "id": 886,
+      "qname": "CreatePasswordResetsTable::up"
+    },
+    {
+      "file": "",
+      "id": 889,
+      "qname": "create"
+    },
+    {
+      "file": "",
+      "id": 890,
+      "qname": "string"
+    },
+    {
+      "file": "",
+      "id": 891,
+      "qname": "index"
+    },
+    {
+      "file": "",
+      "id": 892,
+      "qname": "timestamp"
+    },
+    {
+      "file": "",
+      "id": 893,
+      "qname": "nullable"
+    },
+    {
+      "file": "config/doctrine.php",
+      "id": 905,
+      "qname": "config/doctrine.php"
+    },
+    {
+      "file": "app/Http/Controllers/Auth/RegisterController.php",
+      "id": 908,
+      "qname": "App\\Http\\Controllers\\Auth\\RegisterController::__construct"
+    },
+    {
+      "file": "app/Http/Controllers/Auth/RegisterController.php",
+      "id": 909,
+      "qname": "App\\Http\\Controllers\\Auth\\RegisterController::validator"
+    },
+    {
+      "file": "app/Http/Controllers/Auth/RegisterController.php",
+      "id": 910,
+      "qname": "App\\Http\\Controllers\\Auth\\RegisterController::create"
+    },
+    {
+      "file": "",
+      "id": 911,
+      "qname": "setName"
+    },
+    {
+      "file": "",
+      "id": 912,
+      "qname": "setEmail"
+    },
+    {
+      "file": "",
+      "id": 913,
+      "qname": "setPassword"
+    },
+    {
+      "file": "",
+      "id": 914,
+      "qname": "setBirthday"
+    },
+    {
+      "file": "",
+      "id": 915,
+      "qname": "createFromMutable"
+    },
+    {
+      "file": "app/Http/Controllers/Auth/VerificationController.php",
+      "id": 925,
+      "qname": "App\\Http\\Controllers\\Auth\\VerificationController::__construct"
+    },
+    {
+      "file": "",
+      "id": 926,
+      "qname": "only"
+    },
+    {
+      "file": "config/mail.php",
+      "id": 929,
+      "qname": "config/mail.php"
+    },
+    {
+      "file": "config/cache.php",
+      "id": 930,
+      "qname": "config/cache.php"
+    },
+    {
+      "file": "database/migrations/2014_10_12_000000_create_users_table.php",
+      "id": 933,
+      "qname": "CreateUsersTable::up"
+    },
+    {
+      "file": "",
+      "id": 935,
+      "qname": "bigIncrements"
+    },
+    {
+      "file": "",
+      "id": 936,
+      "qname": "rememberToken"
+    },
+    {
+      "file": "",
+      "id": 937,
+      "qname": "timestamps"
+    },
+    {
+      "file": "database/migrations/2019_08_19_000000_create_failed_jobs_table.php",
+      "id": 941,
+      "qname": "CreateFailedJobsTable::up"
+    },
+    {
+      "file": "",
+      "id": 943,
+      "qname": "text"
+    },
+    {
+      "file": "",
+      "id": 944,
+      "qname": "longText"
+    },
+    {
+      "file": "",
+      "id": 945,
+      "qname": "useCurrent"
+    },
+    {
+      "file": "config/services.php",
+      "id": 946,
+      "qname": "config/services.php"
+    },
+    {
+      "file": "src/Support/Doctrine/Scout/Subscribers/SearchableSubscriber.php",
+      "id": 950,
+      "qname": "Lexicon\\Support\\Doctrine\\Scout\\Subscribers\\SearchableSubscriber::postFlush"
+    },
+    {
+      "file": "src/Support/Doctrine/Scout/Subscribers/SearchableSubscriber.php",
+      "id": 955,
+      "qname": "Lexicon\\Support\\Doctrine\\Scout\\Subscribers\\SearchableSubscriber::indexEntity"
+    },
+    {
+      "file": "src/Support/Doctrine/Scout/Subscribers/SearchableSubscriber.php",
+      "id": 956,
+      "qname": "Lexicon\\Support\\Doctrine\\Scout\\Subscribers\\SearchableSubscriber::removeEntity"
+    },
+    {
+      "file": "src/Support/Doctrine/Scout/Subscribers/SearchableSubscriber.php",
+      "id": 957,
+      "qname": "Lexicon\\Support\\Doctrine\\Scout\\Subscribers\\SearchableSubscriber::getRepository"
+    },
+    {
+      "file": "",
+      "id": 959,
+      "qname": "indexEntity"
+    },
+    {
+      "file": "",
+      "id": 960,
+      "qname": "removeEntity"
+    },
+    {
+      "file": "",
+      "id": 963,
+      "qname": "makeEntitiesSearchable"
+    },
+    {
+      "file": "",
+      "id": 964,
+      "qname": "removeSearchableEntities"
+    }
+  ],
+  "root": "make",
+  "root_id": 306
+}

@@ -48,6 +48,22 @@ use crate::parse::{Extractor, Language, QueryExtractor};
 /// Directory names never descended into during discovery.
 const SKIP_DIRS: &[&str] = &[".git", "node_modules", "vendor", "target", ".greda"];
 
+/// Path suffixes (last two components) never descended into — framework-generated
+/// / compiled artefacts that are not source. Indexing them pollutes the graph
+/// with garbage nodes (e.g. `storage/framework/views/<hash>.php` compiled Blade
+/// showing up as "callers" of `make`). Matched on the directory's path tail, so a
+/// legitimately-named `storage/` or `bootstrap/` source dir is unaffected.
+const SKIP_PATH_SUFFIXES: &[&str] = &[
+    "storage/framework",
+    "storage/logs",
+    "storage/debugbar",
+    "storage/clockwork",
+    "bootstrap/cache",
+    "public/build",
+    "public/hot",
+    ".phpunit.cache",
+];
+
 // --- Per-file working-set budget (index.rs term 2), derived from the S1 cap ---
 //
 // Peak RSS ≤ 500 MB (build-plan S1). Reserve the fixed baseline and the graph
@@ -351,6 +367,10 @@ fn discover(root: &Path) -> Vec<PathBuf> {
             let name = name.to_string_lossy();
             if ft.is_dir() {
                 if name.starts_with('.') || SKIP_DIRS.contains(&name.as_ref()) {
+                    continue;
+                }
+                let tail = path.to_string_lossy();
+                if SKIP_PATH_SUFFIXES.iter().any(|s| tail.ends_with(s)) {
                     continue;
                 }
                 stack.push(path);
