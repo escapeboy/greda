@@ -1,9 +1,11 @@
-//! Ground-truth datasets: the labelled call-site set (S4) and the
-//! natural-language query set (S5), plus their JSONL parsers.
+//! Ground-truth datasets: the labelled call-site set (S4), plus the JSONL
+//! parser they share. The S5 retrieval oracle
+//! (`bench/oracle/ndcg-set-final.jsonl`) is scored by the Python referee harness
+//! (`run_ndcg.py`), not here — see `docs/blockers/s5.md`.
 //!
-//! Both files are committed to the repo (`bench/php-callsites.jsonl`,
-//! `bench/queries.jsonl`) so anyone can re-run the gate. Lines beginning with
-//! `#` are comments (used for the provenance header); blank lines are skipped.
+//! The call-site file is committed to the repo (`bench/php-callsites.jsonl`) so
+//! anyone can re-run the gate. Lines beginning with `#` are comments (used for
+//! the provenance header); blank lines are skipped.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -73,9 +75,6 @@ impl Stratum {
 /// The full target count of the labelled set: 200 (benchmark-corpus.md §1).
 pub const CALLSITE_TARGET_TOTAL: u32 = 200;
 
-/// The target count of the nDCG query set: 200 (benchmark-corpus.md §2).
-pub const QUERY_TARGET_TOTAL: u32 = 200;
-
 /// One hand-labelled call site. The label is derived from the INDEPENDENT
 /// runtime oracle (`bench/oracle/php-collapsed-calls.jsonl`): a call the trace
 /// actually executed at this `(file,line)`. `expected_decl_symbol` is the
@@ -115,18 +114,11 @@ pub struct CallSite {
     pub corpus: String,
 }
 
-/// One natural-language retrieval query with its labelled relevant symbols.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Query {
-    /// Stable id for cross-referencing results.
-    pub id: String,
-    /// The query as an agent would phrase it (benchmark-corpus.md §2).
-    pub query: String,
-    /// 1–5 qualified names that are relevant answers.
-    pub relevant: Vec<String>,
-    /// Corpus the relevant symbols live in.
-    pub corpus: String,
-}
+// The S5 retrieval query set is the temporally-honest, stratified 252-query
+// oracle at `bench/oracle/ndcg-set-final.jsonl`, scored by the Python referee
+// harness (`run_ndcg.py`). The old 4-field `Query` stub type and the 30-query
+// `bench/queries.jsonl` it parsed were retired by the Option-C ruling
+// (2026-07-17); see `docs/blockers/s5.md`.
 
 /// Parse a JSONL file of `T`, ignoring blank lines and `#` comment lines.
 /// Returns a hard error identifying the first malformed line — the referee's
@@ -185,18 +177,10 @@ mod tests {
     }
 
     #[test]
-    fn parses_queries() {
-        let text = "{\"id\":\"q1\",\"query\":\"where is the order total recalculated\",\"relevant\":[\"App\\\\OrderService::recalculate\"],\"corpus\":\"firefly-iii\"}";
-        let qs: Vec<Query> = parse_jsonl_str(text).unwrap();
-        assert_eq!(qs.len(), 1);
-        assert_eq!(qs[0].relevant.len(), 1);
-    }
-
-    #[test]
     fn malformed_line_is_a_hard_error_with_line_number() {
-        let good = "{\"id\":\"q1\",\"query\":\"x\",\"relevant\":[\"A::x\"],\"corpus\":\"c\"}";
+        let good = "{\"file\":\"src/Cache.php\",\"line\":10,\"col\":5,\"symbol\":\"Cache::get\",\"expected_decl_file\":\"src/Store.php\",\"expected_decl_symbol\":\"Store::get\",\"stratum\":\"facade\",\"corpus\":\"laravel/framework\"}";
         let text = format!("{good}\nnot json at all");
-        let err = parse_jsonl_str::<Query>(&text).unwrap_err().to_string();
+        let err = parse_jsonl_str::<CallSite>(&text).unwrap_err().to_string();
         assert!(err.contains("line 2"), "error was: {err}");
     }
 

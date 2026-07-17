@@ -7,9 +7,9 @@
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 
-use crate::dataset::{CallSite, Query, Stratum};
+use crate::dataset::{CallSite, Stratum};
 use crate::metrics;
-use crate::results::{Ablation, AblationRun, CallSiteRun, RetrievalRun};
+use crate::results::CallSiteRun;
 
 /// Precision/recall/F1 for one stratum (or the overall roll-up).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -246,93 +246,17 @@ pub fn coverage_report(labels: &[CallSite], run: &CallSiteRun) -> BTreeMap<Strat
     out
 }
 
-/// Mean nDCG@10 of an engine's rankings against the labelled query set.
-/// Binary relevance: a ranked result gains `1.0` iff it is in the query's
-/// relevant set.
-pub fn score_retrieval(queries: &[Query], run: &RetrievalRun) -> f64 {
-    let ranked: HashMap<&str, &Vec<String>> = run
-        .results
-        .iter()
-        .map(|r| (r.id.as_str(), &r.ranked))
-        .collect();
-
-    if queries.is_empty() {
-        return 0.0;
-    }
-    let mut sum = 0.0;
-    for q in queries {
-        let gains: Vec<f64> = ranked
-            .get(q.id.as_str())
-            .map(|r| {
-                r.iter()
-                    .map(|qn| if q.relevant.contains(qn) { 1.0 } else { 0.0 })
-                    .collect()
-            })
-            .unwrap_or_default();
-        sum += metrics::ndcg_at_k(&gains, 10);
-    }
-    sum / queries.len() as f64
-}
-
-/// Mean nDCG@10 over a per-query set of ranked qname lists (binary relevance).
-fn mean_ndcg(queries: &[Query], ranked_by_id: &HashMap<&str, Vec<String>>) -> f64 {
-    if queries.is_empty() {
-        return 0.0;
-    }
-    let mut sum = 0.0;
-    for q in queries {
-        let gains: Vec<f64> = ranked_by_id
-            .get(q.id.as_str())
-            .map(|r| {
-                r.iter()
-                    .map(|qn| if q.relevant.contains(qn) { 1.0 } else { 0.0 })
-                    .collect()
-            })
-            .unwrap_or_default();
-        sum += metrics::ndcg_at_k(&gains, 10);
-    }
-    sum / queries.len() as f64
-}
-
-/// The 3-signal ablation (ADR-0005). The referee fuses the raw signal rankings
-/// with RRF and computes nDCG@10 for the full fusion and for each leave-one-out
-/// configuration — the lane submits rankings, never a self-computed contribution.
-pub fn score_ablation(queries: &[Query], run: &AblationRun) -> Ablation {
-    // Fuse the chosen signals per query, then mean-nDCG the fused ordering.
-    let fuse = |include_vec: bool, include_bm25: bool, include_graph: bool| -> f64 {
-        let mut ranked_by_id: HashMap<&str, Vec<String>> = HashMap::new();
-        for s in &run.results {
-            let mut lists: Vec<Vec<String>> = Vec::new();
-            if include_vec {
-                lists.push(s.vector.clone());
-            }
-            if include_bm25 {
-                lists.push(s.bm25.clone());
-            }
-            if include_graph {
-                lists.push(s.graph.clone());
-            }
-            let fused: Vec<String> = metrics::rrf_fuse(&lists, metrics::RRF_K)
-                .into_iter()
-                .map(|(qn, _)| qn)
-                .collect();
-            ranked_by_id.insert(s.id.as_str(), fused);
-        }
-        mean_ndcg(queries, &ranked_by_id)
-    };
-
-    Ablation {
-        full: fuse(true, true, true),
-        minus_vector: fuse(false, true, true),
-        minus_bm25: fuse(true, false, true),
-        minus_graph: fuse(true, true, false),
-    }
-}
+// S5 retrieval/ablation scoring lives in the Python referee harness
+// (`bench/oracle/tools/run_ndcg.py`) as of the Option-C ruling (2026-07-17): it
+// scores nDCG@10 over the 252-query oracle and writes `bench/results/s5-greda.json`.
+// The Rust `score_retrieval`/`score_ablation` scorers and the 30-query stub they
+// consumed were retired with that swap (see `docs/blockers/s5.md`); the coded gate
+// now reads the harness's aggregate. No Rust nDCG/RRF scorer remains.
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::results::{CallSitePrediction, RetrievalResult, SignalRankings};
+    use crate::results::CallSitePrediction;
 
     fn label(stratum: Stratum, line: u32, expected: &str) -> CallSite {
         CallSite {
@@ -490,63 +414,5 @@ mod tests {
         assert!((s.precision - 1.0).abs() < 1e-9);
         assert!((s.recall - 1.0).abs() < 1e-9);
         assert!((s.f1 - 1.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn retrieval_perfect_ranking_scores_one() {
-        let queries = vec![Query {
-            id: "q1".into(),
-            query: "x".into(),
-            relevant: vec!["A::x".into()],
-            corpus: "c".into(),
-        }];
-        let run = RetrievalRun {
-            engine: "greda".into(),
-            results: vec![RetrievalResult {
-                id: "q1".into(),
-                ranked: vec!["A::x".into(), "B::y".into()],
-            }],
-        };
-        assert!((score_retrieval(&queries, &run) - 1.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn ablation_credits_the_signal_that_finds_the_answer() {
-        let queries = vec![Query {
-            id: "q1".into(),
-            query: "x".into(),
-            relevant: vec!["HIT".into()],
-            corpus: "c".into(),
-        }];
-        // Only the vector signal ranks the relevant answer first; bm25/graph miss.
-        let run = AblationRun {
-            engine: "greda".into(),
-            results: vec![SignalRankings {
-                id: "q1".into(),
-                vector: vec!["HIT".into(), "x".into()],
-                bm25: vec!["a".into(), "b".into()],
-                graph: vec!["c".into(), "d".into()],
-            }],
-        };
-        let a = score_ablation(&queries, &run);
-        let (v, b, g) = a.contributions();
-        // Dropping vector should cost the most nDCG; dropping bm25/graph costs less.
-        assert!(v > b, "vector contribution {v} should exceed bm25 {b}");
-        assert!(v > g, "vector contribution {v} should exceed graph {g}");
-    }
-
-    #[test]
-    fn retrieval_missing_query_scores_zero() {
-        let queries = vec![Query {
-            id: "q1".into(),
-            query: "x".into(),
-            relevant: vec!["A::x".into()],
-            corpus: "c".into(),
-        }];
-        let run = RetrievalRun {
-            engine: "greda".into(),
-            results: vec![],
-        };
-        assert_eq!(score_retrieval(&queries, &run), 0.0);
     }
 }

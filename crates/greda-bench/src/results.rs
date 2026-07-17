@@ -150,80 +150,46 @@ pub struct CallSiteRun {
     pub predictions: Vec<CallSitePrediction>,
 }
 
-/// S5 — one query's ranked result list (top-k qualified names).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RetrievalResult {
-    pub id: String,
-    /// Ranked qnames, best first.
-    pub ranked: Vec<String>,
+/// S5 — the scored nDCG@10 aggregate written by the referee harness
+/// (`bench/oracle/tools/run_ndcg.py`) over the temporally-honest, stratified
+/// 252-query oracle (`bench/oracle/ndcg-set-final.jsonl`). Option-C ruling
+/// (2026-07-17): the coded gate reads this authoritative aggregate, not a
+/// self-scored Rust artefact — the Python harness IS the referee (it drives
+/// `greda search` as an external process and never imports greda-core, so the
+/// system under test cannot produce its own ground truth). `modes` maps each
+/// retrieval mode (`rrf`/`bm25`/`vector`) to `"<corpus_type>|<difficulty>"`
+/// stratum → mean nDCG@10. See `docs/blockers/s5.md`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NdcgAggregate {
+    /// Number of queries scored (must equal the oracle line count).
+    pub n: u64,
+    /// mode → stratum-key → mean nDCG@10. Stratum keys: `"all|all"`,
+    /// `"laravel-app|semantic"`, `"laravel-app|lexical"`, `"framework|semantic"`,
+    /// `"framework|lexical"`, etc.
+    pub modes: std::collections::HashMap<String, std::collections::HashMap<String, f64>>,
 }
 
-/// S5 — an engine's rankings over the query set.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RetrievalRun {
-    pub engine: String,
-    pub results: Vec<RetrievalResult>,
-}
-
-/// S5 — one query's three raw signal rankings (ADR-0005: vector, BM25, graph
-/// proximity). The referee fuses these with RRF and computes the ablation
-/// itself, so a lane cannot self-certify a signal's contribution.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SignalRankings {
-    pub id: String,
-    /// Ranked qnames from the vector (embedding) signal, best first.
-    pub vector: Vec<String>,
-    /// Ranked qnames from the BM25 lexical signal.
-    pub bm25: Vec<String>,
-    /// Ranked qnames from the graph-proximity signal.
-    pub graph: Vec<String>,
-}
-
-/// S5 — an engine's per-query signal rankings over the query set.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AblationRun {
-    pub engine: String,
-    pub results: Vec<SignalRankings>,
-}
-
-/// S5 — the 3-signal ablation (ADR-0005), mean nDCG@10 for each configuration.
-/// Computed by the referee from an [`AblationRun`].
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct Ablation {
-    /// All three signals fused (vector + BM25 + graph proximity).
-    pub full: f64,
-    pub minus_vector: f64,
-    pub minus_bm25: f64,
-    pub minus_graph: f64,
-}
-
-impl Ablation {
-    /// nDCG@10 contribution of each signal = full − (full without that signal).
-    /// Order: (vector, bm25, graph).
-    pub fn contributions(&self) -> (f64, f64, f64) {
-        (
-            self.full - self.minus_vector,
-            self.full - self.minus_bm25,
-            self.full - self.minus_graph,
-        )
+impl NdcgAggregate {
+    /// Mean nDCG@10 for one mode on one stratum, or `None` if unmeasured.
+    pub fn score(&self, mode: &str, stratum: &str) -> Option<f64> {
+        self.modes.get(mode)?.get(stratum).copied()
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ablation_contributions_are_deltas_from_full() {
-        let a = Ablation {
-            full: 0.80,
-            minus_vector: 0.60,
-            minus_bm25: 0.79,
-            minus_graph: 0.72,
-        };
-        let (v, b, g) = a.contributions();
-        assert!((v - 0.20).abs() < 1e-9);
-        assert!((b - 0.01).abs() < 1e-9);
-        assert!((g - 0.08).abs() < 1e-9);
-    }
+/// S5 — the upstream lexical-only capability box-check (ADR-0010 framing;
+/// `bench/results/s5-NOTES.md`). Upstream (`codebase-memory-mcp`) exposes only
+/// lexical search — it has NO semantic/vector tier — so its semantic-stratum
+/// nDCG@10 is 0.000 **by capability, not by measurement**. The gate asserts this
+/// structural fact and that Greda's semantic tier exists where upstream's does
+/// not: a capability difference, never a scoreboard.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UpstreamCapability {
+    pub system: String,
+    pub version: String,
+    /// Whether upstream has any semantic/vector retrieval tier (false for
+    /// codebase-memory-mcp — lexical FTS only).
+    pub has_semantic_tier: bool,
+    /// Upstream's semantic-stratum nDCG@10 — 0.0 by capability when the tier is
+    /// absent.
+    pub semantic_ndcg_at_10: f64,
 }

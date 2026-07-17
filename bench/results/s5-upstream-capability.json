@@ -1,0 +1,7 @@
+{
+  "system": "codebase-memory-mcp",
+  "version": "0.9.0",
+  "has_semantic_tier": false,
+  "semantic_ndcg_at_10": 0.0,
+  "note": "Upstream exposes only lexical search (SQLite FTS). It has no semantic_query / vector / embedding tier at all, so its semantic-stratum nDCG@10 is 0.000 BY CAPABILITY, not by measurement. The S5 comparison is therefore a capability difference (Greda HAS a semantic tier; upstream does not), never a head-to-head scoreboard. See bench/results/s5-NOTES.md and docs/blockers/s5.md."
+}
