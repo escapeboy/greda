@@ -149,10 +149,11 @@ private struct WindowFrame: View {
             switch mode {
             case .callChain:
                 GraphCanvas(positions: data.positions, edges: sg.edges, rootId: sg.root_id,
-                            snapshotSize: centerSize)
+                            nodes: sg.nodes, snapshotSize: centerSize)
             case .blastRadius:
                 GraphCanvas(positions: data.positions, edges: sg.edges, rootId: sg.root_id,
-                            blast: true, coveredIds: data.coveredIds, snapshotSize: centerSize)
+                            blast: true, coveredIds: data.coveredIds, nodes: sg.nodes,
+                            snapshotSize: centerSize)
             case .architecture:
                 ArchitectureView(nodes: sg.nodes)
             case .routes:

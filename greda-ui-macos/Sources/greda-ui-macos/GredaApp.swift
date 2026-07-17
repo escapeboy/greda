@@ -128,10 +128,11 @@ struct ContentView: View {
             switch mode {
             case .callChain:
                 GraphCanvas(positions: client.positions, edges: sg.edges, rootId: sg.root_id,
-                            onPick: { picked = $0 })
+                            nodes: sg.nodes, onPick: { picked = $0 })
             case .blastRadius:
                 GraphCanvas(positions: client.positions, edges: sg.edges, rootId: sg.root_id,
-                            blast: true, coveredIds: client.coveredIds, onPick: { picked = $0 })
+                            blast: true, coveredIds: client.coveredIds, nodes: sg.nodes,
+                            onPick: { picked = $0 })
             case .architecture:
                 ArchitectureView(nodes: sg.nodes)
             case .routes:
