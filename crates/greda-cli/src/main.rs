@@ -14,7 +14,6 @@ mod service_cmd;
 mod ui_export;
 
 use clap::{Parser, Subcommand};
-use serde_json::json;
 
 #[derive(Parser)]
 #[command(name = "greda", version, about = "Greda — code intelligence engine")]
@@ -108,13 +107,23 @@ enum Cmd {
         #[arg(long, default_value_t = 10)]
         k: usize,
     },
-    /// Trace call chains / blast radius for a symbol.
+    /// Trace call chains: `--mode callers` (what calls this symbol, default) or
+    /// `--mode callees` (what this symbol calls). Prints a JSON array of hits.
     Trace {
-        /// Fully-qualified symbol name.
+        /// Symbol name — a full qname (`App\Svc\X::run`) or a bare method name.
         symbol: String,
-        /// Project name.
+        /// `callers` (default) or `callees`.
+        #[arg(long, default_value = "callers")]
+        mode: String,
+        /// Project name (with --repo, locates `<repo>/.greda/<project>.db`).
         #[arg(long)]
         project: Option<String>,
+        /// Repository root (default: current dir) — used to locate the db.
+        #[arg(long)]
+        repo: Option<String>,
+        /// Explicit db path (overrides --project/--repo).
+        #[arg(long)]
+        db: Option<String>,
     },
     /// Start the MCP daemon (stdio by default, or loopback HTTP with `--http`).
     Serve {
@@ -229,11 +238,16 @@ fn main() -> anyhow::Result<()> {
             let db = retrieval::db_path(db, project, repo)?;
             retrieval::run_search(&db, &query, &mode, k)
         }
-        Cmd::Trace { symbol, project } => pending(
-            "trace",
-            json!({ "symbol": symbol, "project": project }),
-            "B/D (query/semantics)",
-        ),
+        Cmd::Trace {
+            symbol,
+            mode,
+            project,
+            repo,
+            db,
+        } => {
+            let db = retrieval::db_path(db, project, repo)?;
+            retrieval::run_trace(&db, &symbol, &mode)
+        }
         Cmd::UiExport {
             db,
             subgraph,
@@ -288,14 +302,4 @@ fn serve(http: bool) -> anyhow::Result<()> {
             Ok(())
         }
     })
-}
-
-/// Honest data-plane placeholder: the command surface exists and validates its
-/// arguments; the engine lane that produces results has not landed yet. Emits a
-/// structured `pending` record to stdout (exit 0 — recognised, not an error).
-fn pending(cmd: &str, args: serde_json::Value, lane: &str) -> anyhow::Result<()> {
-    let record = json!({ "command": cmd, "status": "pending", "lane": lane, "args": args });
-    println!("{}", serde_json::to_string_pretty(&record)?);
-    eprintln!("greda {cmd}: pending — backing engine lands with lane {lane}");
-    Ok(())
 }

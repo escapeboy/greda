@@ -116,6 +116,23 @@ pub fn run_search(db: &Path, query: &str, mode: &str, k: usize) -> Result<()> {
     Ok(())
 }
 
+/// `greda trace` — print callers or callees of `symbol` as a JSON array.
+pub fn run_trace(db: &Path, symbol: &str, mode: &str) -> Result<()> {
+    use greda_core::trace;
+    let store = Store::open(db).with_context(|| format!("open {}", db.display()))?;
+    let hits = match mode {
+        "callers" => trace::callers(store.conn(), symbol)?,
+        "callees" => trace::callees(store.conn(), symbol)?,
+        other => anyhow::bail!("unknown --mode `{other}` (callers | callees)"),
+    };
+    let arr: Vec<_> = hits
+        .iter()
+        .map(|h| json!({ "qname": h.qname, "file": h.file, "provenance": h.provenance }))
+        .collect();
+    println!("{}", serde_json::to_string(&arr)?);
+    Ok(())
+}
+
 /// Resolve the db path for a project, mirroring `greda index`'s `<root>/.greda/<name>.db`.
 pub fn db_path(
     db: Option<String>,
