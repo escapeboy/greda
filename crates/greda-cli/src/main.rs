@@ -9,6 +9,7 @@ mod blast_cmd;
 mod connect;
 mod emit_s4;
 mod index_cmd;
+mod resolve_cmd;
 mod retrieval;
 mod service_cmd;
 mod ui_export;
@@ -46,6 +47,11 @@ enum Cmd {
         /// O(1) byte-range incremental path). `path` is still the repo root.
         #[arg(long)]
         incremental: Option<String>,
+        /// After indexing, drive intelephense over every PHP call site to promote
+        /// syntactic `CALLS` edges to class-resolved `lsp` edges (precise
+        /// trace/blast-radius). Opt-in + slow — one LSP request per call site.
+        #[arg(long)]
+        resolve: bool,
     },
     /// Export the project graph to a zstd-compressed team artefact
     /// (`.greda/graph.db.zst` by default) — index-stripped, `VACUUM INTO`.
@@ -211,9 +217,15 @@ fn main() -> anyhow::Result<()> {
             emit,
             embed,
             incremental,
+            resolve,
         } => {
             let mode = index_cmd::Mode::parse(&mode)?;
-            index_cmd::run(&path, mode, project, emit, embed, incremental)
+            index_cmd::run(&path, mode, project.clone(), emit, embed, incremental)?;
+            if resolve {
+                let db = retrieval::db_path(None, project, Some(path.clone()))?;
+                resolve_cmd::run(std::path::Path::new(&path), &db)?;
+            }
+            Ok(())
         }
         Cmd::Export {
             repo,

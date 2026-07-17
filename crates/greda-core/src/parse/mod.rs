@@ -197,6 +197,101 @@ impl QueryExtractor {
     pub fn language(&self) -> Language {
         self.lang
     }
+
+    /// Parse `src` and return its call sites — the self-contained entry point for
+    /// callers that don't hold a `tree_sitter::Tree` (e.g. the `--resolve` pass).
+    pub fn call_sites_in(&self, src: &[u8], file: &str) -> Vec<CallSite> {
+        let mut parser = tree_sitter::Parser::new();
+        if parser.set_language(&self.lang.grammar()).is_err() {
+            return Vec::new();
+        }
+        match parser.parse(src, None) {
+            Some(tree) => self.call_sites(&tree, src, file),
+            None => Vec::new(),
+        }
+    }
+
+    /// Call sites in `src`, each with its invoked-method name, the qualified name
+    /// of the enclosing symbol (the `CALLS` edge source), and the 1-based line /
+    /// 0-based column of the method token — the exact cursor an LSP resolves at.
+    /// Used by the opt-in `greda index --resolve` pass to promote the syntactic
+    /// `CALLS` edges the bare-name extractor emits to class-resolved `lsp` edges.
+    pub fn call_sites(&self, tree: &tree_sitter::Tree, src: &[u8], file: &str) -> Vec<CallSite> {
+        let spec = self.lang.spec();
+        let mut defs: Vec<RawDef> = Vec::new();
+        let mut namespaces: Vec<(usize, String)> = Vec::new();
+        let mut calls: Vec<(usize, String, u32, u32)> = Vec::new();
+
+        let mut cursor = QueryCursor::new();
+        let mut matches = cursor.matches(&self.query, tree.root_node(), src);
+        while let Some(m) = matches.next() {
+            for cap in m.captures {
+                let Some(role) = self.roles[cap.index as usize] else {
+                    continue;
+                };
+                let node = cap.node;
+                let Ok(text) = node.utf8_text(src) else {
+                    continue;
+                };
+                match role {
+                    Role::Def(role) => {
+                        let decl = node.parent().unwrap_or(node);
+                        defs.push(RawDef {
+                            role,
+                            name: text.to_owned(),
+                            decl_start: decl.start_byte(),
+                            decl_end: decl.end_byte(),
+                            start_line: decl.start_position().row as u32 + 1,
+                            end_line: decl.end_position().row as u32 + 1,
+                        });
+                    }
+                    Role::Namespace => namespaces.push((node.start_byte(), text.to_owned())),
+                    Role::Call => {
+                        let p = node.start_position();
+                        calls.push((
+                            node.start_byte(),
+                            text.to_owned(),
+                            p.row as u32 + 1,
+                            p.column as u32,
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        defs.sort_by_key(|d| d.decl_start);
+        namespaces.sort_by_key(|&(start, _)| start);
+        let qnames = self.resolve_qnames(&defs, &namespaces, &spec);
+
+        calls
+            .into_iter()
+            .map(|(pos, name, line, col)| {
+                let enclosing_qname = enclosing(&defs, pos, |_| true)
+                    .map(|j| qnames[j].clone())
+                    .unwrap_or_else(|| file.to_owned());
+                CallSite {
+                    name,
+                    enclosing_qname,
+                    line,
+                    col,
+                }
+            })
+            .collect()
+    }
+}
+
+/// A call site with the coordinates and context an LSP resolver needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallSite {
+    /// The invoked method / function name as written (bare).
+    pub name: String,
+    /// Qualified name of the enclosing symbol — the `CALLS` edge source.
+    pub enclosing_qname: String,
+    /// 1-based line of the method token.
+    pub line: u32,
+    /// 0-based column (byte offset within the line) of the method token.
+    pub col: u32,
 }
 
 /// A definition captured from the tree, before qualified-name resolution.

@@ -58,7 +58,7 @@ pub fn run(
     emit: Option<String>,
     embed: bool,
     incremental: Option<String>,
-) -> Result<()> {
+) -> Result<PathBuf> {
     let root = PathBuf::from(path)
         .canonicalize()
         .with_context(|| format!("resolve repo root {path}"))?;
@@ -72,7 +72,8 @@ pub fn run(
     let db_path = db_dir.join(format!("{name}.db"));
 
     if let Some(file) = incremental {
-        return run_incremental(&root, &db_path, &name, &file, emit);
+        run_incremental(&root, &db_path, &name, &file, emit)?;
+        return Ok(db_path);
     }
 
     let t = Instant::now();
@@ -117,7 +118,7 @@ pub fn run(
             .with_context(|| format!("write emit artefact {emit_path}"))?;
         eprintln!("greda index: wrote {emit_path}");
     }
-    Ok(())
+    Ok(db_path)
 }
 
 /// `greda index <root> --incremental <file>` — reindex exactly one file against
