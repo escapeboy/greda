@@ -172,6 +172,7 @@ struct SidebarView: View {
     /// never constructs an AdminClient (RenderSnapshots.swift, also out of scope
     /// here) — that keeps snapshot generation crash-free with an empty list.
     @ObservedObject private var client: AdminClient
+    @Environment(\.isSnapshot) private var isSnapshot
     /// The re-root callback (Task #2/#3): a search hit or "Focus" affordance
     /// re-roots the canvas there. Defaults to `client.loadSymbol` so existing
     /// call sites need no change; overridable for tests/snapshots.
@@ -260,11 +261,23 @@ struct SidebarView: View {
         VStack(alignment: .leading, spacing: Spacing.sm) {
             SectionLabel("Search", systemImage: "magnifyingglass")
             HStack(spacing: Spacing.xs) {
-                TextField("Find a symbol…", text: $query)
-                    .textFieldStyle(.roundedBorder)
-                    .disabled(client.currentDbPath == nil)
-                    .onSubmit { Task { await client.search(query) } }
-                    .onChange(of: query) { _, q in Task { await client.search(q) } }
+                if isSnapshot {
+                    // ImageRenderer can't rasterise a live TextField (renders a
+                    // garish placeholder); draw a static stand-in for the still.
+                    Text(query.isEmpty ? "Find a symbol…" : query)
+                        .font(Typography.body)
+                        .foregroundStyle(query.isEmpty ? ThemeColor.textTertiary : ThemeColor.textPrimary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, Spacing.sm).padding(.vertical, Spacing.xs)
+                        .background(RoundedRectangle(cornerRadius: Radii.sm).fill(ThemeColor.surfaceHover))
+                        .overlay(RoundedRectangle(cornerRadius: Radii.sm).strokeBorder(ThemeColor.borderSubtle))
+                } else {
+                    TextField("Find a symbol…", text: $query)
+                        .textFieldStyle(.roundedBorder)
+                        .disabled(client.currentDbPath == nil)
+                        .onSubmit { Task { await client.search(query) } }
+                        .onChange(of: query) { _, q in Task { await client.search(q) } }
+                }
                 if client.isSearching {
                     ProgressView().controlSize(.small)
                 }
