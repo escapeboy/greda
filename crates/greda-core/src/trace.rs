@@ -12,7 +12,7 @@
 //! the target is class-qualified and matches exactly — the `provenance` field on
 //! every hit tells the caller which tier answered.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 
 use crate::error::{Error, Result};
@@ -108,6 +108,43 @@ pub fn paths_between(
         }
     }
     Ok(None)
+}
+
+/// A symbol's full one-hop neighbourhood — the `explain` primitive (borrowed
+/// from Graphify's `explain <node>`): who calls it, what it calls, and the
+/// provenance tag on every edge, so a reader knows what was resolved vs guessed.
+#[derive(Debug, Clone, Serialize)]
+pub struct Explanation {
+    pub qname: String,
+    pub file: String,
+    /// Total one-hop degree (callers + callees).
+    pub degree: usize,
+    pub callers: Vec<TraceHit>,
+    pub callees: Vec<TraceHit>,
+}
+
+/// Explain `symbol`: its callers and callees with per-edge provenance, plus its
+/// degree. Resolves the symbol's defining file when it is an indexed node.
+pub fn explain(conn: &Connection, symbol: &str) -> Result<Explanation> {
+    let callers = callers(conn, symbol)?;
+    let callees = callees(conn, symbol)?;
+    let local = local_name(symbol);
+    let file: String = conn
+        .query_row(
+            "SELECT file FROM nodes WHERE qname = ?1 OR qname LIKE '%::' || ?2 ORDER BY id LIMIT 1",
+            rusqlite::params![symbol, local],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten()
+        .unwrap_or_default();
+    Ok(Explanation {
+        qname: symbol.to_string(),
+        file,
+        degree: callers.len() + callees.len(),
+        callers,
+        callees,
+    })
 }
 
 fn row_to_hit(r: &rusqlite::Row) -> rusqlite::Result<TraceHit> {

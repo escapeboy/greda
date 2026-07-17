@@ -1,12 +1,28 @@
 import SwiftUI
+import AppKit
 
-// greda-ui-macos entrypoint. Menu-bar-first (Greda is mostly a MenuBarExtra; the
-// window is for the canvas) with a NavigationSplitView main window, in the fleet
-// visual language shared with svod-ui-macos. The app talks to greda-engine over the
-// loopback admin API and RENDERS the layout the engine computed — it never computes
-// layout itself (ADR-0007, docs/ux-design.md).
+// greda-ui-macos entrypoint. A regular windowed Mac app (Dock icon + app menu),
+// NavigationSplitView main window, in the fleet visual language shared with
+// svod-ui-macos. The app talks to greda-engine over the loopback admin API and
+// RENDERS the layout the engine computed — it never computes layout itself
+// (ADR-0007, docs/ux-design.md).
+
+/// Forces a normal Dock presence. Run as a bare SwiftPM binary (no .app bundle),
+/// the process would otherwise default to a menu-bar *accessory* — no Dock icon,
+/// the window only reachable by hiding everything else. `.regular` gives it a
+/// Dock icon and app menu; `activate` brings its window to the front on launch.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+    // Quitting when the last window closes matches a normal windowed app.
+    func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
+}
+
 @main
 struct GredaApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var client: AdminClient
 
     init() {
@@ -25,18 +41,11 @@ struct GredaApp: App {
             ContentView()
                 .environmentObject(client)
                 .task { await client.load() }
-                .frame(minWidth: 980, minHeight: 620)
+                .frame(minWidth: 900, idealWidth: 1280, maxWidth: .infinity,
+                       minHeight: 600, idealHeight: 820, maxHeight: .infinity)
                 .background(ThemeColor.background)
         }
-
-        // Greda is mostly a menu-bar app: index status, reindex, quick search.
-        MenuBarExtra("Greda", systemImage: "point.3.connected.trianglepath.dotted") {
-            Text(client.status)
-            Divider()
-            Button("Reindex koel-app") { Task { await client.load() } }
-            Divider()
-            Button("Quit") { NSApplication.shared.terminate(nil) }
-        }
+        .windowResizability(.contentMinSize)
 
         // The Connect-an-agent pane also lives in Settings (⌘,).
         Settings {
@@ -59,16 +68,27 @@ struct ContentView: View {
     @EnvironmentObject var client: AdminClient
     @State private var mode: ViewMode
     @State private var selected: SelectedSymbol?
+    @State private var selectedModuleId: Int?
     @State private var traceCounts: (callers: Int, callees: Int)?
     @State private var isLoadingTrace = false
     @State private var showConnect: Bool
     @State private var columns: NavigationSplitViewVisibility = .all
 
     init() {
-        // Env-driven initial state so each screenshot variant launches deterministically.
+        // Env-driven initial state so each screenshot variant launches
+        // deterministically. Live app (no env) lands on Overview — the
+        // "project from above" the user opens the app to see.
         let env = ProcessInfo.processInfo.environment
-        _mode = State(initialValue: ViewMode(code: env["GREDA_VIEW"] ?? ""))
+        let v = env["GREDA_VIEW"]
+        _mode = State(initialValue: v.map { ViewMode(code: $0) } ?? .overview)
         _showConnect = State(initialValue: env["GREDA_CONNECT"] == "1")
+    }
+
+    /// Open a module / route / node's symbol: re-root the call chain there and
+    /// switch to the call-chain view so the drill-down is visible immediately.
+    private func openInCallChain(_ qname: String) {
+        mode = .callChain
+        Task { await client.loadSymbol(qname) }
     }
 
     var body: some View {
@@ -181,31 +201,31 @@ struct ContentView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let sg = client.subgraph {
-            switch mode {
-            case .callChain:
-                GraphCanvas(positions: client.positions, edges: sg.edges, rootId: sg.root_id,
-                            nodes: sg.nodes,
-                            onPick: { pos in select(nodeId: pos.id) },
-                            onSelectMember: { qname, file in
-                                selected = SelectedSymbol(qname: qname, file: file, nodeId: nil)
-                            },
-                            onFocusRoot: { qname in Task { await client.loadSymbol(qname) } },
-                            selectedQname: selected?.qname)
-            case .blastRadius:
-                GraphCanvas(positions: client.positions, edges: sg.edges, rootId: sg.root_id,
-                            blast: true, coveredIds: client.coveredIds, nodes: sg.nodes,
-                            onPick: { pos in select(nodeId: pos.id) },
-                            onSelectMember: { qname, file in
-                                selected = SelectedSymbol(qname: qname, file: file, nodeId: nil)
-                            },
-                            onFocusRoot: { qname in Task { await client.loadSymbol(qname) } },
-                            selectedQname: selected?.qname)
-            case .architecture:
-                ArchitectureView(nodes: sg.nodes)
-            case .routes:
-                RoutesView(projectName: client.currentProjectName, routes: client.routes)
-            }
+        if mode == .overview {
+            OverviewView(
+                graph: client.moduleGraph ?? ModuleGraph(modules: [], edges: [], overflow: 0, communities: nil, community_count: nil),
+                onOpenModule: { entry in openInCallChain(entry) },
+                onSelectModule: { m in selectedModuleId = m.id },
+                selectedModuleId: selectedModuleId)
+        } else if mode == .architecture {
+            ArchitectureView(
+                graph: client.moduleGraph,
+                onOpenModule: { entry in openInCallChain(entry) },
+                onSelectModule: { m in selectedModuleId = m.id },
+                selectedModuleId: selectedModuleId)
+        } else if mode == .routes {
+            RoutesView(projectName: client.currentProjectName, routes: client.routes,
+                       onSelect: client.currentDbPath != nil ? { q in openInCallChain(q) } : nil)
+        } else if let sg = client.subgraph {
+            let blast = mode == .blastRadius
+            GraphCanvas(positions: client.positions, edges: sg.edges, rootId: sg.root_id,
+                        blast: blast, coveredIds: blast ? client.coveredIds : [], nodes: sg.nodes,
+                        onPick: { pos in select(nodeId: pos.id) },
+                        onSelectMember: { qname, file in
+                            selected = SelectedSymbol(qname: qname, file: file, nodeId: nil)
+                        },
+                        onFocusRoot: { qname in Task { await client.loadSymbol(qname) } },
+                        selectedQname: selected?.qname)
         } else {
             VStack(spacing: Spacing.md) {
                 ProgressView()

@@ -197,6 +197,206 @@ struct WirePos {
     y: f32,
 }
 
+/// Max modules kept in the architecture graph (widest by symbol count). Keeps
+/// the "project from above" legible — dozens of module nodes, never thousands
+/// of symbol nodes (the hairball we reject). The rest are summarised by the
+/// `overflow` count.
+const MAX_ARCH_MODULES: usize = 40;
+
+/// Derive a module key from a repo-relative file path: the first two path
+/// segments joined (e.g. `app/Services/Foo/Bar.php` → `app/Services`,
+/// `app/Models/Song.php` → `app/Models`). Single-segment paths use the whole
+/// segment; file-less/external symbols collapse to `(external)`. Directory-based
+/// (not namespace-based) so it works for any language, and matches how a
+/// developer thinks about "the Services folder calls the Models folder".
+fn module_key(file: &str) -> String {
+    if file.is_empty() {
+        return "(external)".to_string();
+    }
+    let parts: Vec<&str> = Path::new(file)
+        .components()
+        .filter_map(|c| c.as_os_str().to_str())
+        .collect();
+    match parts.len() {
+        0 => "(external)".to_string(),
+        1 => parts[0].to_string(),
+        _ => format!("{}/{}", parts[0], parts[1]),
+    }
+}
+
+/// The whole-project module graph: modules sized by symbol/file count, plus
+/// weighted inter-module CALLS edges. Computed over the ENTIRE db (every node
+/// and every CALLS edge), not the rooted call-chain subgraph — this is the
+/// "from above" view the app never had before.
+fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<serde_json::Value> {
+    // node id → (module, qname). One pass over all nodes.
+    let mut node_module: BTreeMap<i64, String> = BTreeMap::new();
+    let mut node_qname: BTreeMap<i64, String> = BTreeMap::new();
+    let mut symbols: BTreeMap<String, usize> = BTreeMap::new();
+    let mut files: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    {
+        let mut stmt = conn.prepare("SELECT id, file, qname FROM nodes")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+        })?;
+        for row in rows {
+            let (id, file, qname) = row?;
+            let m = module_key(&file);
+            node_module.insert(id, m.clone());
+            node_qname.insert(id, qname);
+            *symbols.entry(m.clone()).or_insert(0) += 1;
+            if !file.is_empty() {
+                files.entry(m).or_default().insert(file);
+            }
+        }
+    }
+
+    // Weighted inter-module edges + per-module internal call count + per-node
+    // degree + the raw edge list (for community detection), one pass over CALLS.
+    let mut inter: BTreeMap<(String, String), usize> = BTreeMap::new();
+    let mut internal: BTreeMap<String, usize> = BTreeMap::new();
+    let mut degree: BTreeMap<i64, usize> = BTreeMap::new();
+    let mut edge_pairs: Vec<(i64, i64)> = Vec::new();
+    {
+        let mut stmt = conn.prepare("SELECT src, dst FROM edges WHERE edge_type = 'CALLS'")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+        for row in rows {
+            let (src, dst) = row?;
+            *degree.entry(src).or_insert(0) += 1;
+            *degree.entry(dst).or_insert(0) += 1;
+            edge_pairs.push((src, dst));
+            let (Some(sm), Some(dm)) = (node_module.get(&src), node_module.get(&dst)) else {
+                continue;
+            };
+            if sm == dm {
+                *internal.entry(sm.clone()).or_insert(0) += 1;
+            } else {
+                *inter.entry((sm.clone(), dm.clone())).or_insert(0) += 1;
+            }
+        }
+    }
+
+    // --- Real communities (Louvain) over the CALLS graph — the topological
+    // subsystems that replace the directory-prefix proxy. Each community gets a
+    // "god node" (its highest-degree member) and an LLM-free label from it. ---
+    let communities = greda_core::community::detect(&edge_pairs, resolution);
+    // Per community: (member count, god node id, god degree).
+    let mut god: BTreeMap<usize, (i64, usize)> = BTreeMap::new();
+    let mut comm_size: BTreeMap<usize, usize> = BTreeMap::new();
+    for (&node, &c) in &communities.of_node {
+        *comm_size.entry(c).or_insert(0) += 1;
+        let deg = degree.get(&node).copied().unwrap_or(0);
+        let slot = god.entry(c).or_insert((node, 0));
+        if deg > slot.1 || (deg == slot.1 && node < slot.0) {
+            *slot = (node, deg);
+        }
+    }
+    // Each module's dominant community = the community most of its symbols sit in.
+    let mut module_comm_votes: BTreeMap<String, BTreeMap<usize, usize>> = BTreeMap::new();
+    for (id, m) in &node_module {
+        if let Some(&c) = communities.of_node.get(id) {
+            *module_comm_votes.entry(m.clone()).or_default().entry(c).or_insert(0) += 1;
+        }
+    }
+    let module_community: BTreeMap<String, usize> = module_comm_votes
+        .iter()
+        .filter_map(|(m, votes)| {
+            votes
+                .iter()
+                .max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0)))
+                .map(|(&c, _)| (m.clone(), c))
+        })
+        .collect();
+
+    // Representative "entry" symbol per module: its highest-degree real node,
+    // so clicking a module in the UI can re-root the call-chain there (a module
+    // is a directory, not a callable — this is the bridge into the call graph).
+    // Ties break by qname for determinism.
+    let mut entry: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    for (id, m) in &node_module {
+        let deg = degree.get(id).copied().unwrap_or(0);
+        let qn = node_qname.get(id).cloned().unwrap_or_default();
+        let slot = entry.entry(m.clone()).or_insert((0, String::new()));
+        if deg > slot.0 || (deg == slot.0 && (slot.1.is_empty() || qn < slot.1)) {
+            *slot = (deg, qn);
+        }
+    }
+
+    // Keep the widest modules (by symbol count); ties by name for determinism.
+    let mut ranked: Vec<(&String, &usize)> = symbols.iter().collect();
+    ranked.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+    let overflow = ranked.len().saturating_sub(MAX_ARCH_MODULES);
+    let kept: Vec<String> = ranked
+        .iter()
+        .take(MAX_ARCH_MODULES)
+        .map(|(m, _)| (*m).clone())
+        .collect();
+    let index: BTreeMap<&String, usize> =
+        kept.iter().enumerate().map(|(i, m)| (m, i)).collect();
+
+    let module_json: Vec<_> = kept
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            json!({
+                "id": i,
+                "name": m,
+                "symbols": symbols.get(m).copied().unwrap_or(0),
+                "files": files.get(m).map(|s| s.len()).unwrap_or(0),
+                "internal_calls": internal.get(m).copied().unwrap_or(0),
+                "entry": entry.get(m).map(|(_, q)| q.as_str()).filter(|q| !q.is_empty()),
+                "community": module_community.get(m),
+            })
+        })
+        .collect();
+    // Only edges between kept modules; dropped-module edges are folded away
+    // rather than pointing at absent nodes.
+    let mut edge_json: Vec<_> = inter
+        .iter()
+        .filter_map(|((from, to), w)| {
+            let (Some(&fi), Some(&ti)) = (index.get(from), index.get(to)) else {
+                return None;
+            };
+            Some(json!({ "from": fi, "to": ti, "weight": w }))
+        })
+        .collect();
+    // Deterministic order regardless of BTreeMap iteration.
+    edge_json.sort_by(|a, b| {
+        let ka = (a["from"].as_i64(), a["to"].as_i64());
+        let kb = (b["from"].as_i64(), b["to"].as_i64());
+        ka.cmp(&kb)
+    });
+
+    // Communities as a report list, largest first, each with its god node's
+    // qname + LLM-free label (the god node's local name).
+    let mut comm_json: Vec<_> = comm_size
+        .iter()
+        .map(|(&c, &size)| {
+            let (god_id, god_deg) = god.get(&c).copied().unwrap_or((0, 0));
+            let god_qname = node_qname.get(&god_id).cloned().unwrap_or_default();
+            json!({
+                "id": c,
+                "label": greda_core::trace::local_name(&god_qname),
+                "size": size,
+                "god_node": god_qname,
+                "god_degree": god_deg,
+            })
+        })
+        .collect();
+    comm_json.sort_by(|a, b| {
+        b["size"].as_u64().cmp(&a["size"].as_u64())
+            .then(a["id"].as_u64().cmp(&b["id"].as_u64()))
+    });
+
+    Ok(json!({
+        "modules": module_json,
+        "edges": edge_json,
+        "overflow": overflow,
+        "communities": comm_json,
+        "community_count": communities.count,
+    }))
+}
+
 /// Extract the subgraph and emit both the fixture and the native positions.
 #[allow(clippy::too_many_arguments)]
 pub fn run(
@@ -204,11 +404,21 @@ pub fn run(
     subgraph_out: &str,
     positions_out: &str,
     coverage_out: Option<String>,
+    architecture_out: Option<String>,
     root: Option<String>,
     max_nodes: usize,
+    resolution: f64,
 ) -> Result<()> {
     let store = Store::open(Path::new(db)).with_context(|| format!("open db {db}"))?;
     let conn = store.conn();
+
+    // Whole-project module graph ("from above") — computed over the ENTIRE db,
+    // independent of the rooted call-chain subgraph below. Written first so a
+    // caller wanting only the architecture still gets it even on a tiny graph.
+    if let Some(arch_path) = &architecture_out {
+        let arch = architecture_graph(conn, resolution)?;
+        write_json(arch_path, &arch)?;
+    }
 
     // All CALLS edges, sorted for determinism.
     let mut edges: Vec<CallEdge> = {

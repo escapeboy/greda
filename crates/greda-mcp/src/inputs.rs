@@ -131,6 +131,9 @@ pub enum TraceMode {
     Callees,
     /// Both directions.
     Both,
+    /// A symbol's full neighbourhood (callers + callees + degree) with the
+    /// provenance tag on every edge — the `explain` primitive.
+    Explain,
     /// All paths from `symbol` to `to`.
     PathsBetween,
     /// Changed symbols since `since`, intersected with `TESTS` coverage.

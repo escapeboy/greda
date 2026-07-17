@@ -93,9 +93,9 @@ public enum Spacing {
 
     public static let pane: CGFloat = 16
     public static let sidebarWidth: CGFloat = 260
-    public static let sidebarMinWidth: CGFloat = 200
+    public static let sidebarMinWidth: CGFloat = 180
     public static let inspectorWidth: CGFloat = 300
-    public static let inspectorMinWidth: CGFloat = 240
+    public static let inspectorMinWidth: CGFloat = 220
     public static let rowHeight: CGFloat = 28
 }
 

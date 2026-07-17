@@ -133,6 +133,38 @@ pub fn run_trace(db: &Path, symbol: &str, mode: &str) -> Result<()> {
     Ok(())
 }
 
+/// `greda explain <symbol>` — the symbol's callers and callees in one view, with
+/// the provenance tag inline on every connection. Human tree by default; `--json`
+/// emits the structured `Explanation`.
+pub fn run_explain(db: &Path, symbol: &str, as_json: bool) -> Result<()> {
+    use greda_core::trace;
+    let store = Store::open(db).with_context(|| format!("open {}", db.display()))?;
+    let ex = trace::explain(store.conn(), symbol)?;
+    if as_json {
+        println!("{}", serde_json::to_string(&ex)?);
+        return Ok(());
+    }
+    println!("{}", ex.qname);
+    if !ex.file.is_empty() {
+        println!("  file:   {}", ex.file);
+    }
+    println!(
+        "  degree: {}  ({} callers, {} callees)",
+        ex.degree,
+        ex.callers.len(),
+        ex.callees.len()
+    );
+    println!("  callers ({}):", ex.callers.len());
+    for h in &ex.callers {
+        println!("    <-- {} [{}]", h.qname, h.provenance);
+    }
+    println!("  callees ({}):", ex.callees.len());
+    for h in &ex.callees {
+        println!("    --> {} [{}]", h.qname, h.provenance);
+    }
+    Ok(())
+}
+
 /// Resolve the db path for a project, mirroring `greda index`'s `<root>/.greda/<name>.db`.
 pub fn db_path(
     db: Option<String>,

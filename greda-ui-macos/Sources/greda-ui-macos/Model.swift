@@ -110,6 +110,61 @@ struct SelectedSymbol: Identifiable, Equatable {
     var id: String { qname }
 }
 
+/// One module in the whole-project "from above" graph (`ui-export
+/// --architecture`): a directory-prefix module, sized by symbol/file count,
+/// with its intra-module call count. Computed over the ENTIRE db, not the
+/// rooted call-chain subgraph.
+struct ModuleNode: Decodable, Identifiable {
+    let id: Int
+    let name: String
+    let symbols: Int
+    let files: Int
+    let internal_calls: Int
+    /// The module's highest-degree symbol — the re-root target when the user
+    /// clicks the module (bridges "directory" → the call graph). nil for
+    /// modules whose symbols carry no CALLS edges (e.g. `(external)`).
+    let entry: String?
+    /// The topological community (Louvain) most of this module's symbols belong
+    /// to — the *real* subsystem grouping, distinct from the directory. nil when
+    /// none of the module's symbols carry CALLS edges.
+    let community: Int?
+
+    /// The synthetic bucket for calls whose target has no indexed file —
+    /// third-party or (on a syntactic-only index) unresolved. Rendered
+    /// distinctly and excluded from the force-graph so it can't dominate.
+    var isExternal: Bool { name == "(external)" }
+}
+
+/// A weighted directed dependency: `weight` CALLS edges cross from module
+/// `from` to module `to`. Ids index into `ModuleGraph.modules`.
+struct ModuleEdge: Decodable, Identifiable {
+    let from: Int
+    let to: Int
+    let weight: Int
+    var id: String { "\(from)-\(to)" }
+}
+
+/// A detected community (Louvain subsystem): its size and the LLM-free label
+/// from its "god node" (highest-degree member).
+struct CommunityInfo: Decodable, Identifiable {
+    let id: Int
+    let label: String
+    let size: Int
+    let god_node: String
+}
+
+struct ModuleGraph: Decodable {
+    let modules: [ModuleNode]
+    let edges: [ModuleEdge]
+    /// Modules beyond the kept top-N (by symbol count), summarised as a count.
+    let overflow: Int
+    /// Real topological subsystems (Louvain), largest first. Absent/empty on a
+    /// graph with no resolved intra-project edges. Optional so older fixtures
+    /// without the field still decode.
+    let communities: [CommunityInfo]?
+    let community_count: Int?
+}
+
 struct CoverageNode: Decodable {
     let id: Int
     let covered: Bool
@@ -142,9 +197,12 @@ struct Project: Identifiable {
     let fresh: Bool
 }
 
-/// The four views — and only four (docs/ux-design.md). This enum is the
-/// scope-creep defence in code.
+/// The views. Overview (the whole-project module graph) was added on explicit
+/// user request as the "see my project from above" entry point — the legible
+/// answer to a competitor's 23k-node hairball. The others stay a deliberately
+/// small set (docs/ux-design.md).
 enum ViewMode: String, CaseIterable, Identifiable {
+    case overview = "Overview"
     case callChain = "Call chain"
     case blastRadius = "Blast radius"
     case architecture = "Architecture"
@@ -154,6 +212,7 @@ enum ViewMode: String, CaseIterable, Identifiable {
     /// Short code (used by the GREDA_VIEW env var for deterministic screenshots).
     init(code: String) {
         switch code {
+        case "overview": self = .overview
         case "blast": self = .blastRadius
         case "arch": self = .architecture
         case "routes": self = .routes

@@ -132,6 +132,25 @@ enum Cmd {
         #[arg(long)]
         db: Option<String>,
     },
+    /// Explain a symbol: its callers and callees in one view, with the provenance
+    /// tag (`[lsp]` / `[syntactic]` / …) on every connection — what's resolved vs
+    /// guessed. (The `explain` primitive, borrowed from Graphify.)
+    Explain {
+        /// Symbol name — a full qname or a bare method name.
+        symbol: String,
+        /// Project name (with --repo, locates `<repo>/.greda/<project>.db`).
+        #[arg(long)]
+        project: Option<String>,
+        /// Repository root (default: current dir) — used to locate the db.
+        #[arg(long)]
+        repo: Option<String>,
+        /// Explicit db path (overrides --project/--repo).
+        #[arg(long)]
+        db: Option<String>,
+        /// Emit JSON instead of the human-readable tree.
+        #[arg(long)]
+        json: bool,
+    },
     /// Start the MCP daemon (stdio by default, or loopback HTTP with `--http`).
     Serve {
         /// Serve Streamable HTTP on 127.0.0.1:7749/mcp (Bearer token from the
@@ -161,12 +180,19 @@ enum Cmd {
         /// Optional output path for the test-coverage sidecar (blast-radius rings).
         #[arg(long)]
         coverage: Option<String>,
+        /// Optional output path for the module-graph ("project from above"):
+        /// modules aggregated over the WHOLE db with inter-module call weights.
+        #[arg(long)]
+        architecture: Option<String>,
         /// Root symbol qname to centre the call chain on (default: highest-degree hub).
         #[arg(long)]
         root: Option<String>,
         /// Cap on nodes in the extracted subgraph (BFS from the root).
         #[arg(long, default_value_t = 500)]
         max_nodes: usize,
+        /// Community-detection resolution γ (higher → more, smaller communities).
+        #[arg(long, default_value_t = 1.0)]
+        resolution: f64,
     },
     /// Statically extract Laravel routes from `<repo>/routes/**/*.php`
     /// (`Route::get|post|put|patch|delete|any|match` + `resource`/`apiResource`).
@@ -272,14 +298,26 @@ fn main() -> anyhow::Result<()> {
             let db = retrieval::db_path(db, project, repo)?;
             retrieval::run_trace(&db, &symbol, &mode)
         }
+        Cmd::Explain {
+            symbol,
+            project,
+            repo,
+            db,
+            json,
+        } => {
+            let db = retrieval::db_path(db, project, repo)?;
+            retrieval::run_explain(&db, &symbol, json)
+        }
         Cmd::UiExport {
             db,
             subgraph,
             positions,
             coverage,
+            architecture,
             root,
             max_nodes,
-        } => ui_export::run(&db, &subgraph, &positions, coverage, root, max_nodes),
+            resolution,
+        } => ui_export::run(&db, &subgraph, &positions, coverage, architecture, root, max_nodes, resolution),
         Cmd::Routes { repo, out } => routes_cmd::run(&repo, out),
         Cmd::EmitS4 => emit_s4::run(),
         Cmd::Serve { http } => serve(http),

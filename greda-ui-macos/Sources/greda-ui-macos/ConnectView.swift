@@ -7,8 +7,29 @@ import SwiftUI
 struct ConnectView: View {
     @StateObject private var model = ConnectModel()
     @State private var pendingConnect: AgentConfig?
+    @Environment(\.isSnapshot) private var isSnapshot
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        VStack(spacing: 0) {
+            // Persistent Done bar — the sheet has no window chrome of its own, so
+            // without this there is no way to dismiss it (Escape also maps here).
+            if !isSnapshot {
+                HStack {
+                    Spacer()
+                    Button("Done") { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                        .controlSize(.large)
+                }
+                .padding(.horizontal, Spacing.lg).padding(.vertical, Spacing.sm)
+                Divider()
+            }
+            scroll
+        }
+        .background(ThemeColor.background)
+    }
+
+    private var scroll: some View {
         SnapshotAwareScroll {
             VStack(alignment: .leading, spacing: Spacing.xl) {
                 header

@@ -21,7 +21,7 @@ enum RenderSnapshots {
         let data = SnapshotData(repo: repo)
 
         let targets = which == "all"
-            ? ["callchain", "blast", "arch", "routes", "connect"]
+            ? ["overview", "callchain", "blast", "arch", "routes", "connect"]
             : [which]
         for t in targets {
             let url = URL(fileURLWithPath: outDir).appendingPathComponent("s7-view-\(t).png")
@@ -63,6 +63,7 @@ struct SnapshotData {
     let subgraph: Subgraph?
     let positions: [Position]
     let coverage: Coverage?
+    let moduleGraph: ModuleGraph?
     /// Static routes fixture (`s7-<project>-routes.json`, `{routes:[...]}`
     /// shaped like `greda routes`'s output) — absent for projects with no
     /// static routes, same honest-empty-state contract as the live app.
@@ -77,6 +78,7 @@ struct SnapshotData {
         subgraph = Self.load(web.appendingPathComponent("s7-\(name)-subgraph.json"))
         positions = Self.load(results.appendingPathComponent("s7-native-positions.json")) ?? []
         coverage = Self.load(web.appendingPathComponent("s7-\(name)-coverage.json"))
+        moduleGraph = Self.load(web.appendingPathComponent("s7-\(name)-architecture.json"))
         let routesDoc: RoutesDoc? = Self.load(web.appendingPathComponent("s7-\(name)-routes.json"))
         routes = routesDoc?.routes ?? []
     }
@@ -157,22 +159,27 @@ private struct WindowFrame: View {
     private var centerSize: CGSize { CGSize(width: 718, height: 775) }
 
     @ViewBuilder private var center: some View {
-        if let sg = data.subgraph {
-            switch mode {
-            case .callChain:
+        switch mode {
+        case .overview:
+            OverviewView(graph: data.moduleGraph ?? ModuleGraph(modules: [], edges: [], overflow: 0, communities: nil, community_count: nil),
+                         snapshotSize: centerSize)
+        case .architecture:
+            ArchitectureView(graph: data.moduleGraph)
+        case .routes:
+            // Non-nil onSelect so the snapshot shows the clickable handler style
+            // (accent) — the live app wires this to re-root the call chain.
+            RoutesView(projectName: data.projectName, routes: data.routes, onSelect: { _ in })
+        case .callChain:
+            if let sg = data.subgraph {
                 GraphCanvas(positions: data.positions, edges: sg.edges, rootId: sg.root_id,
                             nodes: sg.nodes, snapshotSize: centerSize)
-            case .blastRadius:
+            } else { Text("no data").foregroundStyle(ThemeColor.textTertiary) }
+        case .blastRadius:
+            if let sg = data.subgraph {
                 GraphCanvas(positions: data.positions, edges: sg.edges, rootId: sg.root_id,
                             blast: true, coveredIds: data.coveredIds, nodes: sg.nodes,
                             snapshotSize: centerSize)
-            case .architecture:
-                ArchitectureView(nodes: sg.nodes)
-            case .routes:
-                RoutesView(projectName: data.projectName, routes: data.routes)
-            }
-        } else {
-            Text("no data").foregroundStyle(ThemeColor.textTertiary)
+            } else { Text("no data").foregroundStyle(ThemeColor.textTertiary) }
         }
     }
 

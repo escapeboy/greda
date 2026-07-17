@@ -352,6 +352,17 @@ impl GredaServer {
                     json!({ "symbol": sym, "mode": "both", "callers": callers, "callees": callees }),
                 ))
             }
+            TraceMode::Explain => {
+                let Some(sym) = a.symbol.as_deref() else {
+                    return Err(McpError::invalid_params(
+                        "`symbol` is required for explain",
+                        None,
+                    ));
+                };
+                let ex = greda_core::trace::explain(store.conn(), sym)
+                    .map_err(|e| McpError::internal_error(format!("explain: {e}"), None))?;
+                Ok(ok_json(serde_json::to_value(ex).unwrap_or(Value::Null)))
+            }
             TraceMode::PathsBetween => {
                 let (Some(from), Some(to)) = (a.symbol.as_deref(), a.to.as_deref()) else {
                     return Err(McpError::invalid_params(
