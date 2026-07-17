@@ -58,6 +58,72 @@ impl GredaServer {
     fn project_db(&self, project: &str) -> PathBuf {
         self.projects_dir().join(project).join("graph.db")
     }
+
+    /// Locate a project's graph db. Tries the CLI's per-repo location first —
+    /// `<cwd>/.greda/<project>.db`, the common case when the server is launched
+    /// inside a repository (Claude Code runs it with cwd = the project root) —
+    /// then the multi-project data-root `<data_root>/projects/<project>/graph.db`.
+    fn resolve_db(&self, project: &str) -> Option<PathBuf> {
+        let cwd = std::env::current_dir()
+            .unwrap_or_default()
+            .join(".greda")
+            .join(format!("{project}.db"));
+        if cwd.exists() {
+            return Some(cwd);
+        }
+        let dr = self.project_db(project);
+        dr.exists().then_some(dr)
+    }
+
+    /// Open a project's store, or return a structured `pending` (not indexed).
+    fn open_project(&self, project: &str) -> Result<Store, CallToolResult> {
+        match self.resolve_db(project) {
+            Some(db) => Store::open(&db)
+                .map_err(|e| pending(&format!("open `{project}`: {e}"), "A/F (index)")),
+            None => Err(pending(
+                &format!(
+                    "project `{project}` is not indexed (run `greda index <repo> --project {project}`)"
+                ),
+                "A/F (index)",
+            )),
+        }
+    }
+
+    /// Find any single project db — `<cwd>/.greda/*.db` first (the one-repo launch,
+    /// where `greda_query`'s project-less Pattern applies), then the first
+    /// data-root project. Used by `greda_query`, whose Pattern carries no project.
+    fn resolve_any_db(&self) -> Option<PathBuf> {
+        let cwd_greda = std::env::current_dir().unwrap_or_default().join(".greda");
+        if let Ok(rd) = std::fs::read_dir(&cwd_greda) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.extension().is_some_and(|x| x == "db") {
+                    return Some(p);
+                }
+            }
+        }
+        if let Ok(rd) = std::fs::read_dir(self.projects_dir()) {
+            for e in rd.flatten() {
+                let db = e.path().join("graph.db");
+                if db.exists() {
+                    return Some(db);
+                }
+            }
+        }
+        None
+    }
+
+    fn open_any(&self) -> Result<Store, CallToolResult> {
+        match self.resolve_any_db() {
+            Some(db) => {
+                Store::open(&db).map_err(|e| pending(&format!("open db: {e}"), "A/F (index)"))
+            }
+            None => Err(pending(
+                "no indexed project found (run `greda index <repo> --project <name>`)",
+                "A/F (index)",
+            )),
+        }
+    }
 }
 
 /// Resolve the default data root: `$GREDA_DATA_DIR`, else `$HOME/.local/share/greda`
@@ -213,16 +279,159 @@ impl GredaServer {
                 ))
                 .await
             {
-                return Ok(pending(
-                    &format!("symbol card for `{}`", choice.qname),
-                    "B/D (query/semantics)",
-                ));
+                return Ok(self.symbol_card(&args.project, &choice.qname));
             }
         }
-        Ok(pending(
-            &format!("symbol card for `{}`", args.symbol),
-            "B/D (query/semantics)",
+        Ok(self.symbol_card(&args.project, &args.symbol))
+    }
+
+    /// `greda_search` — lexical (BM25) symbol search. The in-process MCP server
+    /// loads no embedding model, so it serves the zero-dependency lexical tier;
+    /// for semantic/RRF fusion, use the CLI with an encoder configured.
+    fn handle_search(&self, a: SearchArgs) -> Result<CallToolResult, McpError> {
+        let store = match self.open_project(&a.project) {
+            Ok(s) => s,
+            Err(p) => return Ok(p),
+        };
+        let hits = greda_core::search::search(
+            store.conn(),
+            None,
+            &a.q,
+            10,
+            greda_core::search::Mode::Bm25,
+        )
+        .map_err(|e| McpError::internal_error(format!("search: {e}"), None))?;
+        let results: Vec<Value> = hits
+            .iter()
+            .map(|h| json!({ "qname": h.qname, "file": h.file, "score": h.score }))
+            .collect();
+        Ok(ok_json(json!({
+            "project": a.project, "query": a.q, "mode": "bm25", "results": results,
+        })))
+    }
+
+    /// `greda_trace` — callers / callees (graph `CALLS` traversal), blast_radius
+    /// (working-diff impact ∩ tests), or orphans (no inbound calls).
+    fn handle_trace(&self, a: TraceArgs) -> Result<CallToolResult, McpError> {
+        use crate::inputs::TraceMode;
+        let mut store = match self.open_project(&a.project) {
+            Ok(s) => s,
+            Err(p) => return Ok(p),
+        };
+        match a.mode {
+            TraceMode::Callers | TraceMode::Callees => {
+                let Some(sym) = a.symbol.as_deref() else {
+                    return Err(McpError::invalid_params(
+                        "`symbol` is required for callers/callees",
+                        None,
+                    ));
+                };
+                let (hits, mode) = if matches!(a.mode, TraceMode::Callers) {
+                    (greda_core::trace::callers(store.conn(), sym), "callers")
+                } else {
+                    (greda_core::trace::callees(store.conn(), sym), "callees")
+                };
+                let hits =
+                    hits.map_err(|e| McpError::internal_error(format!("trace: {e}"), None))?;
+                Ok(ok_json(
+                    json!({ "symbol": sym, "mode": mode, "results": hits }),
+                ))
+            }
+            TraceMode::Both => {
+                let Some(sym) = a.symbol.as_deref() else {
+                    return Err(McpError::invalid_params(
+                        "`symbol` is required for both",
+                        None,
+                    ));
+                };
+                let callers = greda_core::trace::callers(store.conn(), sym)
+                    .map_err(|e| McpError::internal_error(format!("trace: {e}"), None))?;
+                let callees = greda_core::trace::callees(store.conn(), sym)
+                    .map_err(|e| McpError::internal_error(format!("trace: {e}"), None))?;
+                Ok(ok_json(
+                    json!({ "symbol": sym, "mode": "both", "callers": callers, "callees": callees }),
+                ))
+            }
+            TraceMode::PathsBetween => {
+                let (Some(from), Some(to)) = (a.symbol.as_deref(), a.to.as_deref()) else {
+                    return Err(McpError::invalid_params(
+                        "`symbol` and `to` are required for paths_between",
+                        None,
+                    ));
+                };
+                let depth = a.depth.unwrap_or(6) as usize;
+                let path = greda_core::trace::paths_between(store.conn(), from, to, depth)
+                    .map_err(|e| McpError::internal_error(format!("paths: {e}"), None))?;
+                Ok(ok_json(
+                    json!({ "from": from, "to": to, "max_depth": depth, "path": path }),
+                ))
+            }
+            TraceMode::BlastRadius => {
+                let root = std::env::current_dir().unwrap_or_default();
+                let br = greda_core::blast::compute(&root, &mut store)
+                    .map_err(|e| McpError::internal_error(format!("blast_radius: {e}"), None))?;
+                Ok(ok_json(serde_json::to_value(br).unwrap_or(Value::Null)))
+            }
+            TraceMode::Orphans => {
+                let orphans = orphan_symbols(store.conn())
+                    .map_err(|e| McpError::internal_error(format!("orphans: {e}"), None))?;
+                Ok(ok_json(json!({ "mode": "orphans", "results": orphans })))
+            }
+        }
+    }
+
+    /// `greda_architecture` — a one-call project overview: node/edge totals, the
+    /// symbol-label and edge-type breakdowns, and the highest-fan-in call hubs.
+    fn handle_architecture(
+        &self,
+        a: crate::inputs::ArchitectureArgs,
+    ) -> Result<CallToolResult, McpError> {
+        let store = match self.open_project(&a.project) {
+            Ok(s) => s,
+            Err(p) => return Ok(p),
+        };
+        let payload = architecture_overview(store.conn(), &a.project)
+            .map_err(|e| McpError::internal_error(format!("architecture: {e}"), None))?;
+        Ok(ok_json(payload))
+    }
+
+    /// `greda_query` — execute a total `Pattern` as one `WITH RECURSIVE` statement.
+    fn handle_query(
+        &self,
+        pattern: greda_core::query::Pattern,
+    ) -> Result<CallToolResult, McpError> {
+        use greda_core::query::{QueryEngine, SqlQueryEngine};
+        // A Pattern carries no project; resolve the single indexed db (the
+        // one-repo launch that Claude Code uses).
+        let store = match self.open_any() {
+            Ok(s) => s,
+            Err(p) => return Ok(p),
+        };
+        let engine = SqlQueryEngine::new(store.conn())
+            .map_err(|e| McpError::internal_error(format!("query engine: {e}"), None))?;
+        let rows = engine
+            .run(&pattern)
+            .map_err(|e| McpError::internal_error(format!("query: {e}"), None))?;
+        Ok(ok_json(
+            json!({ "columns": rows.columns, "rows": rows.rows }),
         ))
+    }
+
+    /// Read a symbol's exact source span — the token-efficient "read just this
+    /// symbol" primitive. Falls back to a not-found note when the qname is unknown.
+    fn symbol_card(&self, project: &str, symbol: &str) -> CallToolResult {
+        let store = match self.open_project(project) {
+            Ok(s) => s,
+            Err(p) => return p,
+        };
+        match symbol_source(store.conn(), symbol) {
+            Ok(Some(card)) => ok_json(card),
+            Ok(None) => ok_json(json!({
+                "symbol": symbol, "found": false,
+                "message": format!("no symbol named `{symbol}` in `{project}`"),
+            })),
+            Err(e) => pending(&format!("read `{symbol}`: {e}"), "A (index)"),
+        }
     }
 }
 
@@ -237,6 +446,100 @@ fn store_health(store: &Store, project: &str) -> greda_core::Result<Value> {
         "provenance_histogram": Value::Null,
         "encoder_backend": Value::Null,
     }))
+}
+
+/// One-call project overview: totals, symbol-label + edge-type breakdowns, and
+/// the highest-fan-in call hubs. All from the graph — no LSP/model needed.
+fn architecture_overview(conn: &rusqlite::Connection, project: &str) -> greda_core::Result<Value> {
+    let group = |sql: &str| -> greda_core::Result<Vec<(String, i64)>> {
+        let mut stmt = conn.prepare(sql)?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    };
+    let by_label = group("SELECT label, COUNT(*) FROM nodes GROUP BY label ORDER BY 2 DESC")?;
+    let by_edge =
+        group("SELECT edge_type, COUNT(*) FROM edges GROUP BY edge_type ORDER BY 2 DESC")?;
+
+    let mut stmt = conn.prepare(
+        "SELECT dst.qname, COUNT(DISTINCT e.src) AS callers
+           FROM edges e JOIN nodes dst ON dst.id = e.dst
+          WHERE e.edge_type = 'CALLS' AND dst.qname != ''
+          GROUP BY dst.id ORDER BY callers DESC LIMIT 12",
+    )?;
+    let hubs: Vec<Value> = stmt
+        .query_map([], |r| {
+            Ok(json!({ "symbol": r.get::<_, String>(0)?, "inbound_calls": r.get::<_, i64>(1)? }))
+        })?
+        .collect::<std::result::Result<_, _>>()?;
+
+    let obj = |pairs: Vec<(String, i64)>| -> Value {
+        Value::Object(pairs.into_iter().map(|(k, v)| (k, json!(v))).collect())
+    };
+    Ok(json!({
+        "project": project,
+        "symbols_by_label": obj(by_label),
+        "edges_by_type": obj(by_edge),
+        "top_call_hubs": hubs,
+    }))
+}
+
+/// Symbols with a real definition but zero inbound `CALLS` — dead-code candidates.
+fn orphan_symbols(conn: &rusqlite::Connection) -> greda_core::Result<Vec<Value>> {
+    let mut stmt = conn.prepare(
+        "SELECT n.qname, n.file, n.label FROM nodes n
+          WHERE n.file != '' AND n.label IN ('Method','Function')
+            AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.dst = n.id AND e.edge_type='CALLS')
+          ORDER BY n.file, n.qname LIMIT 200",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(json!({
+            "qname": r.get::<_, String>(0)?,
+            "file": r.get::<_, String>(1)?,
+            "label": r.get::<_, String>(2)?,
+        }))
+    })?;
+    Ok(rows.collect::<std::result::Result<_, _>>()?)
+}
+
+/// Read a symbol's exact source span from disk (repo-relative to cwd). `None` when
+/// no node bears the qname; a stub (empty file) yields a note but no source.
+fn symbol_source(conn: &rusqlite::Connection, symbol: &str) -> greda_core::Result<Option<Value>> {
+    let local = greda_core::trace::local_name(symbol);
+    let row = conn
+        .query_row(
+            "SELECT qname, file, start_line, end_line, label FROM nodes
+              WHERE file != '' AND (qname = ?1 OR qname LIKE '%::' || ?2)
+              ORDER BY (qname = ?1) DESC, start_line LIMIT 1",
+            rusqlite::params![symbol, local],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            },
+        )
+        .ok();
+    let Some((qname, file, start, end, label)) = row else {
+        return Ok(None);
+    };
+    let root = std::env::current_dir().unwrap_or_default();
+    let source = std::fs::read_to_string(root.join(&file)).ok().map(|text| {
+        let s = start.max(1) as usize;
+        let e = (end.max(start) as usize).min(text.lines().count());
+        text.lines()
+            .skip(s - 1)
+            .take(e.saturating_sub(s) + 1)
+            .collect::<Vec<_>>()
+            .join("\n")
+    });
+    Ok(Some(json!({
+        "qname": qname, "file": file, "label": label,
+        "start_line": start, "end_line": end,
+        "found": true, "source": source,
+    })))
 }
 
 impl ServerHandler for GredaServer {
@@ -280,42 +583,17 @@ impl ServerHandler for GredaServer {
         let args = request.arguments;
         match name {
             tools::PROJECTS => self.handle_projects(parse_args(args)?, &ctx).await,
-            tools::SEARCH => {
-                let a: SearchArgs = parse_args(args)?;
-                Ok(pending(
-                    &format!("fusion search `{}` in `{}`", a.q, a.project),
-                    "B/E (query/embed)",
-                ))
-            }
-            tools::TRACE => {
-                let a: TraceArgs = parse_args(args)?;
-                Ok(pending(
-                    &format!("trace {:?} in `{}`", a.mode, a.project),
-                    "B/D (query/semantics)",
-                ))
-            }
+            tools::SEARCH => self.handle_search(parse_args(args)?),
+            tools::TRACE => self.handle_trace(parse_args(args)?),
             tools::READ => self.handle_read(parse_args(args)?, &ctx).await,
-            tools::ARCHITECTURE => {
-                let a: crate::inputs::ArchitectureArgs = parse_args(args)?;
-                Ok(pending(
-                    &format!("architecture overview of `{}`", a.project),
-                    "A/B (parse/query)",
-                ))
-            }
+            tools::ARCHITECTURE => self.handle_architecture(parse_args(args)?),
             tools::QUERY => {
-                // The pattern is total: validate it deserialises into the real
-                // `Pattern` type (proving the inline schema), then report
-                // pending execution (lane B compiles it to SQL).
                 let map = args.unwrap_or_default();
                 let pattern: greda_core::query::Pattern =
                     serde_json::from_value(Value::Object(map)).map_err(|e| {
                         McpError::invalid_params(format!("invalid query pattern: {e}"), None)
                     })?;
-                let cols = pattern.return_.len();
-                Ok(pending(
-                    &format!("query accepted ({cols} return columns); SQL compiler pending"),
-                    "B (query)",
-                ))
+                self.handle_query(pattern)
             }
             other => Err(McpError::invalid_params(
                 format!("unknown tool `{other}`"),

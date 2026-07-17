@@ -46,12 +46,19 @@ fn spec_for(agent: &str) -> Result<AgentSpec> {
 }
 
 /// The Greda MCP server entry an agent config should contain. stdio transport:
-/// the agent spawns `greda serve --stdio` per session, so no secret is written
-/// into the file (the HTTP daemon's Bearer token stays in the OS keystore).
+/// the agent spawns `greda serve` per session (stdio is the default; there is no
+/// `--stdio` flag — `--http` is the only opt), so no secret is written into the
+/// file (the HTTP daemon's Bearer token stays in the OS keystore). `command` is
+/// the absolute path to the running binary so it resolves even when `greda` is
+/// not on the agent's PATH.
 fn greda_server_entry() -> Value {
+    let command = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.to_str().map(str::to_string))
+        .unwrap_or_else(|| "greda".to_string());
     json!({
-        "command": "greda",
-        "args": ["serve", "--stdio"]
+        "command": command,
+        "args": ["serve"]
     })
 }
 
@@ -145,8 +152,10 @@ mod tests {
         let spec = spec_for("claude-code").unwrap();
         let doc = merged_document(&spec, None);
         let greda = &doc["mcpServers"]["greda"];
-        assert_eq!(greda["command"], "greda");
-        assert_eq!(greda["args"][0], "serve");
+        // command is the absolute binary path (falls back to "greda"); args is
+        // exactly ["serve"] — stdio is the default, there is no `--stdio` flag.
+        assert!(greda["command"].is_string());
+        assert_eq!(greda["args"], json!(["serve"]));
     }
 
     #[test]

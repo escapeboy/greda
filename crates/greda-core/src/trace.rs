@@ -72,6 +72,44 @@ pub fn callees(conn: &Connection, symbol: &str) -> Result<Vec<TraceHit>> {
     collect(stmt.query_map(rusqlite::params![symbol, local], row_to_hit)?)
 }
 
+/// Shortest call path from `from` to `to` (by local-name matching over `CALLS`),
+/// as a list of qnames beginning with `from` and ending at a symbol whose local
+/// name is `to`. BFS, bounded by `max_depth` hops. `None` if unreachable.
+pub fn paths_between(
+    conn: &Connection,
+    from: &str,
+    to: &str,
+    max_depth: usize,
+) -> Result<Option<Vec<String>>> {
+    use std::collections::{HashSet, VecDeque};
+    let target = local_name(to);
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut queue: VecDeque<Vec<String>> = VecDeque::new();
+    queue.push_back(vec![from.to_string()]);
+    seen.insert(local_name(from).to_string());
+
+    while let Some(path) = queue.pop_front() {
+        if path.len() > max_depth + 1 {
+            continue;
+        }
+        let tip = path.last().unwrap().clone();
+        for hit in callees(conn, &tip)? {
+            let ln = local_name(&hit.qname).to_string();
+            if ln == target {
+                let mut done = path.clone();
+                done.push(hit.qname);
+                return Ok(Some(done));
+            }
+            if seen.insert(ln) {
+                let mut next = path.clone();
+                next.push(hit.qname);
+                queue.push_back(next);
+            }
+        }
+    }
+    Ok(None)
+}
+
 fn row_to_hit(r: &rusqlite::Row) -> rusqlite::Result<TraceHit> {
     Ok(TraceHit {
         qname: r.get(0)?,

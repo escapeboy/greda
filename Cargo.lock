@@ -2203,6 +2203,7 @@ dependencies = [
  "greda-core",
  "keyring",
  "rmcp",
+ "rusqlite",
  "schemars",
  "serde",
  "serde_json",
