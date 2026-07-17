@@ -1,0 +1,363 @@
+//! Laravel route extraction — `greda routes`, S7 UI follow-up.
+//!
+//! Static-text extraction (no PHP execution): scans `routes/*.php` for
+//! `Route::{get,post,put,patch,delete,options,any}(...)` and
+//! `Route::resource(...)`/`Route::apiResource(...)` calls, and reports
+//! method + path + handler. This is honest, not exhaustive — routes
+//! registered dynamically (loops, conditionals, package service providers)
+//! are invisible to static text scanning, same honesty stance as the rest of
+//! Greda's provenance model (docs/ux-design.md: never invent rows).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+
+use crate::error::Result;
+
+/// One extracted route registration.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RouteEntry {
+    pub method: String,
+    pub path: String,
+    pub handler: String,
+    pub file: String,
+    pub line: usize,
+}
+
+const HTTP_METHODS: &[&str] = &["get", "post", "put", "patch", "delete", "options", "any"];
+
+const RESOURCE_ACTIONS: &[(&str, &str, &str)] = &[
+    // (action, http method, path suffix relative to the resource base)
+    ("index", "GET", ""),
+    ("create", "GET", "/create"),
+    ("store", "POST", ""),
+    ("show", "GET", "/{id}"),
+    ("edit", "GET", "/{id}/edit"),
+    ("update", "PUT", "/{id}"),
+    ("destroy", "DELETE", "/{id}"),
+];
+
+/// API resources omit the two HTML-form-only actions (`create`, `edit`).
+const API_RESOURCE_ACTIONS: &[&str] = &["index", "store", "show", "update", "destroy"];
+
+/// Walk `<repo>/routes/**/*.php` and extract every route registration found.
+/// Returns an empty vec (not an error) when the project has no `routes/`
+/// directory or no static routes — the caller renders the honest empty state.
+pub fn extract(repo: &Path) -> Result<Vec<RouteEntry>> {
+    let routes_dir = repo.join("routes");
+    let mut out = Vec::new();
+    if !routes_dir.is_dir() {
+        return Ok(out);
+    }
+    let mut files = Vec::new();
+    collect_php_files(&routes_dir, &mut files);
+    files.sort();
+    for file in files {
+        let rel = file
+            .strip_prefix(repo)
+            .unwrap_or(&file)
+            .to_string_lossy()
+            .into_owned();
+        let Ok(src) = fs::read_to_string(&file) else {
+            continue;
+        };
+        out.extend(extract_from_source(&src, &rel));
+    }
+    Ok(out)
+}
+
+fn collect_php_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_php_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "php") {
+            out.push(path);
+        }
+    }
+}
+
+/// Scan one file's source for `Route::...(` calls, using balanced-paren
+/// matching (not a single-line regex) so multi-line calls parse correctly.
+fn extract_from_source(src: &str, file: &str) -> Vec<RouteEntry> {
+    let mut out = Vec::new();
+    let bytes = src.as_bytes();
+    let mut i = 0usize;
+    while let Some(rel) = src[i..].find("Route::") {
+        let start = i + rel;
+        let after = start + "Route::".len();
+        let Some((name, name_end)) = read_ident(src, after) else {
+            i = after;
+            continue;
+        };
+        let Some(paren_start) = skip_ws(src, name_end).filter(|&p| bytes[p] == b'(') else {
+            i = name_end;
+            continue;
+        };
+        let Some(paren_end) = find_matching_paren(src, paren_start) else {
+            i = name_end;
+            continue;
+        };
+        let args_src = &src[paren_start + 1..paren_end];
+        let line = 1 + src[..start].matches('\n').count();
+        emit_for_call(&name, args_src, file, line, &mut out);
+        i = paren_end + 1;
+    }
+    out
+}
+
+fn read_ident(s: &str, from: usize) -> Option<(String, usize)> {
+    let bytes = s.as_bytes();
+    let mut end = from;
+    while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
+        end += 1;
+    }
+    if end == from {
+        return None;
+    }
+    Some((s[from..end].to_string(), end))
+}
+
+fn skip_ws(s: &str, from: usize) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut i = from;
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if i < bytes.len() { Some(i) } else { None }
+}
+
+/// `open` indexes a `(`; returns the index of its matching `)`, tracking
+/// nested `()[]{}` and skipping content inside string literals (so a `)`
+/// or `,` inside a quoted string never confuses the depth count).
+fn find_matching_paren(s: &str, open: usize) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut depth = 0i32;
+    let mut i = open;
+    let mut in_string: Option<u8> = None;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if let Some(q) = in_string {
+            if c == b'\\' {
+                i += 2;
+                continue;
+            }
+            if c == q {
+                in_string = None;
+            }
+        } else {
+            match c {
+                b'\'' | b'"' => in_string = Some(c),
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Split `args` on top-level commas (respecting `()[]{}` nesting and string
+/// literals), trimming whitespace off each piece.
+fn split_top_level_args(args: &str) -> Vec<String> {
+    let bytes = args.as_bytes();
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut in_string: Option<u8> = None;
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if let Some(q) = in_string {
+            if c == b'\\' {
+                i += 2;
+                continue;
+            }
+            if c == q {
+                in_string = None;
+            }
+        } else {
+            match c {
+                b'\'' | b'"' => in_string = Some(c),
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' => depth -= 1,
+                b',' if depth == 0 => {
+                    out.push(args[start..i].trim().to_string());
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    let tail = args[start..].trim();
+    if !tail.is_empty() {
+        out.push(tail.to_string());
+    }
+    out
+}
+
+fn unquote(s: &str) -> String {
+    let s = s.trim();
+    if s.len() >= 2 {
+        let bytes = s.as_bytes();
+        let first = bytes[0];
+        let last = bytes[bytes.len() - 1];
+        if (first == b'\'' || first == b'"') && first == last {
+            return s[1..s.len() - 1].to_string();
+        }
+    }
+    s.to_string()
+}
+
+/// Best-effort handler description from a route's second argument. Never
+/// fabricates specifics it can't see in the source text.
+fn describe_handler(arg: &str) -> String {
+    let arg = arg.trim();
+    if arg.starts_with('[') {
+        // `[FooController::class, 'method']`
+        let inner = arg.trim_start_matches('[').trim_end_matches(']');
+        let parts = split_top_level_args(inner);
+        if parts.len() == 2 {
+            let class = parts[0].trim().trim_end_matches("::class").to_string();
+            let method = unquote(&parts[1]);
+            let short = class.rsplit(['\\', '/']).next().unwrap_or(&class);
+            return format!("{short}::{method}");
+        }
+        return "[array handler]".to_string();
+    }
+    if arg.starts_with("function") || arg.starts_with("fn(") || arg.starts_with("fn (") {
+        return "Closure".to_string();
+    }
+    if (arg.starts_with('\'') || arg.starts_with('"')) && arg.contains('@') {
+        let s = unquote(arg);
+        if let Some((class, method)) = s.split_once('@') {
+            let short = class.rsplit(['\\', '/']).next().unwrap_or(class);
+            return format!("{short}::{method}");
+        }
+        return s;
+    }
+    if arg.ends_with("::class") {
+        let class = arg.trim_end_matches("::class");
+        let short = class.rsplit(['\\', '/']).next().unwrap_or(class);
+        return format!("{short}::__invoke");
+    }
+    if arg.starts_with('\'') || arg.starts_with('"') {
+        return unquote(arg);
+    }
+    arg.to_string()
+}
+
+fn emit_for_call(name: &str, args_src: &str, file: &str, line: usize, out: &mut Vec<RouteEntry>) {
+    let args = split_top_level_args(args_src);
+    let lname = name.to_ascii_lowercase();
+
+    if HTTP_METHODS.contains(&lname.as_str()) && args.len() >= 2 {
+        out.push(RouteEntry {
+            method: lname.to_ascii_uppercase(),
+            path: unquote(&args[0]),
+            handler: describe_handler(&args[1]),
+            file: file.to_string(),
+            line,
+        });
+        return;
+    }
+
+    if lname == "match" && args.len() >= 3 {
+        // Route::match(['get', 'post'], '/path', handler)
+        let methods_src = args[0].trim().trim_start_matches('[').trim_end_matches(']');
+        let handler = describe_handler(&args[2]);
+        let path = unquote(&args[1]);
+        for m in split_top_level_args(methods_src) {
+            out.push(RouteEntry {
+                method: unquote(&m).to_ascii_uppercase(),
+                path: path.clone(),
+                handler: handler.clone(),
+                file: file.to_string(),
+                line,
+            });
+        }
+        return;
+    }
+
+    if (lname == "resource" || lname == "apiresource") && args.len() >= 2 {
+        let base = unquote(&args[0]);
+        let controller = describe_handler(&args[1]);
+        let controller_class = controller
+            .split("::")
+            .next()
+            .unwrap_or(&controller)
+            .to_string();
+        let allowed: Vec<&str> = if lname == "apiresource" {
+            API_RESOURCE_ACTIONS.to_vec()
+        } else {
+            RESOURCE_ACTIONS.iter().map(|(a, _, _)| *a).collect()
+        };
+        for (action, method, suffix) in RESOURCE_ACTIONS {
+            if !allowed.contains(action) {
+                continue;
+            }
+            out.push(RouteEntry {
+                method: (*method).to_string(),
+                path: format!("/{base}{suffix}"),
+                handler: format!("{controller_class}::{action}"),
+                file: file.to_string(),
+                line,
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_simple_get() {
+        let src = r#"Route::get('/health', [HealthController::class, 'index']);"#;
+        let hits = extract_from_source(src, "routes/web.php");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].method, "GET");
+        assert_eq!(hits[0].path, "/health");
+        assert_eq!(hits[0].handler, "HealthController::index");
+    }
+
+    #[test]
+    fn extracts_at_syntax_and_multiline() {
+        let src = "Route::post(\n  '/users',\n  'UserController@store'\n);";
+        let hits = extract_from_source(src, "routes/api.php");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].method, "POST");
+        assert_eq!(hits[0].path, "/users");
+        assert_eq!(hits[0].handler, "UserController::store");
+    }
+
+    #[test]
+    fn expands_api_resource() {
+        let src = r#"Route::apiResource('posts', PostController::class);"#;
+        let hits = extract_from_source(src, "routes/api.php");
+        assert_eq!(hits.len(), 5);
+        assert!(hits.iter().any(|h| h.method == "GET" && h.path == "/posts"));
+        assert!(
+            hits.iter()
+                .any(|h| h.method == "DELETE" && h.path == "/posts/{id}")
+        );
+        assert!(!hits.iter().any(|h| h.path == "/posts/create"));
+    }
+
+    #[test]
+    fn ignores_non_route_calls() {
+        let src = "Foo::bar('/nope', 'x');";
+        assert!(extract_from_source(src, "routes/web.php").is_empty());
+    }
+}

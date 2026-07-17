@@ -63,13 +63,22 @@ struct SnapshotData {
     let subgraph: Subgraph?
     let positions: [Position]
     let coverage: Coverage?
+    /// Static routes fixture (`s7-<project>-routes.json`, `{routes:[...]}`
+    /// shaped like `greda routes`'s output) — absent for projects with no
+    /// static routes, same honest-empty-state contract as the live app.
+    let routes: [RouteEntry]
+    let projectName: String
 
     init(repo: URL) {
         let web = repo.appendingPathComponent("web")
         let results = repo.appendingPathComponent("bench/results")
-        subgraph = Self.load(web.appendingPathComponent("s7-koel-subgraph.json"))
+        let name = ProcessInfo.processInfo.environment["GREDA_PROJECT"] ?? "koel"
+        projectName = name == "koel" ? "koel-app" : name
+        subgraph = Self.load(web.appendingPathComponent("s7-\(name)-subgraph.json"))
         positions = Self.load(results.appendingPathComponent("s7-native-positions.json")) ?? []
-        coverage = Self.load(web.appendingPathComponent("s7-koel-coverage.json"))
+        coverage = Self.load(web.appendingPathComponent("s7-\(name)-coverage.json"))
+        let routesDoc: RoutesDoc? = Self.load(web.appendingPathComponent("s7-\(name)-routes.json"))
+        routes = routesDoc?.routes ?? []
     }
 
     private static func load<T: Decodable>(_ url: URL) -> T? {
@@ -83,7 +92,7 @@ struct SnapshotData {
         guard let sg = subgraph else { return nil }
         let lsp = sg.edges.filter { $0.provenance == "lsp" || $0.provenance == "runtime" }.count
         let frac = sg.edges.isEmpty ? 0 : Double(lsp) / Double(sg.edges.count)
-        return Project(name: "koel-app", nodeCount: sg.nodes.count, lspFraction: frac, fresh: true)
+        return Project(name: projectName, nodeCount: sg.nodes.count, lspFraction: frac, fresh: true)
     }
 }
 
@@ -102,9 +111,12 @@ private struct WindowFrame: View {
                 Divider()
                 center.frame(width: centerSize.width, height: centerSize.height)
                 Divider()
-                InspectorView(node: rootNode, position: rootPos,
-                              callers: callers, callees: callees,
-                              covered: rootPos.map { data.coveredIds.contains($0.id) } ?? false)
+                InspectorView(
+                    projectName: data.projectName,
+                    selection: rootNode.map { SelectedSymbol(qname: $0.qname, file: $0.file, nodeId: $0.id) },
+                    layer: rootPos?.layer,
+                    callers: callers, callees: callees,
+                    covered: rootPos.map { data.coveredIds.contains($0.id) })
                     .frame(width: Spacing.inspectorWidth)
             }
         }
@@ -157,7 +169,7 @@ private struct WindowFrame: View {
             case .architecture:
                 ArchitectureView(nodes: sg.nodes)
             case .routes:
-                RoutesView(nodes: sg.nodes, coveredIds: data.coveredIds)
+                RoutesView(projectName: data.projectName, routes: data.routes)
             }
         } else {
             Text("no data").foregroundStyle(ThemeColor.textTertiary)

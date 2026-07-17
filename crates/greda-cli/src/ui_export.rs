@@ -59,6 +59,13 @@ struct Bucket {
     id: i64,
     key: String,
     members: Vec<i64>,
+    /// Each member's (qname, file), same order/length as `members`, captured
+    /// HERE — before the caller absorbs members out of `nodes` below. Looking
+    /// them up from `nodes` later (at JSON-serialization time) would always
+    /// find nothing, since `nodes.remove` already deleted every absorbed
+    /// caller by then (this was a real bug: `members` in the wire JSON was
+    /// always empty).
+    member_info: Vec<(String, String)>,
 }
 
 /// Directory-of-file bucket key. Callers without a file (e.g. builtin/external
@@ -138,7 +145,23 @@ fn cluster_high_fanin(
                 bucket_edges.insert((id, hub));
             }
         }
-        buckets.push(Bucket { id, key, members });
+        // Capture qname/file now, while `m` is still a live entry in `nodes`
+        // (the removal loop below deletes every absorbed member).
+        let member_info = members
+            .iter()
+            .map(|m| {
+                nodes
+                    .get(m)
+                    .map(|n| (n.qname.clone(), n.file.clone()))
+                    .unwrap_or_else(|| ("?".to_string(), String::new()))
+            })
+            .collect();
+        buckets.push(Bucket {
+            id,
+            key,
+            members,
+            member_info,
+        });
     }
 
     // A bucket absorbs its members' identity: once a caller is represented by a
@@ -287,12 +310,18 @@ pub fn run(
         .iter()
         .map(|(id, info)| match bucket_info.get(id) {
             Some(b) => {
-                let shown: Vec<&str> = b
-                    .members
-                    .iter()
-                    .filter_map(|m| nodes.get(m).map(|n| n.qname.as_str()))
-                    .take(MAX_BUCKET_MEMBERS)
-                    .collect();
+                // From `Bucket::member_info` (captured before absorbed callers
+                // were removed from `nodes` — see its doc comment), NOT a fresh
+                // `nodes.get(m)` lookup, which would find nothing here.
+                let shown: Vec<&str> =
+                    b.member_info.iter().take(MAX_BUCKET_MEMBERS).map(|(q, _)| q.as_str()).collect();
+                // Parallel to `members` (same order/length): each caller's
+                // repo-relative file, for the drill-in row's file column. Its own
+                // key (not folded into `members`) so decoding older fixtures
+                // without it (pre-dating this field) still succeeds — the key is
+                // simply absent there, not type-mismatched.
+                let shown_files: Vec<&str> =
+                    b.member_info.iter().take(MAX_BUCKET_MEMBERS).map(|(_, f)| f.as_str()).collect();
                 json!({
                     "id": id,
                     "qname": info.qname,
@@ -300,12 +329,15 @@ pub fn run(
                     "label": info.qname,
                     "count": b.members.len(),
                     "members": shown,
+                    "member_files": shown_files,
                     "members_overflow": b.members.len().saturating_sub(shown.len()),
                 })
             }
             None => match hub_totals.get(id) {
-                Some(&total) => json!({ "id": id, "qname": info.qname, "inbound_total": total }),
-                None => json!({ "id": id, "qname": info.qname }),
+                Some(&total) => {
+                    json!({ "id": id, "qname": info.qname, "file": info.file, "inbound_total": total })
+                }
+                None => json!({ "id": id, "qname": info.qname, "file": info.file }),
             },
         })
         .collect();

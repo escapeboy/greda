@@ -21,6 +21,28 @@ final class AdminClient: ObservableObject {
     @Published var coverage: Coverage?
     @Published var status: String = "loading…"
 
+    /// The db + repo behind the currently-loaded graph — nil for the bundled
+    /// koel-app fixture (static JSON, no live db), set once a real
+    /// `IndexedProject` is loaded (`loadProject`). Navigation (`loadSymbol`,
+    /// `search`) needs a live db, so those affordances are disabled without it.
+    @Published private(set) var currentDbPath: String?
+    private var currentRepoURL: URL?
+
+    /// Root qnames visited before the current one, oldest first — `goBack()`
+    /// pops the last entry and re-roots there. Cheap breadcrumb, no full
+    /// history stack of positions/edges.
+    @Published private(set) var breadcrumb: [String] = []
+
+    /// Symbol search (Task #3 — `greda search`, the way to jump to ANY symbol).
+    @Published var searchResults: [SearchHit] = []
+    @Published var isSearching: Bool = false
+
+    /// Routes extracted from `<repo>/routes/**/*.php` for the current project
+    /// (Task #5). Empty for projects with no static routes (or the koel
+    /// fixture, which registers routes dynamically) — RoutesView renders the
+    /// honest empty state in that case, never invented rows.
+    @Published private(set) var routes: [RouteEntry] = []
+
     /// Projects added via the sidebar "+" affordance and indexed on-device.
     @Published var indexedProjects: [IndexedProject] = []
     @Published var intelephenseStatus: IntelephenseStatus = .unknown
@@ -121,6 +143,7 @@ final class AdminClient: ObservableObject {
         let bin = Self.resolveGredaBinary()
         let repoURL = p.repoURL
         let name = p.name
+        let dbPath = repoURL.appendingPathComponent(".greda").appendingPathComponent("\(name).db").path
         let loaded = await Task.detached { Self.runUiExport(bin: bin, repoURL: repoURL, name: name) }.value
         guard let loaded else {
             status = "Couldn't load \(name) — is it indexed? (Re-index, then View)"
@@ -130,7 +153,103 @@ final class AdminClient: ObservableObject {
         positions = loaded.positions
         coverage = loaded.coverage
         currentProjectName = name
+        currentDbPath = dbPath
+        currentRepoURL = repoURL
+        breadcrumb = []
+        searchResults = []
+        routes = []
         status = "\(loaded.positions.count) nodes · \(loaded.subgraph.edges.count) CALLS edges"
+        await fetchRoutes(bin: bin, repoURL: repoURL)
+    }
+
+    // MARK: - Navigable re-root (Task #2)
+
+    /// Re-roots the canvas at `qname` by re-running `ui-export --root=<qname>`
+    /// against the CURRENTLY loaded project's db, and publishes the result —
+    /// same shape `loadProject` publishes, so the canvas/inspector/provenance
+    /// bar all reflect the new root. No-op (with a status message) when no
+    /// live db is tracked (the bundled koel-app fixture has none).
+    func loadSymbol(_ qname: String, pushBreadcrumb: Bool = true) async {
+        guard let dbPath = currentDbPath else {
+            status = "Can't navigate — \(currentProjectName) has no live index (add/index a project first)"
+            return
+        }
+        let previousRoot = subgraph?.root
+        status = "Focusing on \(qname)…"
+        let bin = Self.resolveGredaBinary()
+        let repoURL = currentRepoURL
+        let loaded = await Task.detached {
+            let scoped = repoURL?.startAccessingSecurityScopedResource() ?? false
+            defer { if scoped { repoURL?.stopAccessingSecurityScopedResource() } }
+            return Self.runUiExportAtDb(bin: bin, dbPath: dbPath, root: qname)
+        }.value
+        guard let loaded else {
+            status = "`\(qname)` not found in \(currentProjectName)'s graph"
+            return
+        }
+        if pushBreadcrumb, let previousRoot {
+            breadcrumb.append(previousRoot)
+        }
+        subgraph = loaded.subgraph
+        positions = loaded.positions
+        coverage = loaded.coverage
+        searchResults = []
+        status = "\(loaded.positions.count) nodes · \(loaded.subgraph.edges.count) CALLS edges"
+    }
+
+    /// Pop the breadcrumb and re-root at the previous symbol.
+    func goBack() async {
+        guard let previous = breadcrumb.popLast() else { return }
+        await loadSymbol(previous, pushBreadcrumb: false)
+    }
+
+    // MARK: - Symbol search (Task #3)
+
+    /// Runs `greda search <query> --db <current db> --mode bm25 --k 20` and
+    /// publishes the hits. Clears results (no-op, not an error state) when
+    /// there's no live db or the query is empty.
+    func search(_ query: String) async {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let dbPath = currentDbPath, !trimmed.isEmpty else {
+            searchResults = []
+            return
+        }
+        isSearching = true
+        let bin = Self.resolveGredaBinary()
+        let hits = await Task.detached { Self.runSearch(bin: bin, dbPath: dbPath, query: trimmed) }.value
+        isSearching = false
+        searchResults = hits ?? []
+    }
+
+    // MARK: - Trace counts for an unfocused bucket member (Task #1)
+
+    /// Callers/callees counts for a qname that may not be a node in the
+    /// current subgraph (e.g. a bucket member picked but not yet focused).
+    /// Runs `greda trace --mode callers|callees`. nil when there's no live db.
+    func traceCounts(for qname: String) async -> (callers: Int, callees: Int)? {
+        guard let dbPath = currentDbPath else { return nil }
+        let bin = Self.resolveGredaBinary()
+        return await Task.detached {
+            guard let callers = Self.runTrace(bin: bin, dbPath: dbPath, qname: qname, mode: "callers"),
+                  let callees = Self.runTrace(bin: bin, dbPath: dbPath, qname: qname, mode: "callees")
+            else { return nil }
+            return (callers.count, callees.count)
+        }.value
+    }
+
+    // MARK: - Route extraction (Task #5)
+
+    /// Runs `greda routes <repo>` and publishes the static Laravel route table
+    /// for this project. Best-effort: a project with no `routes/` directory
+    /// (or the extraction failing) simply leaves `routes` empty — RoutesView
+    /// renders the honest per-project empty state, never invented rows.
+    private func fetchRoutes(bin: String, repoURL: URL) async {
+        let hits = await Task.detached {
+            let scoped = repoURL.startAccessingSecurityScopedResource()
+            defer { if scoped { repoURL.stopAccessingSecurityScopedResource() } }
+            return Self.runRoutes(bin: bin, repoURL: repoURL)
+        }.value
+        routes = hits ?? []
     }
 
     /// Runs `greda ui-export` synchronously (off the main actor) and decodes its
@@ -139,8 +258,16 @@ final class AdminClient: ObservableObject {
         let scoped = repoURL.startAccessingSecurityScopedResource()
         defer { if scoped { repoURL.stopAccessingSecurityScopedResource() } }
         let db = repoURL.appendingPathComponent(".greda").appendingPathComponent("\(name).db")
-        guard FileManager.default.fileExists(atPath: db.path) else { return nil }
-        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("greda-ui-\(name)")
+        return runUiExportAtDb(bin: bin, dbPath: db.path, root: nil)
+    }
+
+    /// Shared `ui-export` runner: writes to a fresh temp dir and decodes the
+    /// three artefacts. `root` re-roots the extracted subgraph at that qname
+    /// (nil = the engine's default highest-degree hub). Caller is responsible
+    /// for any security-scoped resource access this db path requires.
+    nonisolated private static func runUiExportAtDb(bin: String, dbPath: String, root: String?) -> LoadedGraph? {
+        guard FileManager.default.fileExists(atPath: dbPath) else { return nil }
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("greda-ui-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         let sub = tmp.appendingPathComponent("subgraph.json")
         let pos = tmp.appendingPathComponent("positions.json")
@@ -148,8 +275,10 @@ final class AdminClient: ObservableObject {
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: bin)
-        proc.arguments = ["ui-export", "--db", db.path, "--subgraph", sub.path,
-                          "--positions", pos.path, "--coverage", cov.path, "--max-nodes", "500"]
+        var args = ["ui-export", "--db", dbPath, "--subgraph", sub.path,
+                    "--positions", pos.path, "--coverage", cov.path, "--max-nodes", "500"]
+        if let root { args += ["--root", root] }
+        proc.arguments = args
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice
         guard (try? proc.run()) != nil else { return nil }
@@ -162,6 +291,56 @@ final class AdminClient: ObservableObject {
         else { return nil }
         let cv = (try? Data(contentsOf: cov)).flatMap { try? JSONDecoder().decode(Coverage.self, from: $0) }
         return LoadedGraph(subgraph: sg, positions: ps, coverage: cv)
+    }
+
+    /// Runs `greda search` and decodes its stdout JSON array. Output is small
+    /// (`--k` results), so reading it fully before `waitUntilExit()` is safe.
+    nonisolated private static func runSearch(bin: String, dbPath: String, query: String) -> [SearchHit]? {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: bin)
+        proc.arguments = ["search", query, "--db", dbPath, "--mode", "bm25", "--k", "20"]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        guard (try? proc.run()) != nil else { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0 else { return nil }
+        return try? JSONDecoder().decode([SearchHit].self, from: data)
+    }
+
+    /// Runs `greda trace` and decodes its stdout JSON array.
+    nonisolated private static func runTrace(bin: String, dbPath: String, qname: String, mode: String) -> [TraceHit]? {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: bin)
+        proc.arguments = ["trace", qname, "--mode", mode, "--db", dbPath]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        guard (try? proc.run()) != nil else { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0 else { return nil }
+        return try? JSONDecoder().decode([TraceHit].self, from: data)
+    }
+
+    /// Runs `greda routes` and decodes its stdout JSON doc. Absence of a
+    /// `routes/` directory is not an error (empty array), so this returning
+    /// nil specifically means the process itself failed to run/exit cleanly.
+    nonisolated private static func runRoutes(bin: String, repoURL: URL) -> [RouteEntry]? {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: bin)
+        proc.arguments = ["routes", repoURL.path]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        guard (try? proc.run()) != nil else { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0,
+              let doc = try? JSONDecoder().decode(RoutesDoc.self, from: data)
+        else { return nil }
+        return doc.routes
     }
 
     // MARK: - Add a project (sidebar "+", ADR-0006 security-scoped bookmark)

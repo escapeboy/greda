@@ -15,6 +15,9 @@ struct Position: Decodable, Identifiable {
 struct SubgraphNode: Decodable, Identifiable {
     let id: Int
     let qname: String
+    /// Repo-relative file. Absent on fixtures written before this field existed
+    /// (decodes to nil, not a decode error — see `ui_export.rs`).
+    let file: String?
     /// Present only on synthesized cluster nodes (star-topology defence): a
     /// bucket node stands in for many high fan-in callers grouped by their
     /// containing directory (see `greda-cli/src/ui_export.rs`). `nil`/absent on
@@ -26,6 +29,9 @@ struct SubgraphNode: Decodable, Identifiable {
     let count: Int?
     /// A capped sample of the bucket's constituent caller qnames (drill-in).
     let members: [String]?
+    /// Parallel to `members` (same order/length): each member's repo-relative
+    /// file. Absent on fixtures written before this field existed.
+    let member_files: [String]?
     /// How many more callers exist beyond `members` (0 if `members` is complete).
     let members_overflow: Int?
     /// Present only on a hub node whose callers were clustered: the original
@@ -34,6 +40,15 @@ struct SubgraphNode: Decodable, Identifiable {
     let inbound_total: Int?
 
     var isBucket: Bool { kind == "bucket" }
+
+    /// Bucket members zipped with their file (best-effort — `member_files` may
+    /// be shorter/absent on older fixtures, in which case file is nil per row).
+    var memberEntries: [(qname: String, file: String?)] {
+        guard let members else { return [] }
+        return members.enumerated().map { i, q in
+            (q, member_files?.indices.contains(i) == true ? member_files?[i] : nil)
+        }
+    }
 }
 
 struct SubgraphEdge: Decodable {
@@ -48,6 +63,51 @@ struct Subgraph: Decodable {
     let root_id: Int
     let nodes: [SubgraphNode]
     let edges: [SubgraphEdge]
+}
+
+/// One `greda search` hit (`[{qname,file,score}]`).
+struct SearchHit: Decodable, Identifiable {
+    let qname: String
+    let file: String
+    let score: Double
+    var id: String { qname }
+}
+
+/// One `greda trace` hit (`[{qname,file,provenance}]`).
+struct TraceHit: Decodable {
+    let qname: String
+    let file: String
+    let provenance: String
+}
+
+/// One `greda routes` entry.
+struct RouteEntry: Decodable, Identifiable {
+    let method: String
+    let path: String
+    let handler: String
+    let file: String
+    let line: Int
+    var id: String { "\(method) \(path) \(line)" }
+}
+
+struct RoutesDoc: Decodable {
+    let routes: [RouteEntry]
+}
+
+/// The symbol currently shown in the inspector. Either a real node in the
+/// loaded subgraph (`nodeId` set — full metrics available from the subgraph
+/// itself) or a bucket member picked before being focused into the graph
+/// (`nodeId` nil — the inspector fetches caller/callee counts via `greda
+/// trace` and offers a "Focus" action to re-root the canvas there).
+struct SelectedSymbol: Identifiable, Equatable {
+    let qname: String
+    let file: String?
+    let nodeId: Int?
+
+    static func == (lhs: SelectedSymbol, rhs: SelectedSymbol) -> Bool {
+        lhs.qname == rhs.qname && lhs.nodeId == rhs.nodeId
+    }
+    var id: String { qname }
 }
 
 struct CoverageNode: Decodable {

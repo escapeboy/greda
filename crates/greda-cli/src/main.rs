@@ -11,6 +11,7 @@ mod emit_s4;
 mod index_cmd;
 mod resolve_cmd;
 mod retrieval;
+mod routes_cmd;
 mod service_cmd;
 mod ui_export;
 
@@ -167,6 +168,17 @@ enum Cmd {
         #[arg(long, default_value_t = 500)]
         max_nodes: usize,
     },
+    /// Statically extract Laravel routes from `<repo>/routes/**/*.php`
+    /// (`Route::get|post|put|patch|delete|any|match` + `resource`/`apiResource`).
+    /// Text-scan, not framework execution — routes registered dynamically are
+    /// invisible here, same honesty stance as the rest of the index.
+    Routes {
+        /// Path to the repository root.
+        repo: String,
+        /// Also write the JSON to this path (the macOS UI's routes fixture).
+        #[arg(long)]
+        out: Option<String>,
+    },
     /// Install / uninstall the background `greda serve` daemon as an OS service
     /// (launchd on macOS, systemd --user on Linux) — the no-terminal story.
     Service {
@@ -268,6 +280,7 @@ fn main() -> anyhow::Result<()> {
             root,
             max_nodes,
         } => ui_export::run(&db, &subgraph, &positions, coverage, root, max_nodes),
+        Cmd::Routes { repo, out } => routes_cmd::run(&repo, out),
         Cmd::EmitS4 => emit_s4::run(),
         Cmd::Serve { http } => serve(http),
         Cmd::Service { action } => match action {

@@ -18,6 +18,7 @@ pub mod layout;
 pub mod model;
 pub mod parse;
 pub mod query;
+pub mod routes;
 pub mod schema;
 pub mod search;
 pub mod trace;

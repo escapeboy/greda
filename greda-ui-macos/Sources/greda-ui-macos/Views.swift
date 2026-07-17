@@ -44,51 +44,117 @@ struct ArchitectureView: View {
     }
 }
 
-/// Routes — a TABLE, never a graph. koel registers routes dynamically, so the
-/// syntactic index has no Route nodes; the table shows the honest empty state
-/// rather than inventing rows. For a codebase with static routes it lists
-/// method / path / handler / call depth / touches-DB / has-test.
+/// Routes — a TABLE, never a graph. Backed by `greda routes` (static-text scan
+/// of `<repo>/routes/**/*.php` for `Route::get|post|...` + `resource`/
+/// `apiResource`), so a Laravel/PHP project with static routes gets a real,
+/// scannable table: method / path / handler / file. A project with no
+/// `routes/` directory, or one that (like koel) registers routes dynamically,
+/// gets the honest empty state for ITS actual name — never invented rows and
+/// never another project's name.
 struct RoutesView: View {
-    let nodes: [SubgraphNode]
-    let coveredIds: Set<Int>
+    let projectName: String
+    let routes: [RouteEntry]
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.md) {
-            SectionLabel("Routes")
-            Text("No routes indexed for koel-app").font(Typography.title3)
+            SectionLabel("Routes", systemImage: "signpost.right")
+            if routes.isEmpty {
+                emptyState
+            } else {
+                table
+            }
+        }
+        .padding(Spacing.xl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(ThemeColor.background)
+    }
+
+    private var emptyState: some View {
+        VStack(alignment: .leading, spacing: Spacing.md) {
+            Text("No static routes found for \(projectName)").font(Typography.title3)
                 .foregroundStyle(ThemeColor.textPrimary)
-            Text("koel registers its routes dynamically, so the syntactic index sees no route table. This view is a TABLE, never a graph — for a Laravel/PHP codebase with static routes it is the highest-value screen, because a table is how you scan 200 routes.")
+            Text("`greda routes` scans \(projectName)'s `routes/**/*.php` for `Route::get|post|put|patch|delete|any` and `resource`/`apiResource` calls. Either this project has no `routes/` directory, or it registers routes dynamically (loops, conditionals, package service providers) — invisible to static text scanning, same honesty stance as the rest of the index. This view is a TABLE, never a graph — for a Laravel/PHP codebase with static routes it's the highest-value screen, because a table is how you scan 200 routes.")
                 .font(Typography.callout).foregroundStyle(ThemeColor.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
-
-            // The table's columns, shown as an illustrative header so the intended
-            // shape reads even when this project has no static routes to populate it.
-            VStack(spacing: 0) {
-                HStack(spacing: Spacing.lg) {
-                    Text("METHOD").frame(width: 70, alignment: .leading)
-                    Text("PATH").frame(maxWidth: .infinity, alignment: .leading)
-                    Text("HANDLER").frame(width: 180, alignment: .leading)
-                    Text("DEPTH").frame(width: 60, alignment: .leading)
-                    Text("DB").frame(width: 40, alignment: .leading)
-                    Text("TEST").frame(width: 50, alignment: .leading)
-                }
-                .font(Typography.caption).tracking(0.6).foregroundStyle(ThemeColor.textTertiary)
-                .padding(.horizontal, Spacing.md).padding(.vertical, Spacing.sm)
-                .background(ThemeColor.surfaceHover)
-                Divider()
-                Text("— no rows for this project —")
+            tableShell {
+                Text("— no rows for \(projectName) —")
                     .font(Typography.codeSmall).foregroundStyle(ThemeColor.textTertiary)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, Spacing.xl)
             }
-            .background(ThemeColor.surfaceRaised, in: RoundedRectangle(cornerRadius: Radii.card))
-            .overlay(RoundedRectangle(cornerRadius: Radii.card).strokeBorder(ThemeColor.borderSubtle, lineWidth: 1))
-            .padding(.top, Spacing.sm)
         }
-        .padding(Spacing.xl)
         .frame(maxWidth: 760, alignment: .topLeading)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(ThemeColor.background)
+    }
+
+    private var table: some View {
+        VStack(alignment: .leading, spacing: Spacing.sm) {
+            Text("\(routes.count) routes extracted from \(projectName)'s routes/**/*.php")
+                .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
+            tableShell {
+                SnapshotAwareScroll {
+                    VStack(spacing: 0) {
+                        ForEach(Array(routes.enumerated()), id: \.element.id) { idx, r in
+                            if idx > 0 { Divider() }
+                            routeRow(r)
+                        }
+                    }
+                }
+                // `.clipped()` matters in snapshot mode: `SnapshotAwareScroll`
+                // falls back to a plain, non-scrolling VStack there (ImageRenderer
+                // doesn't lay out ScrollView content), so a route table longer
+                // than `maxHeight` would otherwise overflow the frame instead of
+                // being cropped — bleeding into the toolbar above it.
+                .frame(maxHeight: 640)
+                .clipped()
+            }
+        }
+    }
+
+    private func routeRow(_ r: RouteEntry) -> some View {
+        HStack(spacing: Spacing.lg) {
+            Text(r.method).font(Typography.codeSmall).foregroundStyle(methodColor(r.method))
+                .frame(width: 70, alignment: .leading)
+            Text(r.path).font(Typography.code).foregroundStyle(ThemeColor.textPrimary)
+                .lineLimit(1).truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(r.handler).font(Typography.codeSmall).foregroundStyle(ThemeColor.textSecondary)
+                .lineLimit(1).truncationMode(.tail)
+                .frame(width: 220, alignment: .leading)
+            Text("\(r.file):\(r.line)").font(Typography.caption2).foregroundStyle(ThemeColor.textTertiary)
+                .lineLimit(1).truncationMode(.head)
+                .frame(width: 200, alignment: .leading)
+        }
+        .padding(.horizontal, Spacing.md).padding(.vertical, Spacing.xs)
+    }
+
+    private func methodColor(_ m: String) -> Color {
+        switch m {
+        case "GET": return ThemeColor.accent
+        case "POST": return ThemeColor.success
+        case "PUT", "PATCH": return ThemeColor.warning
+        case "DELETE": return ThemeColor.danger
+        default: return ThemeColor.textSecondary
+        }
+    }
+
+    @ViewBuilder
+    private func tableShell<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: Spacing.lg) {
+                Text("METHOD").frame(width: 70, alignment: .leading)
+                Text("PATH").frame(maxWidth: .infinity, alignment: .leading)
+                Text("HANDLER").frame(width: 220, alignment: .leading)
+                Text("FILE").frame(width: 200, alignment: .leading)
+            }
+            .font(Typography.caption).tracking(0.6).foregroundStyle(ThemeColor.textTertiary)
+            .padding(.horizontal, Spacing.md).padding(.vertical, Spacing.sm)
+            .background(ThemeColor.surfaceHover)
+            Divider()
+            content()
+        }
+        .background(ThemeColor.surfaceRaised, in: RoundedRectangle(cornerRadius: Radii.card))
+        .overlay(RoundedRectangle(cornerRadius: Radii.card).strokeBorder(ThemeColor.borderSubtle, lineWidth: 1))
+        .padding(.top, Spacing.sm)
     }
 }
 
@@ -106,14 +172,22 @@ struct SidebarView: View {
     /// never constructs an AdminClient (RenderSnapshots.swift, also out of scope
     /// here) — that keeps snapshot generation crash-free with an empty list.
     @ObservedObject private var client: AdminClient
+    /// The re-root callback (Task #2/#3): a search hit or "Focus" affordance
+    /// re-roots the canvas there. Defaults to `client.loadSymbol` so existing
+    /// call sites need no change; overridable for tests/snapshots.
+    var onFocus: (String) -> Void
+    @State private var query = ""
 
-    init(project: Project?) {
+    init(project: Project?, onFocus: ((String) -> Void)? = nil) {
         self.project = project
-        self._client = ObservedObject(wrappedValue: AdminClient.shared ?? AdminClient.inert)
+        let c = AdminClient.shared ?? AdminClient.inert
+        self._client = ObservedObject(wrappedValue: c)
+        self.onFocus = onFocus ?? { qname in Task { await c.loadSymbol(qname) } }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.lg) {
+            searchSection
             HStack {
                 SectionLabel("Projects", systemImage: "shippingbox")
                 Spacer()
@@ -174,6 +248,58 @@ struct SidebarView: View {
         .clipShape(RoundedRectangle(cornerRadius: Radii.xs))
         .overlay(RoundedRectangle(cornerRadius: Radii.xs).strokeBorder(ThemeColor.borderSubtle, lineWidth: 1))
         .accessibilityLabel("Provenance: \(Int(lsp * 100)) percent LSP-resolved")
+    }
+
+    // MARK: - Symbol search (Task #3 — jump to ANY symbol, not just the hub)
+
+    /// A search field driving `greda search --mode bm25`; results re-root the
+    /// canvas on tap (`onFocus`, wired to `client.loadSymbol`). Needs a live db
+    /// (a project loaded via "View"), so it's disabled with an honest hint
+    /// otherwise — never a silently-dead text field.
+    private var searchSection: some View {
+        VStack(alignment: .leading, spacing: Spacing.sm) {
+            SectionLabel("Search", systemImage: "magnifyingglass")
+            HStack(spacing: Spacing.xs) {
+                TextField("Find a symbol…", text: $query)
+                    .textFieldStyle(.roundedBorder)
+                    .disabled(client.currentDbPath == nil)
+                    .onSubmit { Task { await client.search(query) } }
+                    .onChange(of: query) { _, q in Task { await client.search(q) } }
+                if client.isSearching {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            if client.currentDbPath == nil {
+                Text("Load a project (\"View\") to search its symbols.")
+                    .font(Typography.caption2).foregroundStyle(ThemeColor.textTertiary)
+            } else if !client.searchResults.isEmpty {
+                Card(padding: 0) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(client.searchResults.enumerated()), id: \.element.id) { idx, hit in
+                            if idx > 0 { Divider() }
+                            Button {
+                                onFocus(hit.qname)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(hit.qname).font(Typography.codeSmall)
+                                        .foregroundStyle(ThemeColor.textPrimary)
+                                        .lineLimit(1).truncationMode(.middle)
+                                    Text(hit.file).font(Typography.caption2)
+                                        .foregroundStyle(ThemeColor.textTertiary)
+                                        .lineLimit(1).truncationMode(.head)
+                                }
+                                .padding(.horizontal, Spacing.sm).padding(.vertical, Spacing.xs)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Focus: re-root the canvas at \(hit.qname)")
+                        }
+                    }
+                }
+                .frame(maxHeight: 220)
+            }
+        }
     }
 
     // MARK: - User-added projects (Task #2)
@@ -324,48 +450,76 @@ private struct LspActionRow: View {
     }
 }
 
-/// Inspector — the selected symbol, as fleet cards.
+/// Inspector — the selected symbol, as fleet cards. Populates for BOTH a real
+/// node in the current subgraph (`layer`/`callers`/`callees`/`covered` known
+/// directly) and a bucket member selected before being focused into the graph
+/// (`layer`/`covered` unknown — `callers`/`callees` come from `greda trace`,
+/// `isLoadingMetrics` while that runs). `projectName` fixes the resource URI
+/// hardcoded to "koel-app" regardless of the loaded project.
 struct InspectorView: View {
-    let node: SubgraphNode?
-    let position: Position?
-    let callers: Int
-    let callees: Int
-    let covered: Bool
+    let projectName: String
+    let selection: SelectedSymbol?
+    let layer: Int?
+    let callers: Int?
+    let callees: Int?
+    let covered: Bool?
+    var isLoadingMetrics: Bool = false
+    /// Re-root the canvas at the selected symbol ("Focus" affordance, Task #2).
+    var onFocus: (() -> Void)? = nil
 
     var body: some View {
         Group {
-            if let n = node {
+            if let s = selection {
                 SnapshotAwareScroll {
                     VStack(alignment: .leading, spacing: Spacing.lg) {
                         Card {
                             VStack(alignment: .leading, spacing: Spacing.sm) {
-                                SectionLabel("Symbol")
-                                Text(n.qname).font(Typography.code)
+                                HStack {
+                                    SectionLabel("Symbol")
+                                    Spacer()
+                                    if let onFocus {
+                                        Button(action: onFocus) {
+                                            Label("Focus", systemImage: "scope")
+                                        }
+                                        .buttonStyle(.bordered).controlSize(.small)
+                                        .help("Re-root the canvas at this symbol")
+                                    }
+                                }
+                                Text(s.qname).font(Typography.code)
                                     .foregroundStyle(ThemeColor.textPrimary).textSelection(.enabled)
+                                if let file = s.file {
+                                    Text(file).font(Typography.caption)
+                                        .foregroundStyle(ThemeColor.textTertiary).textSelection(.enabled)
+                                }
                                 HStack(spacing: Spacing.md) {
-                                    metric("layer", "\(position?.layer ?? 0)")
-                                    metric("callers", "\(callers)")
-                                    metric("callees", "\(callees)")
+                                    metric("layer", layer.map { "\($0)" } ?? "—")
+                                    metric("callers", metricText(callers))
+                                    metric("callees", metricText(callees))
                                 }
                             }
                         }
                         Card {
                             VStack(alignment: .leading, spacing: Spacing.sm) {
                                 SectionLabel("Test coverage")
-                                StatusPill(covered ? "covered" : "no coverage",
-                                           tone: covered ? .success : .danger)
+                                if let covered {
+                                    StatusPill(covered ? "covered" : "no coverage",
+                                               tone: covered ? .success : .danger)
+                                } else {
+                                    Text("Focus this symbol to see its coverage.")
+                                        .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
+                                }
                             }
                         }
                         Card {
                             VStack(alignment: .leading, spacing: Spacing.sm) {
                                 SectionLabel("Resource")
                                 HStack {
-                                    Text("greda://koel-app/\(n.id)").font(Typography.codeSmall)
+                                    Text(resourceURI(s)).font(Typography.codeSmall)
                                         .foregroundStyle(ThemeColor.textSecondary).textSelection(.enabled)
                                     Spacer()
                                     Button {
                                         NSPasteboard.general.clearContents()
-                                        NSPasteboard.general.setString("greda://koel-app/\(n.id)", forType: .string)
+                                        NSPasteboard.general.setString(resourceURI(s), forType: .string)
                                     } label: {
                                         Label("Copy", systemImage: "doc.on.doc").font(Typography.caption)
                                     }
@@ -388,6 +542,16 @@ struct InspectorView: View {
         }
         .frame(minWidth: Spacing.inspectorMinWidth)
         .background(ThemeColor.surface)
+    }
+
+    private func metricText(_ v: Int?) -> String {
+        if let v { return "\(v)" }
+        return isLoadingMetrics ? "…" : "—"
+    }
+
+    private func resourceURI(_ s: SelectedSymbol) -> String {
+        if let id = s.nodeId { return "greda://\(projectName)/\(id)" }
+        return "greda://\(projectName)/\(s.qname)"
     }
 
     private func metric(_ label: String, _ value: String) -> some View {

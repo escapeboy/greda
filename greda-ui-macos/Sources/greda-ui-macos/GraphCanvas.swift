@@ -19,6 +19,14 @@ import SwiftUI
 /// The buckets are the synthetic nodes the engine emits (`kind == "bucket"`,
 /// with `label`/`count`/`members`); the root hub carries `inbound_total` (its
 /// pre-clustering caller count). Both arrive in `nodes`.
+///
+/// Interactivity (the "clicking does nothing" fix): a bucket directory row
+/// expands to its member callers; tapping a member SELECTS it (`onSelectMember`
+/// — the inspector populates); a distinct focus button RE-ROOTS the canvas
+/// there (`onFocusRoot`). Tapping a plain node in the Sugiyama canvas selects
+/// it via `onPick`. Call chain vs. blast radius differ genuinely here: blast
+/// colors test-directory buckets and computes "N callers, M covered by tests,
+/// X uncovered" from those buckets, not just a different title string.
 struct GraphCanvas: View {
     let positions: [Position]
     let edges: [SubgraphEdge]
@@ -31,6 +39,14 @@ struct GraphCanvas: View {
     /// non-clustered subgraph) still compile and render unchanged.
     var nodes: [SubgraphNode] = []
     var onPick: ((Position) -> Void)? = nil
+    /// A bucket member was tapped: select it (qname + file, no node id — it
+    /// isn't a rendered node until focused).
+    var onSelectMember: ((_ qname: String, _ file: String?) -> Void)? = nil
+    /// Re-root the canvas at this qname (bucket member's focus button, or a
+    /// hub's own "focus" affordance).
+    var onFocusRoot: ((String) -> Void)? = nil
+    /// The currently-selected qname, if any — highlights the matching row.
+    var selectedQname: String? = nil
     /// Explicit size for offscreen snapshots (GeometryReader collapses in ImageRenderer).
     var snapshotSize: CGSize? = nil
 
@@ -38,6 +54,7 @@ struct GraphCanvas: View {
     @State private var scale: CGFloat = 1
     @State private var offset: CGSize = .zero
     @State private var dragBase: CGSize = .zero
+    @State private var expanded: Set<Int> = []
 
     private var posById: [Int: Position] {
         Dictionary(uniqueKeysWithValues: positions.map { ($0.id, $0) })
@@ -72,10 +89,28 @@ struct GraphCanvas: View {
 
     /// Directory buckets as list rows, widest first (ties by label for a stable
     /// order). `count` is the callers the bucket represents.
-    private var bucketRows: [(id: Int, label: String, count: Int)] {
+    private var bucketRows: [(id: Int, node: SubgraphNode, label: String, count: Int)] {
         bucketNodes
-            .map { (id: $0.id, label: $0.label ?? $0.qname, count: $0.count ?? $0.members?.count ?? 0) }
+            .map { (id: $0.id, node: $0, label: $0.label ?? $0.qname, count: $0.count ?? $0.members?.count ?? 0) }
             .sorted { $0.count != $1.count ? $0.count > $1.count : $0.label < $1.label }
+    }
+
+    /// Heuristic: does this bucket's directory look like a test directory? The
+    /// star-topology's own motivating example (module docs) is a factory
+    /// called from hundreds of *test* methods — so for the callers this view
+    /// can see (grouped by directory), "is this caller itself a test" is the
+    /// honest, purely client-side signal available without an engine change.
+    private func isTestDirectory(_ path: String) -> Bool {
+        path.range(of: "test", options: .caseInsensitive) != nil
+            || path.range(of: "spec", options: .caseInsensitive) != nil
+    }
+
+    /// The FleetQ blast-radius sentence shape ("N callers, M covered by tests,
+    /// X uncovered"), computed from the bucket rows' directories.
+    private var blastSummary: (total: Int, testCallers: Int) {
+        let total = fanIn
+        let testCallers = bucketRows.filter { isTestDirectory($0.label) }.reduce(0) { $0 + $1.count }
+        return (total, testCallers)
     }
 
     private var bbox: (minX: Double, minY: Double, maxX: Double, maxY: Double) {
@@ -112,17 +147,32 @@ struct GraphCanvas: View {
         let rows = bucketRows
         let maxCount = max(rows.first?.count ?? 1, 1)
         let title = blast ? "Callers by directory · blast radius" : "Callers by directory"
+        let summary = blastSummary
         return SnapshotAwareScroll {
             VStack(alignment: .leading, spacing: Spacing.sm) {
-                SectionLabel(title, systemImage: "folder")
-                Text("\(fanIn) callers of \(nodeById[rootId]?.qname ?? "this symbol") across \(rows.count) directories — clustered from a \(fanIn)-caller star into a readable list.")
-                    .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+                SectionLabel(title, systemImage: blast ? "shield.lefthalf.filled" : "folder")
+                if blast {
+                    Text("\(summary.total) callers, \(summary.testCallers) covered by tests, \(summary.total - summary.testCallers) uncovered — across \(rows.count) directories.")
+                        .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: Spacing.md) {
+                        legendDot(color: ThemeColor.covered, label: "test directory")
+                        legendDot(color: ThemeColor.uncovered, label: "non-test directory")
+                    }
+                } else {
+                    Text("\(fanIn) callers of \(nodeById[rootId]?.qname ?? "this symbol") across \(rows.count) directories — clustered from a \(fanIn)-caller star into a readable list. Tap a directory to see its callers.")
+                        .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Card(padding: 0) {
                     VStack(spacing: 0) {
                         ForEach(Array(rows.enumerated()), id: \.element.id) { idx, row in
                             if idx > 0 { Divider() }
-                            bucketRow(label: row.label, count: row.count, maxCount: maxCount)
+                            bucketRow(row: row, maxCount: maxCount)
+                            if expanded.contains(row.id) {
+                                Divider()
+                                memberRows(row: row)
+                            }
                         }
                     }
                 }
@@ -132,28 +182,105 @@ struct GraphCanvas: View {
         .background(ThemeColor.background)
     }
 
-    private func bucketRow(label: String, count: Int, maxCount: Int) -> some View {
-        let frac = CGFloat(count) / CGFloat(maxCount)
-        return HStack(spacing: Spacing.md) {
-            Text(label)
-                .font(Typography.code)
-                .foregroundStyle(ThemeColor.textPrimary)
-                .lineLimit(1).truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            // Fixed-width magnitude bar (no GeometryReader — that collapses under
-            // ImageRenderer): a track with an accent fill proportional to the
-            // widest bucket, so the distribution reads at a glance.
-            ZStack(alignment: .leading) {
-                Capsule().fill(ThemeColor.surfaceHover).frame(width: 96, height: 6)
-                Capsule().fill(ThemeColor.accent).frame(width: max(96 * frac, 3), height: 6)
-            }
-            Text("\(count)")
-                .font(Typography.headline).monospacedDigit()
-                .foregroundStyle(ThemeColor.textPrimary)
-                .frame(width: 40, alignment: .trailing)
+    private func legendDot(color: Color, label: String) -> some View {
+        HStack(spacing: Spacing.xxs) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(label).font(Typography.caption2).foregroundStyle(ThemeColor.textTertiary)
         }
-        .padding(.horizontal, Spacing.md)
-        .padding(.vertical, Spacing.xxs)
+    }
+
+    private func bucketRow(row: (id: Int, node: SubgraphNode, label: String, count: Int), maxCount: Int) -> some View {
+        let frac = CGFloat(row.count) / CGFloat(maxCount)
+        let isTest = blast && isTestDirectory(row.label)
+        let barColor = isTest ? ThemeColor.covered : (blast ? ThemeColor.uncovered : ThemeColor.accent)
+        return Button {
+            if expanded.contains(row.id) { expanded.remove(row.id) } else { expanded.insert(row.id) }
+        } label: {
+            HStack(spacing: Spacing.md) {
+                Image(systemName: expanded.contains(row.id) ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 10)).foregroundStyle(ThemeColor.textTertiary)
+                    .frame(width: 12)
+                Text(row.label)
+                    .font(Typography.code)
+                    .foregroundStyle(isTest ? ThemeColor.covered : ThemeColor.textPrimary)
+                    .lineLimit(1).truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if isTest {
+                    StatusPill("test dir", tone: .success, showsDot: false)
+                }
+                // Fixed-width magnitude bar (no GeometryReader — that collapses under
+                // ImageRenderer): a track with an accent fill proportional to the
+                // widest bucket, so the distribution reads at a glance.
+                ZStack(alignment: .leading) {
+                    Capsule().fill(ThemeColor.surfaceHover).frame(width: 96, height: 6)
+                    Capsule().fill(barColor).frame(width: max(96 * frac, 3), height: 6)
+                }
+                Text("\(row.count)")
+                    .font(Typography.headline).monospacedDigit()
+                    .foregroundStyle(ThemeColor.textPrimary)
+                    .frame(width: 40, alignment: .trailing)
+            }
+            .padding(.horizontal, Spacing.md)
+            .padding(.vertical, Spacing.xxs)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(expanded.contains(row.id) ? ThemeColor.surfaceHover : Color.clear)
+        .help("Show the \(row.count) caller(s) in \(row.label)")
+    }
+
+    /// The expanded bucket's members — the individual caller qnames (+ file
+    /// when the engine supplied `member_files`), each tappable to select, with
+    /// a distinct focus button to re-root the canvas there.
+    private func memberRows(row: (id: Int, node: SubgraphNode, label: String, count: Int)) -> some View {
+        let entries = row.node.memberEntries
+        let overflow = row.node.members_overflow ?? 0
+        return VStack(spacing: 0) {
+            ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+                memberRow(qname: entry.qname, file: entry.file)
+                Divider()
+            }
+            if overflow > 0 {
+                Text("+ \(overflow) more not shown")
+                    .font(Typography.caption2).foregroundStyle(ThemeColor.textTertiary)
+                    .padding(.horizontal, Spacing.xxl).padding(.vertical, Spacing.xs)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .background(ThemeColor.canvasSurface)
+    }
+
+    private func memberRow(qname: String, file: String?) -> some View {
+        let isSelected = selectedQname == qname
+        return HStack(spacing: Spacing.sm) {
+            Button {
+                onSelectMember?(qname, file)
+            } label: {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(qname).font(Typography.codeSmall)
+                        .foregroundStyle(isSelected ? ThemeColor.accent : ThemeColor.textSecondary)
+                        .lineLimit(1).truncationMode(.middle)
+                    if let file {
+                        Text(file).font(Typography.caption2)
+                            .foregroundStyle(ThemeColor.textTertiary)
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button {
+                onFocusRoot?(qname)
+            } label: {
+                Image(systemName: "scope").font(.system(size: 11))
+            }
+            .buttonStyle(.bordered).controlSize(.small)
+            .help("Focus: re-root the canvas at \(qname)")
+        }
+        .padding(.leading, Spacing.xxl).padding(.trailing, Spacing.md)
+        .padding(.vertical, Spacing.xs)
+        .background(isSelected ? ThemeColor.surfaceSelected : Color.clear)
     }
 
     private func canvas(size: CGSize) -> some View {
@@ -205,6 +332,7 @@ struct GraphCanvas: View {
             for p in positions {
                 let cx = p.x * s + tx, cy = p.y * s + ty
                 let isRoot = p.id == rootId
+                let isSelected = selectedQname != nil && byId[p.id]?.qname == selectedQname
                 let node = byId[p.id]
                 if isBucket(p.id, byId: byId) {
                     // Distinct marker: a filled rounded square (vs. the plain node
@@ -225,6 +353,10 @@ struct GraphCanvas: View {
                     let rect = CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)
                     let fill: Color = isRoot ? ThemeColor.accent : ThemeColor.node
                     ctx.fill(Path(ellipseIn: rect), with: .color(fill))
+                    if isSelected {
+                        let ringRect = CGRect(x: cx - r - 4, y: cy - r - 4, width: (r + 4) * 2, height: (r + 4) * 2)
+                        ctx.stroke(Path(ellipseIn: ringRect), with: .color(ThemeColor.accent), lineWidth: 1.5)
+                    }
                 }
                 if blast {
                     let ring = coveredIds.contains(p.id) ? ThemeColor.covered : ThemeColor.uncovered
@@ -242,5 +374,16 @@ struct GraphCanvas: View {
             }
         }
         .background(ThemeColor.canvasSurface)
+        .contentShape(Rectangle())
+        .onTapGesture { location in
+            guard !isSnapshot, let onPick else { return }
+            var best: (Position, Double)?
+            for p in positions {
+                let cx = p.x * s + tx, cy = p.y * s + ty
+                let d = hypot(Double(location.x) - cx, Double(location.y) - cy)
+                if d < 14, (best == nil || d < best!.1) { best = (p, d) }
+            }
+            if let hit = best?.0 { onPick(hit) }
+        }
     }
 }

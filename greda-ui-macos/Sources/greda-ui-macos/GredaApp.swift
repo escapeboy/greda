@@ -45,13 +45,22 @@ struct GredaApp: App {
     }
 }
 
-/// Three-column NavigationSplitView: sidebar (projects) · content (the four-view
-/// canvas) · inspector (selected symbol). View switcher + connection status live in
-/// a unified translucent toolbar, matching svod-ui-macos.
+/// Three-column NavigationSplitView: sidebar (projects + search) · content (the
+/// four-view canvas) · inspector (selected symbol). View switcher + connection
+/// status live in a unified translucent toolbar, matching svod-ui-macos.
+///
+/// Navigation (Task #1/#2/#3): `selected` is the single source of truth for the
+/// inspector — set by a canvas node tap, a bucket member tap, or a search hit.
+/// Re-rooting (`client.loadSymbol`) changes `client.subgraph.root_id`, which the
+/// `onChange` below turns into a fresh selection of the new root, so walking
+/// the call graph (pick → focus → see its callers → pick → focus…) always
+/// leaves the inspector showing a real, populated symbol.
 struct ContentView: View {
     @EnvironmentObject var client: AdminClient
     @State private var mode: ViewMode
-    @State private var picked: Position?
+    @State private var selected: SelectedSymbol?
+    @State private var traceCounts: (callers: Int, callees: Int)?
+    @State private var isLoadingTrace = false
     @State private var showConnect: Bool
     @State private var columns: NavigationSplitViewVisibility = .all
 
@@ -64,18 +73,21 @@ struct ContentView: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columns) {
-            SidebarView(project: client.project)
+            SidebarView(project: client.project, onFocus: { qname in Task { await client.loadSymbol(qname) } })
                 .navigationSplitViewColumnWidth(
                     min: Spacing.sidebarMinWidth, ideal: Spacing.sidebarWidth, max: 340)
         } detail: {
             content
                 .inspector(isPresented: .constant(true)) {
                     InspectorView(
-                        node: pickedNode,
-                        position: picked,
-                        callers: pickedNode.map { n in client.subgraph?.edges.filter { $0.dst == n.id }.count ?? 0 } ?? 0,
-                        callees: pickedNode.map { n in client.subgraph?.edges.filter { $0.src == n.id }.count ?? 0 } ?? 0,
-                        covered: picked.map { client.coveredIds.contains($0.id) } ?? false
+                        projectName: client.currentProjectName,
+                        selection: selected,
+                        layer: selectedPosition?.layer,
+                        callers: inspectorCallers,
+                        callees: inspectorCallees,
+                        covered: inspectorCovered,
+                        isLoadingMetrics: isLoadingTrace,
+                        onFocus: selected.map { s in { Task { await client.loadSymbol(s.qname) } } }
                     )
                     .inspectorColumnWidth(min: Spacing.inspectorMinWidth, ideal: Spacing.inspectorWidth, max: 420)
                 }
@@ -86,11 +98,22 @@ struct ContentView: View {
         .background(ThemeColor.background)
         .preferredColorScheme(.dark)
         .animation(Motion.pane, value: mode)
-        .onChange(of: client.positions.count) {
-            // Preselect the root so the inspector shows a real symbol on launch.
-            if picked == nil, let root = client.subgraph?.root_id {
-                picked = client.positions.first { $0.id == root }
+        .onChange(of: client.subgraph?.root_id) { _, newRootId in
+            // Every fresh load (initial fixture, "View" a project, or a re-root
+            // via focus/search) selects the new root — the inspector always
+            // shows a real, populated symbol, never "Select a node" after a
+            // navigation the user just performed.
+            guard let newRootId, let node = client.subgraph?.nodes.first(where: { $0.id == newRootId }) else { return }
+            selected = SelectedSymbol(qname: node.qname, file: node.file, nodeId: newRootId)
+        }
+        .task(id: selected?.qname) {
+            guard let s = selected, s.nodeId == nil else {
+                traceCounts = nil
+                return
             }
+            isLoadingTrace = true
+            traceCounts = await client.traceCounts(for: s.qname)
+            isLoadingTrace = false
         }
         .sheet(isPresented: $showConnect) {
             ConnectView().frame(width: 780, height: 760)
@@ -98,6 +121,16 @@ struct ContentView: View {
     }
 
     @ToolbarContentBuilder private var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            if !client.breadcrumb.isEmpty {
+                Button {
+                    Task { await client.goBack() }
+                } label: {
+                    Label("Back", systemImage: "chevron.left")
+                }
+                .help("Back to \(client.breadcrumb.last ?? "previous symbol")")
+            }
+        }
         ToolbarItem(placement: .principal) {
             Picker("View", selection: $mode) {
                 ForEach(ViewMode.allCases) { Text($0.rawValue).tag($0) }
@@ -118,9 +151,33 @@ struct ContentView: View {
         }
     }
 
-    private var pickedNode: SubgraphNode? {
-        guard let p = picked else { return nil }
-        return client.subgraph?.nodes.first { $0.id == p.id }
+    private var selectedPosition: Position? {
+        guard let id = selected?.nodeId else { return nil }
+        return client.positions.first { $0.id == id }
+    }
+
+    private var selectedNode: SubgraphNode? {
+        guard let id = selected?.nodeId else { return nil }
+        return client.subgraph?.nodes.first { $0.id == id }
+    }
+
+    /// Real node → computed straight from the loaded subgraph's edges.
+    /// Unfocused bucket member → whatever `greda trace` returned (nil while
+    /// loading), never a fabricated 0.
+    private var inspectorCallers: Int? {
+        if let n = selectedNode { return client.subgraph?.edges.filter { $0.dst == n.id }.count ?? 0 }
+        return traceCounts?.callers
+    }
+    private var inspectorCallees: Int? {
+        if let n = selectedNode { return client.subgraph?.edges.filter { $0.src == n.id }.count ?? 0 }
+        return traceCounts?.callees
+    }
+    /// Coverage is only known for nodes actually in the loaded subgraph (the
+    /// engine's coverage sidecar is id-keyed); nil (not false) for an
+    /// unfocused member — "unknown" is honest, "no coverage" is not.
+    private var inspectorCovered: Bool? {
+        guard let id = selected?.nodeId else { return nil }
+        return client.coveredIds.contains(id)
     }
 
     @ViewBuilder private var content: some View {
@@ -128,15 +185,26 @@ struct ContentView: View {
             switch mode {
             case .callChain:
                 GraphCanvas(positions: client.positions, edges: sg.edges, rootId: sg.root_id,
-                            nodes: sg.nodes, onPick: { picked = $0 })
+                            nodes: sg.nodes,
+                            onPick: { pos in select(nodeId: pos.id) },
+                            onSelectMember: { qname, file in
+                                selected = SelectedSymbol(qname: qname, file: file, nodeId: nil)
+                            },
+                            onFocusRoot: { qname in Task { await client.loadSymbol(qname) } },
+                            selectedQname: selected?.qname)
             case .blastRadius:
                 GraphCanvas(positions: client.positions, edges: sg.edges, rootId: sg.root_id,
                             blast: true, coveredIds: client.coveredIds, nodes: sg.nodes,
-                            onPick: { picked = $0 })
+                            onPick: { pos in select(nodeId: pos.id) },
+                            onSelectMember: { qname, file in
+                                selected = SelectedSymbol(qname: qname, file: file, nodeId: nil)
+                            },
+                            onFocusRoot: { qname in Task { await client.loadSymbol(qname) } },
+                            selectedQname: selected?.qname)
             case .architecture:
                 ArchitectureView(nodes: sg.nodes)
             case .routes:
-                RoutesView(nodes: sg.nodes, coveredIds: client.coveredIds)
+                RoutesView(projectName: client.currentProjectName, routes: client.routes)
             }
         } else {
             VStack(spacing: Spacing.md) {
@@ -146,5 +214,10 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(ThemeColor.background)
         }
+    }
+
+    private func select(nodeId: Int) {
+        guard let node = client.subgraph?.nodes.first(where: { $0.id == nodeId }) else { return }
+        selected = SelectedSymbol(qname: node.qname, file: node.file, nodeId: nodeId)
     }
 }
