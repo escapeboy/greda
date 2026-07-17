@@ -194,6 +194,15 @@ struct SidebarView: View {
 
                 HStack(spacing: Spacing.sm) {
                     Button {
+                        Task { await client.loadProject(ip) }
+                    } label: {
+                        Label("View", systemImage: "point.3.connected.trianglepath.dotted")
+                    }
+                    .buttonStyle(.borderedProminent).controlSize(.small)
+                    .disabled(isRunning(ip.jobState) || ip.lastNodes == nil)
+                    .help(ip.lastNodes == nil ? "Index this project first" : "Show this project's graph in the canvas")
+
+                    Button {
                         client.reindex(ip.id)
                     } label: {
                         Label("Re-index", systemImage: "arrow.clockwise")

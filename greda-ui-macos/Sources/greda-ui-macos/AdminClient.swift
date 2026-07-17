@@ -25,6 +25,11 @@ final class AdminClient: ObservableObject {
     @Published var indexedProjects: [IndexedProject] = []
     @Published var intelephenseStatus: IntelephenseStatus = .unknown
 
+    /// The project whose graph the canvas is currently showing. Drives the top
+    /// sidebar card + inspector; starts as the bundled koel-app fixture, switches
+    /// when the user clicks a project they added (`loadProject`).
+    @Published var currentProjectName: String = "koel-app"
+
     /// The live app's single instance. `SidebarView` (Views.swift) reads this
     /// instead of taking a new init parameter, so it can stay wired to project
     /// state without a call-site change in GredaApp.swift (out of scope here).
@@ -101,7 +106,62 @@ final class AdminClient: ObservableObject {
         guard let sg = subgraph else { return nil }
         let lsp = sg.edges.filter { $0.provenance == "lsp" || $0.provenance == "runtime" }.count
         let frac = sg.edges.isEmpty ? 0 : Double(lsp) / Double(sg.edges.count)
-        return Project(name: "koel-app", nodeCount: sg.nodes.count, lspFraction: frac, fresh: true)
+        return Project(name: currentProjectName, nodeCount: sg.nodes.count, lspFraction: frac, fresh: true)
+    }
+
+    // MARK: - Switch the canvas to a user-added project (Task #2 follow-up)
+
+    /// Load a tracked project's graph into the canvas: run `greda ui-export` on
+    /// its db (off the main actor), decode the subgraph/positions/coverage it
+    /// writes, and publish them — the same shape `load()` reads for the koel
+    /// fixture, so the canvas, inspector, and provenance bar all switch to the
+    /// selected project. No daemon needed.
+    func loadProject(_ p: IndexedProject) async {
+        status = "Loading \(p.name)…"
+        let bin = Self.resolveGredaBinary()
+        let repoURL = p.repoURL
+        let name = p.name
+        let loaded = await Task.detached { Self.runUiExport(bin: bin, repoURL: repoURL, name: name) }.value
+        guard let loaded else {
+            status = "Couldn't load \(name) — is it indexed? (Re-index, then View)"
+            return
+        }
+        subgraph = loaded.subgraph
+        positions = loaded.positions
+        coverage = loaded.coverage
+        currentProjectName = name
+        status = "\(loaded.positions.count) nodes · \(loaded.subgraph.edges.count) CALLS edges"
+    }
+
+    /// Runs `greda ui-export` synchronously (off the main actor) and decodes its
+    /// output. Output is discarded to `nullDevice` so a full pipe never deadlocks.
+    nonisolated private static func runUiExport(bin: String, repoURL: URL, name: String) -> LoadedGraph? {
+        let scoped = repoURL.startAccessingSecurityScopedResource()
+        defer { if scoped { repoURL.stopAccessingSecurityScopedResource() } }
+        let db = repoURL.appendingPathComponent(".greda").appendingPathComponent("\(name).db")
+        guard FileManager.default.fileExists(atPath: db.path) else { return nil }
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("greda-ui-\(name)")
+        try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        let sub = tmp.appendingPathComponent("subgraph.json")
+        let pos = tmp.appendingPathComponent("positions.json")
+        let cov = tmp.appendingPathComponent("coverage.json")
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: bin)
+        proc.arguments = ["ui-export", "--db", db.path, "--subgraph", sub.path,
+                          "--positions", pos.path, "--coverage", cov.path, "--max-nodes", "500"]
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        guard (try? proc.run()) != nil else { return nil }
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0,
+              let sgData = try? Data(contentsOf: sub),
+              let sg = try? JSONDecoder().decode(Subgraph.self, from: sgData),
+              let psData = try? Data(contentsOf: pos),
+              let ps = try? JSONDecoder().decode([Position].self, from: psData)
+        else { return nil }
+        let cv = (try? Data(contentsOf: cov)).flatMap { try? JSONDecoder().decode(Coverage.self, from: $0) }
+        return LoadedGraph(subgraph: sg, positions: ps, coverage: cv)
     }
 
     // MARK: - Add a project (sidebar "+", ADR-0006 security-scoped bookmark)
@@ -335,6 +395,13 @@ enum IndexJobState: Equatable {
     case running(detail: String)
     case done
     case failed(String)
+}
+
+/// The three graph artefacts `ui-export` writes, decoded together.
+private struct LoadedGraph {
+    let subgraph: Subgraph
+    let positions: [Position]
+    let coverage: Coverage?
 }
 
 /// intelephense detection result, cached for the session (Task #3).
