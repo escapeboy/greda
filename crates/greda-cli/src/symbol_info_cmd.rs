@@ -48,17 +48,32 @@ struct CochangePartner {
 pub fn run(db: &Path, root: &Path, symbol: &str, as_json: bool) -> Result<()> {
     let store = Store::open(db).with_context(|| format!("open {}", db.display()))?;
     let local = greda_core::trace::local_name(symbol);
+    // Exact qname first; a bare/ambiguous local name (e.g. `mount`) falls back to
+    // a `%::<local>` suffix match ONLY when no exact hit exists — an OR'd single
+    // query would let an unrelated same-named symbol with a lower row id win.
     let located: Option<(String, String, i64, i64)> = store
         .conn()
         .query_row(
             "SELECT qname, file, start_line, end_line FROM nodes
-              WHERE (qname = ?1 OR qname LIKE '%::' || ?2) AND file != ''
-              ORDER BY id LIMIT 1",
-            rusqlite::params![symbol, local],
+              WHERE qname = ?1 AND file != '' ORDER BY id LIMIT 1",
+            rusqlite::params![symbol],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .optional()
-        .context("locate symbol")?;
+        .context("locate symbol (exact)")?;
+    let located = match located {
+        Some(row) => Some(row),
+        None => store
+            .conn()
+            .query_row(
+                "SELECT qname, file, start_line, end_line FROM nodes
+                  WHERE qname LIKE '%::' || ?1 AND file != '' ORDER BY id LIMIT 1",
+                rusqlite::params![local],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()
+            .context("locate symbol (suffix)")?,
+    };
 
     let Some((qname, file, start_line, end_line)) = located else {
         anyhow::bail!("symbol `{symbol}` not found in {}", db.display());
