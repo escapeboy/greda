@@ -43,10 +43,12 @@ enum ModuleGroup: String, CaseIterable, Identifiable {
         switch self {
         case .app: return ThemeColor.accent
         case .tests: return ThemeColor.warning
-        case .resources: return Color(red: 0.62, green: 0.44, blue: 0.90)
+        // Adaptive (dark/light) like the other group colours — not a raw sRGB
+        // that would stay dark-tuned in light mode.
+        case .resources: return ThemeColor.groupResources
         case .database: return ThemeColor.success
         case .external: return ThemeColor.textTertiary
-        case .other: return Color(red: 0.30, green: 0.68, blue: 0.78)
+        case .other: return ThemeColor.groupOther
         }
     }
 
@@ -174,8 +176,8 @@ enum ForceLayout {
                 }
             }
             for (a, b, w) in links {
-                var ox = px[a] - px[b]
-                var oy = py[a] - py[b]
+                let ox = px[a] - px[b]
+                let oy = py[a] - py[b]
                 var dist = sqrt(ox * ox + oy * oy)
                 if dist < 0.01 { dist = 0.01 }
                 let force = (dist * dist) / k * (0.6 + 0.4 * w)
@@ -360,6 +362,9 @@ struct OverviewView: View {
                     .opacity(on ? 1 : 0.55)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("\(g.label) group")
+                .accessibilityValue(on ? "shown" : "hidden")
+                .accessibilityHint("Toggle this module group on the graph")
             }
         }
     }
@@ -510,5 +515,29 @@ private struct GraphContent: View {
                     .padding(Spacing.sm)
             }
         }
+        // A `Canvas` draws raw pixels with no accessibility tree — invisible to
+        // VoiceOver and keyboard. Expose the modules as a real, focusable list so
+        // assistive tech (and Tab navigation) can read every node and open its
+        // call chain, the same action a tap performs (docs/ux-design.md: VoiceOver
+        // labels on nodes). The Architecture tab is the sighted-keyboard twin.
+        .accessibilityRepresentation {
+            List(placed, id: \.id) { p in
+                Button {
+                    onSelectModule?(p.module)
+                    if let entry = p.module.entry { onOpenModule?(entry) }
+                } label: {
+                    Text(moduleA11yLabel(p.module))
+                }
+                .accessibilityHint("Opens this module's call chain")
+            }
+            .accessibilityLabel("Module overview, \(placed.count) modules")
+        }
+    }
+
+    /// The spoken description of a module node for VoiceOver.
+    private func moduleA11yLabel(_ m: ModuleNode) -> String {
+        var s = "\(m.name), \(m.symbols) symbols, \(m.files) files"
+        if m.internal_calls > 0 { s += ", \(m.internal_calls) internal calls" }
+        return s
     }
 }

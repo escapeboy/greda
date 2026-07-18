@@ -385,10 +385,12 @@ struct GraphCanvas: View {
             HStack(spacing: Spacing.sm) {
                 Image(systemName: inbound ? "arrow.left" : "arrow.right")
                     .font(.system(size: 10)).foregroundStyle(ThemeColor.textTertiary).frame(width: 12)
+                    .accessibilityHidden(true)
                 // Provenance dot — lsp vs syntactic vs heuristic, so a reader knows
                 // what's resolved vs guessed (the honesty channel).
                 Circle().fill(provColor(provenance)).frame(width: 7, height: 7)
                     .help("edge: \(provenance)")
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(local(node.qname)).font(Typography.code)
                         .foregroundStyle(isSel ? ThemeColor.accent : ThemeColor.textPrimary)
@@ -403,10 +405,13 @@ struct GraphCanvas: View {
                     StatusPill(cov ? "covered" : "uncovered", tone: cov ? .success : .danger, showsDot: true)
                 }
                 Image(systemName: "scope").font(.system(size: 10)).foregroundStyle(ThemeColor.textTertiary)
+                    .accessibilityHidden(true)
             }
             .padding(.horizontal, Spacing.md).padding(.vertical, Spacing.xs)
             .contentShape(Rectangle())
         }
+        .accessibilityLabel("\(inbound ? "Caller" : "Callee") \(local(node.qname))\(blast ? (cov == true ? ", covered by tests" : ", not covered") : ""), \(provenance) edge")
+        .accessibilityHint("Focus this symbol")
         .buttonStyle(.plain)
         .background(isSel ? ThemeColor.surfaceSelected : Color.clear)
         .help("Focus \(node.qname)")

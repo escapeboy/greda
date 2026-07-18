@@ -61,6 +61,12 @@ public enum ThemeColor {
     // MARK: graph nodes
     public static let node            = dyn(dark: 0xC3CAD4, light: 0x3A4351)
 
+    // MARK: Overview module-group chips (adaptive, like the status colours). The
+    // app/tests/database/external groups reuse accent/warning/success/tertiary;
+    // resources (violet) and other (teal) need their own adaptive pair.
+    public static let groupResources  = dyn(dark: 0x9E70E6, light: 0x7A52C0)
+    public static let groupOther      = dyn(dark: 0x4DAEC7, light: 0x2C8BA8)
+
     // MARK: - appearance-adaptive provider (dark-first)
     static func dyn(dark: UInt32, light: UInt32) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
