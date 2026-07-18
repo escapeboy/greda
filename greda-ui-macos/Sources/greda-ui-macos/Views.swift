@@ -327,33 +327,6 @@ struct SidebarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.lg) {
             searchSection
-            // VIEWING — the currently-loaded graph's honesty card (name, freshness,
-            // provenance bar, LSP%). Distinct from the PROJECTS list below: this is
-            // "what you're looking at", not one of "your indexed repos". `nodeCount`
-            // is the loaded subgraph, hence "in view" (not the project's full total).
-            if let p = project {
-                VStack(alignment: .leading, spacing: Spacing.sm) {
-                    SectionLabel("Viewing", systemImage: "eye")
-                    Card(padding: Spacing.md) {
-                        VStack(alignment: .leading, spacing: Spacing.sm) {
-                            HStack {
-                                Text(p.name).font(Typography.headline)
-                                    .foregroundStyle(ThemeColor.textPrimary)
-                                Spacer()
-                                StatusPill(p.freshness.label, tone: freshnessTone(p.freshness))
-                            }
-                            Text("\(p.nodeCount) nodes in view").font(Typography.caption)
-                                .foregroundStyle(ThemeColor.textTertiary)
-                            provenanceBar(p.lspFraction)
-                            Text("\(Int(p.lspFraction * 100))% LSP-resolved")
-                                .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
-                            if p.lspFraction == 0 {
-                                LspActionRow(status: client.intelephenseStatus)
-                            }
-                        }
-                    }
-                }
-            }
             HStack {
                 SectionLabel("Projects", systemImage: "shippingbox")
                 Spacer()
@@ -369,12 +342,18 @@ struct SidebarView: View {
             }
             SnapshotAwareScroll {
                 VStack(alignment: .leading, spacing: Spacing.md) {
+                    // The active graph is marked inline (no separate "Viewing" card).
+                    // The bundled demo is loaded but not user-added, so it has no
+                    // list row — show its honesty card here, marked active.
+                    if let p = project, !client.indexedProjects.contains(where: { $0.name == p.name }) {
+                        activeDemoCard(p)
+                    }
                     if client.indexedProjects.isEmpty {
                         Text("No repositories added yet. Use + to index one.")
                             .font(Typography.caption2).foregroundStyle(ThemeColor.textTertiary)
                     }
                     ForEach(client.indexedProjects) { ip in
-                        indexedProjectCard(ip)
+                        indexedProjectCard(ip, active: ip.name == client.currentProjectName ? project : nil)
                     }
                 }
             }
@@ -475,17 +454,58 @@ struct SidebarView: View {
 
     // MARK: - User-added projects (Task #2)
 
-    private func indexedProjectCard(_ ip: IndexedProject) -> some View {
+    /// The active graph's honesty card for the bundled demo (loaded but not a
+    /// user-added project, so it has no list row of its own).
+    private func activeDemoCard(_ p: Project) -> some View {
+        Card(padding: Spacing.md) {
+            VStack(alignment: .leading, spacing: Spacing.sm) {
+                HStack {
+                    Text(p.name).font(Typography.headline).foregroundStyle(ThemeColor.textPrimary)
+                    Spacer()
+                    StatusPill("Viewing", tone: .accent, showsDot: true)
+                }
+                provenanceSection(p)
+            }
+        }
+        .overlay(RoundedRectangle(cornerRadius: Radii.card).strokeBorder(ThemeColor.accent, lineWidth: 1.5))
+    }
+
+    /// The provenance-honesty block reused by the active project's card: "N nodes
+    /// in view", the LSP-vs-guessed bar, the % label, and the actionable prompt
+    /// when nothing is resolved yet.
+    @ViewBuilder private func provenanceSection(_ p: Project) -> some View {
+        Text("\(p.nodeCount) nodes in view · \(p.freshness.label)")
+            .font(Typography.caption2).foregroundStyle(ThemeColor.textTertiary)
+        provenanceBar(p.lspFraction)
+        Text("\(Int(p.lspFraction * 100))% LSP-resolved")
+            .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
+        if p.lspFraction == 0 {
+            LspActionRow(status: client.intelephenseStatus)
+        }
+    }
+
+    /// A tracked-project row. `active` is non-nil when this is the project whose
+    /// graph is currently loaded — the row is then accent-bordered, badged
+    /// "Viewing", and carries the provenance bar, so there is no separate
+    /// "viewing" card duplicating it.
+    private func indexedProjectCard(_ ip: IndexedProject, active: Project?) -> some View {
         Card(padding: Spacing.md) {
             VStack(alignment: .leading, spacing: Spacing.sm) {
                 HStack {
                     Text(ip.name).font(Typography.headline)
                         .foregroundStyle(ThemeColor.textPrimary).lineLimit(1)
+                    if active != nil {
+                        StatusPill("Viewing", tone: .accent, showsDot: true)
+                    }
                     Spacer()
                     jobStatusPill(ip.jobState)
                 }
                 Text(ip.repoURL.path).font(Typography.caption2)
                     .foregroundStyle(ThemeColor.textTertiary).lineLimit(1).truncationMode(.middle)
+
+                if let p = active {
+                    provenanceSection(p)
+                }
 
                 jobStateDetail(ip)
 
@@ -524,6 +544,12 @@ struct SidebarView: View {
                     .help("Remove this project (source files untouched)")
                     .accessibilityLabel("Remove \(ip.name)")
                 }
+            }
+        }
+        .overlay {
+            if active != nil {
+                RoundedRectangle(cornerRadius: Radii.card)
+                    .strokeBorder(ThemeColor.accent, lineWidth: 1.5)
             }
         }
     }
