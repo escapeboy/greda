@@ -151,6 +151,30 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Resolve one symbol's neighbourhood with the language server, on demand —
+    /// promote its bare-name `CALLS` edges to class-resolved `lsp` edges and drop
+    /// the superseded guesses, so `explain` / `trace` / the app show the
+    /// type-exact callers of *this* symbol, not every bare-name collision.
+    /// Seconds, not the whole-repo minutes of `index --resolve` (docs/ux-design.md).
+    Resolve {
+        /// Symbol name — a full qname or a bare method name.
+        symbol: String,
+        /// Project name (with --repo, locates `<repo>/.greda/<project>.db`).
+        #[arg(long)]
+        project: Option<String>,
+        /// Repository root (default: current dir) — the PHP the resolver reads.
+        #[arg(long)]
+        repo: Option<String>,
+        /// Explicit db path (overrides --project/--repo).
+        #[arg(long)]
+        db: Option<String>,
+        /// Cap on syntactic callers verified this pass (a hub has hundreds).
+        #[arg(long, default_value_t = 60)]
+        max_callers: usize,
+        /// Emit JSON instead of the human-readable summary.
+        #[arg(long)]
+        json: bool,
+    },
     /// Start the MCP daemon (stdio by default, or loopback HTTP with `--http`).
     Serve {
         /// Serve Streamable HTTP on 127.0.0.1:7749/mcp (Bearer token from the
@@ -308,6 +332,25 @@ fn main() -> anyhow::Result<()> {
             let db = retrieval::db_path(db, project, repo)?;
             retrieval::run_explain(&db, &symbol, json)
         }
+        Cmd::Resolve {
+            symbol,
+            project,
+            repo,
+            db,
+            max_callers,
+            json,
+        } => {
+            let db = retrieval::db_path(db, project, repo.clone())?;
+            let root = repo.unwrap_or_else(|| ".".to_string());
+            let result =
+                resolve_cmd::run_scoped(std::path::Path::new(&root), &db, &symbol, max_callers)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&result)?);
+            } else {
+                resolve_cmd::print_scoped(&result);
+            }
+            Ok(())
+        }
         Cmd::UiExport {
             db,
             subgraph,
@@ -317,7 +360,16 @@ fn main() -> anyhow::Result<()> {
             root,
             max_nodes,
             resolution,
-        } => ui_export::run(&db, &subgraph, &positions, coverage, architecture, root, max_nodes, resolution),
+        } => ui_export::run(
+            &db,
+            &subgraph,
+            &positions,
+            coverage,
+            architecture,
+            root,
+            max_nodes,
+            resolution,
+        ),
         Cmd::Routes { repo, out } => routes_cmd::run(&repo, out),
         Cmd::EmitS4 => emit_s4::run(),
         Cmd::Serve { http } => serve(http),

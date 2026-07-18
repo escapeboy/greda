@@ -8,12 +8,14 @@ Upstream's UI is a 3D force-directed graph in a browser tab at `localhost:9749`,
 
 Force-directed 3D is the knowledge-graph demo trap: non-deterministic layout (same graph, different picture every run — so you can never build spatial memory of your own codebase), unreadable past ~2k nodes, and it answers no question anyone asks. **Nobody has ever fixed a bug by rotating a hairball.**
 
+The lesson generalises further than upstream's hairball, and Greda learned it the hard way driving the real app on real repos: **a node-graph is the wrong shape for a call chain too.** "What calls `make`" is 298 callers hanging off one node — a 2-layer star that smears into an unreadable horizontal band no matter how it is laid out. What the developer actually wants is a *list* they can scan, sort, and jump from. So Greda is **list-first and search-first**. The node-graph survives in exactly one place — the Architecture / Overview map, where ~20 module boxes genuinely are a picture worth seeing. Everywhere else the answer is a list, a table, or a jump.
+
 Greda's UI answers four questions and nothing else:
 
-1. *What calls this, and what does it call?* → **Call chain**
-2. *If I change this, what breaks — and is it tested?* → **Blast radius**
-3. *What is this codebase, structurally?* → **Architecture map**
-4. *Where is the symbol I half-remember?* → **Search / Spotlight**
+1. *Where is the symbol I half-remember?* → **Search / Spotlight** — the front door
+2. *What calls this, and what does it call?* → **Call chain** — a list
+3. *If I change this, what breaks — and is it tested?* → **Blast radius** — a list + coverage
+4. *What is this codebase, structurally?* → **Architecture / Overview** — the one real graph
 
 Anything that does not serve one of those four is cut. This list is the scope-creep defence and it is load-bearing.
 
@@ -23,20 +25,20 @@ Anything that does not serve one of those four is cut. This list is the scope-cr
 
 **Sidebar** — projects. Per project: name, index freshness (green / amber / stale), node count, and a **provenance bar** — how much of this graph is LSP-resolved versus guessed. That bar is the honesty indicator upstream does not have, and it is a constant, quiet statement about graph quality.
 
-**Content** — the canvas. Four modes, segmented control:
+**Content** — the canvas. Five modes, segmented control. Four are lists or tables; one is the graph.
 
-- **Call chain.** Deterministic **Sugiyama layered DAG**, left→right, layer = call depth. Same graph → same picture, every time. **Edge style = provenance**: solid = LSP-resolved, dashed = syntactic, dotted = heuristic. Click → inspector. Double-click → editor, at the line.
-- **Blast radius.** Fed by `git diff`. Changed symbols centred, inbound `CALLS` fanning out by depth, coloured by risk. **Test-coverage overlay**: symbols reachable from a `TESTS` edge get a green ring; symbols with none get a red ring. The killer frame: *"you changed 3 things; 2 are covered; this one is not, and 14 call sites depend on it."*
-- **Architecture map.** Louvain clusters as boxes (named via MCP sampling), sized by node count, edges by inter-cluster call volume. The **only** place a big-picture view is allowed — and it is 20 boxes, not 50,000 dots.
+- **Call chain.** A **list**, not a node-graph: the selected symbol at the top, then "who calls this" and "what this calls" as two scannable sections, one row per edge. **Provenance per row** — a dot / line-style marks each edge solid = LSP-resolved, dashed = syntactic, dotted = heuristic. Tap a row → re-root there (walk the chain); the row carries file:line → jump to the editor. A high fan-in hub (hundreds of callers) collapses to **callers-by-directory** buckets expanded on demand — 298 callers become 29 directories, not a 298-node band. A genuine deep multi-layer chain may still render as a deterministic Sugiyama DAG, but that is the exception, not the headline.
+- **Blast radius.** The same list, fed by `git diff`: changed symbols and their impact set, each caller tagged **covered / uncovered** from `TESTS` edges. The killer frame stays — *"you changed 3 things; 2 are covered; this one is not, and 14 call sites depend on it"* — as a sentence and a list, because that is what you act on.
+- **Overview / Architecture map.** The **one** place a graph earns its place: Louvain communities as boxes, sized by node count, edges by inter-cluster call volume. ~20 boxes, not 50,000 dots. The "see my project from above" view.
 - **Routes.** A **table**, not a graph. Method / path / handler / call depth / touches-DB / has-test. For a PHP/Laravel codebase this is the highest-value single screen in the app, and it is a table because tables are how you scan 200 routes.
 
 **Inspector** — the selected symbol. Signature with LSP-resolved types, docblock, callers, callees, defining file, git blame (last touched, by whom, which commit), **co-change partners** (`FILE_CHANGES_WITH` — *"this file changes with these 3 others 80% of the time"*, a phenomenally useful and underrated signal), test coverage, and the `greda://` resource URI with a copy button — paste straight into an agent.
 
 ## Rendering
 
-- SwiftUI `Canvas` up to ~3k nodes; `MTKView` beyond.
-- **Layout runs in Rust** (`greda-core::layout`), not Swift — Sugiyama layer assignment + crossing minimisation. Called over the admin API, or compiled to WASM for the web UI. **One implementation, two renderers.**
-- **60 fps pan/zoom is non-negotiable.** A graph tool that stutters is a graph tool nobody opens twice.
+- The list / table views (Call chain, Blast radius, Routes) are plain SwiftUI — scannable, keyboard-navigable, no layout engine involved. This is most of the app.
+- The **one graph** (Overview / Architecture) uses SwiftUI `Canvas`; `MTKView` beyond ~3k nodes. Its **layout runs in Rust** (`greda-core::layout`), not Swift — called over the admin API, or compiled to WASM for the web UI. **One implementation, two renderers.**
+- **60 fps pan/zoom on the graph is non-negotiable.** A graph tool that stutters is a graph tool nobody opens twice.
 
 ## System integration — the part that justifies a native app
 
@@ -68,6 +70,12 @@ Slower than `curl | bash`. Also the only version a signed, notarised app can shi
 2. T0 index runs. Progress in the menu bar. **The Routes table is populated and useful within seconds**, before embeddings or LSP have run.
 3. Toast: *"Graph ready. 14,203 symbols. Connect an agent?"* → Connect pane.
 4. In the background, LSP resolution and embeddings fill in. The provenance bar climbs from grey to solid. **The user watches the graph get smarter** — a small, honest, satisfying piece of feedback no CLI can give.
+
+## Resolution is on-demand, and the UI says so
+
+The graph starts **syntactic** — call edges are bare-name matches, so on a fresh index a hub like `make` shows callers that are really `Container::make`, `View::make`, and `Factory::make` collapsed together. That is a *shadow* of the real graph, and the provenance bar reports it honestly (grey / dashed = guessed). The fix is real LSP resolution ([[projects/greda/docs/adr/0004-real-lsp-not-hybrid-lsp|ADR-0004]]), but resolving a whole repo up front is minutes of language-server round-trips no one waits for.
+
+So resolution is **scoped and on-demand**. When you open a symbol, a *"Resolve types"* affordance runs the language server over *that symbol's neighbourhood only* — its callers and callees, seconds not minutes — and the list redraws with solid, type-exact edges: `make`'s bare-name callers collapse to the handful that really call *this* `make`. The developer resolves what they are looking at, watches it sharpen, and never pays for the 4.8M nodes they did not ask about. **This is the metric that matters ([[projects/greda/README|README]]): time-to-first-useful-query, not time-to-full-index.** The provenance bar is therefore not just an honesty indicator — it is an *action*.
 
 ## Accessibility & polish
 

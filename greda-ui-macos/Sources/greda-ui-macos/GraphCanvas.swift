@@ -47,6 +47,12 @@ struct GraphCanvas: View {
     var onFocusRoot: ((String) -> Void)? = nil
     /// The currently-selected qname, if any — highlights the matching row.
     var selectedQname: String? = nil
+    /// Phase-2 on-demand resolution: whether a resolve is in flight, the last
+    /// result (for the summary + disambiguation), and the trigger. When
+    /// `onResolve` is nil (snapshots, fixture with no live db) the bar is hidden.
+    var isResolving: Bool = false
+    var resolveResult: ScopedResolve? = nil
+    var onResolve: (() -> Void)? = nil
     /// Explicit size for offscreen snapshots (GeometryReader collapses in ImageRenderer).
     var snapshotSize: CGSize? = nil
 
@@ -182,6 +188,7 @@ struct GraphCanvas: View {
                     Text("\(callers.count) callers · \(callees.count) callees\(blast ? (covered ? " · covered by tests" : " · not covered") : "")")
                         .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
                 }
+                resolveBar(rootName)
                 if blast {
                     Text("Impact: changing \(local(rootName)) can affect its \(callers.count) caller(s). Green = covered by a test, red = uncovered. Tap any to focus there.")
                         .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
@@ -205,6 +212,72 @@ struct GraphCanvas: View {
             .frame(maxWidth: 900, alignment: .leading)
         }
         .background(ThemeColor.background)
+    }
+
+    /// The Phase-2 "Resolve types" affordance + its outcome. Hidden when no live
+    /// resolution is possible (`onResolve == nil`). After a resolve, shows a
+    /// one-line summary and — when a bare name disambiguated into several real
+    /// methods — a tappable list of those targets (the honest, useful result of
+    /// resolving a `make`-style hub). See docs/ux-design.md.
+    @ViewBuilder private func resolveBar(_ rootName: String) -> some View {
+        if let onResolve {
+            let result = resolveResult.flatMap { $0.local == local(rootName) || $0.symbol == rootName ? $0 : nil }
+            VStack(alignment: .leading, spacing: Spacing.xs) {
+                HStack(spacing: Spacing.sm) {
+                    Button(action: onResolve) {
+                        HStack(spacing: Spacing.xxs) {
+                            if isResolving {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "wand.and.stars")
+                            }
+                            Text(isResolving ? "Resolving types…" : "Resolve types")
+                        }
+                    }
+                    .buttonStyle(.bordered).controlSize(.small)
+                    .disabled(isResolving)
+                    .help("Run the language server over this symbol's neighbourhood so its callers become type-exact, not bare-name guesses (docs/ux-design.md)")
+
+                    if let r = result {
+                        if r.lsp_available {
+                            Text("\(r.sites_resolved) resolved · \(r.pruned) guess\(r.pruned == 1 ? "" : "es") removed")
+                                .font(Typography.caption2).foregroundStyle(ThemeColor.provLsp)
+                        } else {
+                            Text("intelephense not found — install to resolve")
+                                .font(Typography.caption2).foregroundStyle(ThemeColor.provSyntactic)
+                        }
+                    }
+                }
+                // Disambiguation: one bare name was several real methods.
+                if let r = result, r.resolved_targets.count > 1 {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("`\(r.local)` resolves to \(r.resolved_targets.count) methods — open one:")
+                            .font(Typography.caption2).foregroundStyle(ThemeColor.textTertiary)
+                        ForEach(r.resolved_targets.prefix(8)) { t in
+                            Button { onFocusRoot?(t.qname) } label: {
+                                HStack(spacing: Spacing.sm) {
+                                    Circle().fill(ThemeColor.provLsp).frame(width: 6, height: 6)
+                                    Text(t.qname).font(Typography.codeSmall)
+                                        .foregroundStyle(ThemeColor.textSecondary)
+                                        .lineLimit(1).truncationMode(.middle)
+                                    Spacer(minLength: Spacing.sm)
+                                    Text("\(t.callers)").font(Typography.caption2).monospacedDigit()
+                                        .foregroundStyle(ThemeColor.textTertiary)
+                                    Image(systemName: "scope").font(.system(size: 10))
+                                        .foregroundStyle(ThemeColor.textTertiary)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help("Focus \(t.qname)")
+                        }
+                    }
+                    .padding(Spacing.sm)
+                    .background(ThemeColor.canvasSurface)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                }
+            }
+        }
     }
 
     private func section(title: String, rows: [(node: SubgraphNode, provenance: String)], inbound: Bool) -> some View {
@@ -286,6 +359,7 @@ struct GraphCanvas: View {
                         .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                resolveBar(nodeById[rootId]?.qname ?? "")
                 Card(padding: 0) {
                     VStack(spacing: 0) {
                         ForEach(Array(rows.enumerated()), id: \.element.id) { idx, row in

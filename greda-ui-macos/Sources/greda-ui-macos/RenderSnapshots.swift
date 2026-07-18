@@ -49,6 +49,12 @@ enum RenderSnapshots {
             ConnectView()
                 .frame(width: 820, height: 860)
                 .preferredColorScheme(.dark)
+        } else if code == "resolve" {
+            // The Phase-2 call chain AFTER an on-demand resolve: the "Resolve
+            // types" bar + the disambiguation of a bare hub into real methods.
+            WindowFrame(mode: .callChain, data: data, resolveDemo: true)
+                .frame(width: 1280, height: 820)
+                .preferredColorScheme(.dark)
         } else {
             WindowFrame(mode: ViewMode(code: code), data: data)
                 .frame(width: 1280, height: 820)
@@ -103,6 +109,26 @@ struct SnapshotData {
 private struct WindowFrame: View {
     let mode: ViewMode
     let data: SnapshotData
+    /// Render the call chain as it looks after a scoped resolve (Phase-2 bar +
+    /// disambiguation). Off for the normal view snapshots.
+    var resolveDemo: Bool = false
+
+    /// A representative `greda resolve` outcome for the resolve snapshot: a bare
+    /// hub that disambiguated into several real methods (the `make` case).
+    private var demoResolve: ScopedResolve? {
+        guard resolveDemo, let root = rootNode?.qname else { return nil }
+        let localName = root.components(separatedBy: "::").last?
+            .components(separatedBy: "\\").last ?? root
+        return ScopedResolve(
+            symbol: root, local: localName, lsp_available: true,
+            callers_examined: 7, callers_total: 7, sites_resolved: 5, promoted: 5, pruned: 5,
+            resolved_targets: [
+                ResolvedTarget(qname: "Illuminate\\Container\\Container::\(localName)", callers: 3),
+                ResolvedTarget(qname: "Illuminate\\Support\\Facades\\Validator::\(localName)", callers: 2),
+                ResolvedTarget(qname: "Illuminate\\Support\\Facades\\Hash::\(localName)", callers: 1),
+                ResolvedTarget(qname: "Intervention\\Image\\Facades\\Image::\(localName)", callers: 1),
+            ])
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -172,7 +198,10 @@ private struct WindowFrame: View {
         case .callChain:
             if let sg = data.subgraph {
                 GraphCanvas(positions: data.positions, edges: sg.edges, rootId: sg.root_id,
-                            nodes: sg.nodes, snapshotSize: centerSize)
+                            nodes: sg.nodes,
+                            resolveResult: demoResolve,
+                            onResolve: resolveDemo ? {} : nil,
+                            snapshotSize: centerSize)
             } else { Text("no data").foregroundStyle(ThemeColor.textTertiary) }
         case .blastRadius:
             if let sg = data.subgraph {

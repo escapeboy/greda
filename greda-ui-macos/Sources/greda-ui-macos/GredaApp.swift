@@ -225,7 +225,14 @@ struct ContentView: View {
                             selected = SelectedSymbol(qname: qname, file: file, nodeId: nil)
                         },
                         onFocusRoot: { qname in Task { await client.loadSymbol(qname) } },
-                        selectedQname: selected?.qname)
+                        selectedQname: selected?.qname,
+                        isResolving: client.isResolving,
+                        resolveResult: client.lastResolve,
+                        // On-demand scoped LSP resolution of the current root — only
+                        // offered when there's a live db + repo to resolve against.
+                        onResolve: client.currentDbPath != nil
+                            ? { if let q = client.subgraph?.root { Task { await client.resolveSymbol(q) } } }
+                            : nil)
         } else {
             VStack(spacing: Spacing.md) {
                 ProgressView()

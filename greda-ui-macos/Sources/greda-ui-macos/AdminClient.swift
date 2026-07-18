@@ -41,6 +41,12 @@ final class AdminClient: ObservableObject {
     @Published var searchResults: [SearchHit] = []
     @Published var isSearching: Bool = false
 
+    /// On-demand scoped LSP resolution (Phase 2, docs/ux-design.md). `isResolving`
+    /// drives the "Resolving types…" spinner; `lastResolve` carries the outcome +
+    /// the disambiguation targets for the just-resolved symbol.
+    @Published var isResolving: Bool = false
+    @Published var lastResolve: ScopedResolve?
+
     /// Routes extracted from `<repo>/routes/**/*.php` for the current project
     /// (Task #5). Empty for projects with no static routes (or the koel
     /// fixture, which registers routes dynamically) — RoutesView renders the
@@ -225,6 +231,42 @@ final class AdminClient: ObservableObject {
         await loadSymbol(previous, pushBreadcrumb: false)
     }
 
+    // MARK: - On-demand scoped LSP resolution (Phase 2)
+
+    /// Runs `greda resolve <qname>` over the symbol's neighbourhood (docs/ux-design.md
+    /// — "Resolution is on-demand"), then re-roots so the canvas redraws with the
+    /// now type-exact (solid, `lsp`) edges instead of the bare-name shadow. Seconds,
+    /// because the neighbourhood — not the repo — is the unit of work. No-op (with a
+    /// status line) when there's no live db + repo (the bundled fixture has neither).
+    func resolveSymbol(_ qname: String) async {
+        guard let dbPath = currentDbPath, let repoURL = currentRepoURL else {
+            status = "Can't resolve — \(currentProjectName) has no live index + repo"
+            return
+        }
+        isResolving = true
+        status = "Resolving types for \(qname)…"
+        let bin = Self.resolveGredaBinary()
+        let result = await Task.detached {
+            let scoped = repoURL.startAccessingSecurityScopedResource()
+            defer { if scoped { repoURL.stopAccessingSecurityScopedResource() } }
+            return Self.runResolve(bin: bin, dbPath: dbPath, repoPath: repoURL.path, qname: qname)
+        }.value
+        lastResolve = result
+        isResolving = false
+
+        // Re-root at the same symbol so `ui-export` picks up the freshly written
+        // lsp edges (pushBreadcrumb: false — resolving isn't a navigation step).
+        await loadSymbol(qname, pushBreadcrumb: false)
+
+        if let r = result {
+            status = r.lsp_available
+                ? "Resolved \(r.sites_resolved) site(s) · \(r.pruned) guess(es) removed · \(r.resolved_targets.count) real target(s)"
+                : "intelephense not found — install it to resolve types"
+        } else {
+            status = "Resolve failed for \(qname)"
+        }
+    }
+
     // MARK: - Symbol search (Task #3)
 
     /// Runs `greda search <query> --db <current db> --mode bm25 --k 20` and
@@ -332,6 +374,24 @@ final class AdminClient: ObservableObject {
         proc.waitUntilExit()
         guard proc.terminationStatus == 0 else { return nil }
         return try? JSONDecoder().decode([SearchHit].self, from: data)
+    }
+
+    /// Runs `greda resolve <qname> --repo <root> --db <db> --json` and decodes
+    /// the `ScopedResolve` summary. Blocks for the language-server round-trips
+    /// (seconds), so it runs off the main actor. Caller owns security-scoped
+    /// access to `repoPath`. stderr (the progress log) is discarded.
+    nonisolated private static func runResolve(bin: String, dbPath: String, repoPath: String, qname: String) -> ScopedResolve? {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: bin)
+        proc.arguments = ["resolve", qname, "--repo", repoPath, "--db", dbPath, "--json"]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        guard (try? proc.run()) != nil else { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0 else { return nil }
+        return try? JSONDecoder().decode(ScopedResolve.self, from: data)
     }
 
     /// Runs `greda trace` and decodes its stdout JSON array.

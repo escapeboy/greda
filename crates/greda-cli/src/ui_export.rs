@@ -237,7 +237,11 @@ fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<se
     {
         let mut stmt = conn.prepare("SELECT id, file, qname FROM nodes")?;
         let rows = stmt.query_map([], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
         })?;
         for row in rows {
             let (id, file, qname) = row?;
@@ -295,7 +299,11 @@ fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<se
     let mut module_comm_votes: BTreeMap<String, BTreeMap<usize, usize>> = BTreeMap::new();
     for (id, m) in &node_module {
         if let Some(&c) = communities.of_node.get(id) {
-            *module_comm_votes.entry(m.clone()).or_default().entry(c).or_insert(0) += 1;
+            *module_comm_votes
+                .entry(m.clone())
+                .or_default()
+                .entry(c)
+                .or_insert(0) += 1;
         }
     }
     let module_community: BTreeMap<String, usize> = module_comm_votes
@@ -331,8 +339,7 @@ fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<se
         .take(MAX_ARCH_MODULES)
         .map(|(m, _)| (*m).clone())
         .collect();
-    let index: BTreeMap<&String, usize> =
-        kept.iter().enumerate().map(|(i, m)| (m, i)).collect();
+    let index: BTreeMap<&String, usize> = kept.iter().enumerate().map(|(i, m)| (m, i)).collect();
 
     let module_json: Vec<_> = kept
         .iter()
@@ -384,7 +391,9 @@ fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<se
         })
         .collect();
     comm_json.sort_by(|a, b| {
-        b["size"].as_u64().cmp(&a["size"].as_u64())
+        b["size"]
+            .as_u64()
+            .cmp(&a["size"].as_u64())
             .then(a["id"].as_u64().cmp(&b["id"].as_u64()))
     });
 

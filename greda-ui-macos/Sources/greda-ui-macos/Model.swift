@@ -165,6 +165,34 @@ struct ModuleGraph: Decodable {
     let community_count: Int?
 }
 
+/// Result of `greda resolve <symbol>` — the on-demand scoped LSP pass
+/// (docs/ux-design.md, "Resolution is on-demand"). Mirrors `ScopedResolve` in
+/// `greda-cli/src/resolve_cmd.rs`.
+struct ScopedResolve: Decodable {
+    let symbol: String
+    let local: String
+    /// False → no language server; the UI prompts to install rather than imply
+    /// the symbol has no real callers.
+    let lsp_available: Bool
+    let callers_examined: Int
+    let callers_total: Int
+    /// Call sites the server positively resolved.
+    let sites_resolved: Int
+    /// `lsp` edges written (precise callees + confirmed callers).
+    let promoted: Int
+    /// Superseded bare-name guesses removed — the collapse.
+    let pruned: Int
+    /// Where the bare name actually resolved, most callers first — the
+    /// disambiguation when one bare name stood in for several real methods.
+    let resolved_targets: [ResolvedTarget]
+}
+
+struct ResolvedTarget: Decodable, Identifiable {
+    let qname: String
+    let callers: Int
+    var id: String { qname }
+}
+
 struct CoverageNode: Decodable {
     let id: Int
     let covered: Bool
