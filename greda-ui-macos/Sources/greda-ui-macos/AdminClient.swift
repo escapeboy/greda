@@ -47,6 +47,12 @@ final class AdminClient: ObservableObject {
     @Published var isResolving: Bool = false
     @Published var lastResolve: ScopedResolve?
 
+    /// Git blame + co-change partners for the selected symbol's defining file
+    /// (docs/ux-design.md inspector: "last touched" + `FILE_CHANGES_WITH`).
+    /// nil when nothing's selected, the selection has no file, or there's no
+    /// live db + repo to query.
+    @Published var symbolInfo: SymbolInfo?
+
     /// Routes extracted from `<repo>/routes/**/*.php` for the current project
     /// (Task #5). Empty for projects with no static routes (or the koel
     /// fixture, which registers routes dynamically) — RoutesView renders the
@@ -273,6 +279,40 @@ final class AdminClient: ObservableObject {
         } else {
             status = "Resolve failed for \(qname)"
         }
+    }
+
+    // MARK: - Git blame + co-change (inspector, docs/ux-design.md)
+
+    /// Runs `greda symbol-info <qname> --repo <repo> --db <db> --json` and
+    /// publishes the blame/co-change info for the inspector. Clears
+    /// `symbolInfo` (no-op, not an error state) when there's no live db +
+    /// repo — mirrors `resolveSymbol`'s guard.
+    func loadSymbolInfo(_ qname: String) async {
+        guard let dbPath = currentDbPath, let repoURL = currentRepoURL else {
+            symbolInfo = nil
+            return
+        }
+        let bin = Self.resolveGredaBinary()
+        symbolInfo = await Task.detached {
+            let scoped = repoURL.startAccessingSecurityScopedResource()
+            defer { if scoped { repoURL.stopAccessingSecurityScopedResource() } }
+            return Self.runSymbolInfo(bin: bin, dbPath: dbPath, repoPath: repoURL.path, qname: qname)
+        }.value
+    }
+
+    /// Runs `greda symbol-info` and decodes its stdout JSON doc.
+    nonisolated private static func runSymbolInfo(bin: String, dbPath: String, repoPath: String, qname: String) -> SymbolInfo? {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: bin)
+        proc.arguments = ["symbol-info", qname, "--repo", repoPath, "--db", dbPath, "--json"]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        guard (try? proc.run()) != nil else { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0 else { return nil }
+        return try? JSONDecoder().decode(SymbolInfo.self, from: data)
     }
 
     // MARK: - Symbol search (Task #3)

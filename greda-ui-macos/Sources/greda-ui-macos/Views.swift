@@ -634,6 +634,11 @@ struct InspectorView: View {
     let callees: Int?
     let covered: Bool?
     var isLoadingMetrics: Bool = false
+    /// Git blame + co-change partners for `selection`'s defining file
+    /// (docs/ux-design.md: "last touched" + `FILE_CHANGES_WITH`). nil while
+    /// loading, absent a live db + repo, or `selection` has no file — the
+    /// section renders an honest placeholder rather than fabricating either.
+    var symbolInfo: SymbolInfo? = nil
     /// Re-root the canvas at the selected symbol ("Focus" affordance, Task #2).
     var onFocus: (() -> Void)? = nil
 
@@ -665,6 +670,37 @@ struct InspectorView: View {
                                     metric("layer", layer.map { "\($0)" } ?? "—")
                                     metric("callers", metricText(callers))
                                     metric("callees", metricText(callees))
+                                }
+                            }
+                        }
+                        Card {
+                            VStack(alignment: .leading, spacing: Spacing.sm) {
+                                SectionLabel("Last touched", systemImage: "clock")
+                                if let blame = symbolInfo?.blame {
+                                    Text("\(blame.author) · \(blame.relative) · \(String(blame.commit.prefix(7)))")
+                                        .font(Typography.caption).foregroundStyle(ThemeColor.textSecondary)
+                                        .textSelection(.enabled)
+                                } else {
+                                    Text("—").font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
+                                }
+                            }
+                        }
+                        if let cochange = symbolInfo?.cochange, !cochange.isEmpty {
+                            Card {
+                                VStack(alignment: .leading, spacing: Spacing.sm) {
+                                    SectionLabel("Changes with", systemImage: "arrow.triangle.branch")
+                                    VStack(alignment: .leading, spacing: Spacing.xs) {
+                                        ForEach(cochange) { c in
+                                            HStack {
+                                                Text(c.file).font(Typography.caption)
+                                                    .foregroundStyle(ThemeColor.textSecondary)
+                                                    .lineLimit(1).truncationMode(.middle)
+                                                Spacer(minLength: Spacing.xs)
+                                                Text("\(c.pct)%").font(Typography.caption)
+                                                    .foregroundStyle(ThemeColor.textTertiary)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

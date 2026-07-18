@@ -295,6 +295,35 @@ enum Freshness: Equatable {
     }
 }
 
+/// Git blame for a symbol's defining file — "last touched" (docs/ux-design.md
+/// inspector: "last touched, by whom, which commit").
+struct Blame: Decodable {
+    let author: String
+    let date: String
+    let relative: String
+    let commit: String
+}
+
+/// One co-change partner: a file that changes together with the inspected
+/// symbol's file `pct`% of the time (docs/ux-design.md: `FILE_CHANGES_WITH`,
+/// "this file changes with these 3 others 80% of the time").
+struct CoChange: Decodable, Identifiable {
+    let file: String
+    let together: Int
+    let pct: Int
+    var id: String { file }
+}
+
+/// `greda symbol-info <qname> --repo <root> --db <db> --json` output — the
+/// inspector's blame + co-change section. `blame` is nil when the file has no
+/// git history (e.g. untracked); `cochange` may be empty.
+struct SymbolInfo: Decodable {
+    let qname: String
+    let file: String
+    let blame: Blame?
+    let cochange: [CoChange]
+}
+
 /// The views. Overview (the whole-project module graph) was added on explicit
 /// user request as the "see my project from above" entry point — the legible
 /// answer to a competitor's 23k-node hairball. The others stay a deliberately
