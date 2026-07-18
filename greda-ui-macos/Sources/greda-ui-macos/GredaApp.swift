@@ -116,7 +116,11 @@ struct ContentView: View {
         .toolbar { toolbarContent }
         .toolbarBackground(.regularMaterial, for: .windowToolbar)
         .background(ThemeColor.background)
-        .preferredColorScheme(.dark)
+        // No forced .preferredColorScheme here: ThemeColor's tokens (Tokens.swift)
+        // already define correct light AND dark values for every surface/text/
+        // accent color, and ux-design.md requires both correct "on day one, not
+        // as a later patch". Forcing .dark made the light palette unreachable in
+        // the shipped app — this lets the window follow the system appearance.
         .animation(Motion.pane, value: mode)
         .onChange(of: client.subgraph?.root_id) { _, newRootId in
             // Every fresh load (initial fixture, "View" a project, or a re-root

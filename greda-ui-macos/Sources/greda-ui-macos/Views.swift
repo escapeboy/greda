@@ -476,6 +476,7 @@ struct SidebarView: View {
                     .buttonStyle(.bordered).controlSize(.small)
                     .disabled(isRunning(ip.jobState))
                     .help("Re-index this project")
+                    .accessibilityLabel("Re-index \(ip.name)")
 
                     Button(role: .destructive) {
                         client.remove(ip.id)
@@ -485,6 +486,7 @@ struct SidebarView: View {
                     .buttonStyle(.bordered).controlSize(.small)
                     .disabled(isRunning(ip.jobState))
                     .help("Remove this project (source files untouched)")
+                    .accessibilityLabel("Remove \(ip.name)")
                 }
             }
         }
