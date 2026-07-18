@@ -127,10 +127,10 @@ fn git_blame(root: &Path, file: &str, start_line: i64, end_line: i64) -> Option<
         }
         if let Some(rest) = line.strip_prefix("author-time ") {
             block_time = rest.trim().parse().ok();
-        } else if line.starts_with('\t') {
-            if let (Some(sha), Some(t)) = (&cur_sha, block_time) {
-                commits.entry(sha.clone()).or_insert(t);
-            }
+        } else if line.starts_with('\t')
+            && let (Some(sha), Some(t)) = (&cur_sha, block_time)
+        {
+            commits.entry(sha.clone()).or_insert(t);
         }
     }
 
