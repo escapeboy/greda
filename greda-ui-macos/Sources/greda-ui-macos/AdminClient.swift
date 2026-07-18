@@ -47,6 +47,24 @@ final class AdminClient: ObservableObject {
     @Published var isResolving: Bool = false
     @Published var lastResolve: ScopedResolve?
 
+    /// Auto-resolve a symbol's neighbourhood the first time it's opened, so driving
+    /// the app on a real (framework) repo gets progressively precise without a
+    /// manual "Resolve types" click per symbol (docs/ux-design.md — "the user
+    /// watches the graph get smarter"). Toggleable; on by default.
+    @Published var autoResolve: Bool = true
+    /// Roots already auto-resolved this session — resolves each at most once (and
+    /// breaks the resolve→re-root→resolve loop, since `resolveSymbol` re-roots).
+    private var autoResolvedRoots: Set<String> = []
+    /// The very first root load (the bundled fixture / initial project) must not
+    /// trigger a spinner on launch — only user navigations do.
+    private var didInitialRootLoad = false
+
+    /// Whether a PHP language server was detected — auto-resolve is a no-op without it.
+    var intelephensePresent: Bool {
+        if case .present = intelephenseStatus { return true }
+        return false
+    }
+
     /// Git blame + co-change partners for the selected symbol's defining file
     /// (docs/ux-design.md inspector: "last touched" + `FILE_CHANGES_WITH`).
     /// nil when nothing's selected, the selection has no file, or there's no
@@ -279,6 +297,22 @@ final class AdminClient: ObservableObject {
         } else {
             status = "Resolve failed for \(qname)"
         }
+    }
+
+    /// Auto-resolve `qname`'s neighbourhood once, if enabled and possible. Called
+    /// after a user navigation settles. Guards: skips the initial load, an already
+    /// auto-resolved root (which also prevents the resolve→re-root loop), a resolve
+    /// already in flight, and the case where there's no live db+repo+intelephense.
+    func maybeAutoResolve(_ qname: String) async {
+        guard didInitialRootLoad else {
+            didInitialRootLoad = true
+            return
+        }
+        guard autoResolve, !isResolving, !autoResolvedRoots.contains(qname),
+              currentDbPath != nil, currentRepoURL != nil, intelephensePresent
+        else { return }
+        autoResolvedRoots.insert(qname)
+        await resolveSymbol(qname)
     }
 
     // MARK: - Git blame + co-change (inspector, docs/ux-design.md)

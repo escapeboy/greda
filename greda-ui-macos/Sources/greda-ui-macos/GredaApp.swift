@@ -135,6 +135,10 @@ struct ContentView: View {
             // navigation the user just performed.
             guard let newRootId, let node = client.subgraph?.nodes.first(where: { $0.id == newRootId }) else { return }
             selected = SelectedSymbol(qname: node.qname, file: node.file, nodeId: newRootId)
+            // Auto-resolve this symbol's neighbourhood once, so the callers/callees
+            // sharpen from syntactic to type-exact without a manual click (the
+            // guard skips the initial load + already-resolved roots — no loop).
+            Task { await client.maybeAutoResolve(node.qname) }
         }
         .task(id: selected?.qname) {
             guard let s = selected, s.nodeId == nil else {
@@ -178,6 +182,13 @@ struct ContentView: View {
             .pickerStyle(.segmented)
             .help("Call chain · Blast radius · Architecture · Routes")
             .fixedSize()
+        }
+        ToolbarItem(placement: .primaryAction) {
+            Toggle(isOn: Binding(get: { client.autoResolve }, set: { client.autoResolve = $0 })) {
+                Label(client.isResolving ? "Resolving…" : "Auto-resolve", systemImage: "wand.and.stars")
+            }
+            .toggleStyle(.button)
+            .help("Automatically resolve a symbol's types the first time you open it — the graph sharpens as you explore. Turn off for instant (syntactic-only) navigation.")
         }
         ToolbarItem(placement: .primaryAction) {
             StatusPill(client.subgraph == nil ? "Connecting…" : "Connected",
