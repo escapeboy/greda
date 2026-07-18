@@ -224,6 +224,19 @@ fn module_key(file: &str) -> String {
     }
 }
 
+/// A "bare-name stub" is not a real symbol: on a syntactic-only index, a CALLS
+/// edge is keyed by the invoked method's bare local name (no class/namespace
+/// resolution), so every method named e.g. `make`/`handle`/`env` collides onto
+/// ONE unresolved node — `file` empty, `qname` just the bare name. Left in, it
+/// becomes a phantom hub (huge fan-in from unrelated callers of unrelated
+/// methods) and drags them all into one bogus Louvain "community". A node with
+/// a qualified qname (`Class::method` or `Ns\Class::method`) but no resolved
+/// file is a different, legitimate case — an external/import symbol — and
+/// still collapses into the `(external)` module via `module_key` as before.
+fn is_bare_name_stub(file: &str, qname: &str) -> bool {
+    file.is_empty() && !qname.contains("::") && !qname.contains('\\')
+}
+
 /// The whole-project module graph: modules sized by symbol/file count, plus
 /// weighted inter-module CALLS edges. Computed over the ENTIRE db (every node
 /// and every CALLS edge), not the rooted call-chain subgraph — this is the
@@ -245,6 +258,12 @@ fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<se
         })?;
         for row in rows {
             let (id, file, qname) = row?;
+            // Unresolved bare-name collision stub (see `is_bare_name_stub`) — not
+            // a real symbol, exclude it from the module graph entirely so it
+            // can't masquerade as a phantom hub or bogus community.
+            if is_bare_name_stub(&file, &qname) {
+                continue;
+            }
             let m = module_key(&file);
             node_module.insert(id, m.clone());
             node_qname.insert(id, qname);
@@ -266,12 +285,16 @@ fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<se
         let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
         for row in rows {
             let (src, dst) = row?;
-            *degree.entry(src).or_insert(0) += 1;
-            *degree.entry(dst).or_insert(0) += 1;
-            edge_pairs.push((src, dst));
+            // Both endpoints must be real (non-stub) nodes — `node_module` only
+            // has entries for nodes that survived the bare-name-stub filter
+            // above, so this also keeps `degree`/`edge_pairs` (community
+            // detection + hub selection input) free of phantom-hub inflation.
             let (Some(sm), Some(dm)) = (node_module.get(&src), node_module.get(&dst)) else {
                 continue;
             };
+            *degree.entry(src).or_insert(0) += 1;
+            *degree.entry(dst).or_insert(0) += 1;
+            edge_pairs.push((src, dst));
             if sm == dm {
                 *internal.entry(sm.clone()).or_insert(0) += 1;
             } else {
