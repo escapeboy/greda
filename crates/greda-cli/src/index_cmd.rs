@@ -39,6 +39,14 @@ impl Mode {
     }
 }
 
+/// Unix seconds, for `greda_meta`'s `indexed_at` staleness marker.
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 /// Default project name from the repo directory name.
 fn default_name(root: &Path) -> String {
     root.file_name()
@@ -79,6 +87,10 @@ pub fn run(
     let t = Instant::now();
     let mut store = Store::open(&db_path)?;
     let stats = index::index_project(&root, &mut store)?;
+    // Staleness (build-plan item 4b): record when this full index finished, so
+    // `ui-export --architecture` can report graph freshness without the caller
+    // needing its own clock or trusting the file's mtime.
+    greda_core::schema::set_meta(store.conn(), "indexed_at", &unix_now().to_string())?;
     // Retrieval prep: BM25 index ALWAYS (no model needed — the T0 promise);
     // embeddings only with --embed (may fetch the model on first use).
     crate::retrieval::populate_bm25(&store)?;
@@ -143,6 +155,7 @@ fn run_incremental(
     let t = Instant::now();
     let mut store = Store::open(db_path)?;
     let stats = index::reindex_file(root, &rel, &mut store)?;
+    greda_core::schema::set_meta(store.conn(), "indexed_at", &unix_now().to_string())?;
     let wall_ms = t.elapsed().as_millis() as u64;
 
     let record = json!({

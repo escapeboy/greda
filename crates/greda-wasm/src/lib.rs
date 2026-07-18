@@ -155,6 +155,92 @@ pub unsafe extern "C" fn glayout(ptr: *const u8, len: usize) -> *mut u8 {
     buf
 }
 
+/// Wire form of the module-graph layout input (Architecture / Overview map —
+/// `docs/ux-design.md`, "the one graph"). Mirrors `layout::ModuleGraph`.
+#[derive(Deserialize)]
+struct WireModuleGraph {
+    nodes: Vec<WireModuleNode>,
+    edges: Vec<WireModuleEdge>,
+}
+
+#[derive(Deserialize)]
+struct WireModuleNode {
+    id: i64,
+}
+
+#[derive(Deserialize)]
+struct WireModuleEdge {
+    from: i64,
+    to: i64,
+    weight: f64,
+}
+
+/// Wire form of one computed module position.
+#[derive(Serialize)]
+struct WireModulePos {
+    id: i64,
+    x: f64,
+    y: f64,
+}
+
+/// Parse the module-graph JSON, run the shared `module_layout`, serialise positions.
+fn compute_module_layout(input: &str) -> String {
+    let wire: WireModuleGraph = serde_json::from_str(input).expect("valid module graph json");
+    let graph = layout::ModuleGraph {
+        nodes: wire
+            .nodes
+            .into_iter()
+            .map(|n| layout::ModuleNode { id: n.id })
+            .collect(),
+        edges: wire
+            .edges
+            .into_iter()
+            .map(|e| layout::ModuleEdge {
+                from: e.from,
+                to: e.to,
+                weight: e.weight,
+            })
+            .collect(),
+    };
+    let positions = layout::module_layout(&graph);
+    let out: Vec<WireModulePos> = positions
+        .iter()
+        .map(|p| WireModulePos {
+            id: p.id,
+            x: p.x,
+            y: p.y,
+        })
+        .collect();
+    serde_json::to_string(&out).expect("serialise module positions")
+}
+
+/// Compute the module-graph layout for the JSON at `ptr[..len]`. Same buffer
+/// contract as [`glayout`] — a little-endian `u32` length prefix followed by
+/// the positions JSON, freed with `gdealloc(ptr, 4 + json_len)`. Parity
+/// principle (ADR-0007): the identical `greda_core::layout::module_layout`
+/// source the native engine calls, compiled here to WASM.
+///
+/// # Safety
+/// `ptr` must point to `len` readable, initialised, UTF-8 bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gmodule_layout(ptr: *const u8, len: usize) -> *mut u8 {
+    // SAFETY: contract — `ptr[..len]` is a readable, initialised UTF-8 slice.
+    let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+    let input = std::str::from_utf8(bytes).expect("utf-8 input");
+    let json = compute_module_layout(input).into_bytes();
+    let json_len = json.len();
+    let total = 4 + json_len;
+    let buf = galloc(total);
+    // SAFETY: `buf` was just allocated with `total` bytes; the two writes stay in
+    // bounds and do not overlap the (separately owned) `json` source.
+    unsafe {
+        let prefix = (json_len as u32).to_le_bytes();
+        std::ptr::copy_nonoverlapping(prefix.as_ptr(), buf, 4);
+        std::ptr::copy_nonoverlapping(json.as_ptr(), buf.add(4), json_len);
+    }
+    buf
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,6 +296,42 @@ mod tests {
             .map(|p| WirePos {
                 id: p.id,
                 layer: p.layer,
+                x: p.x,
+                y: p.y,
+            })
+            .collect();
+        assert_eq!(via_wire, serde_json::to_string(&direct).unwrap());
+    }
+
+    #[test]
+    fn module_layout_wire_matches_shared_layout_directly() {
+        let input = r#"{"nodes":[{"id":0},{"id":1},{"id":2}],
+                        "edges":[{"from":0,"to":1,"weight":5.0},{"from":1,"to":2,"weight":1.0}]}"#;
+        let via_wire = compute_module_layout(input);
+
+        let graph = layout::ModuleGraph {
+            nodes: vec![
+                layout::ModuleNode { id: 0 },
+                layout::ModuleNode { id: 1 },
+                layout::ModuleNode { id: 2 },
+            ],
+            edges: vec![
+                layout::ModuleEdge {
+                    from: 0,
+                    to: 1,
+                    weight: 5.0,
+                },
+                layout::ModuleEdge {
+                    from: 1,
+                    to: 2,
+                    weight: 1.0,
+                },
+            ],
+        };
+        let direct: Vec<WireModulePos> = layout::module_layout(&graph)
+            .iter()
+            .map(|p| WireModulePos {
+                id: p.id,
                 x: p.x,
                 y: p.y,
             })

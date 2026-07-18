@@ -92,6 +92,10 @@ enum Cmd {
         /// Project name (default: the repo directory name).
         #[arg(long)]
         project: Option<String>,
+        /// Emit the terse `{changed, summary}` contract shape instead of the
+        /// default verbose report (FleetQ approval-gate consumers).
+        #[arg(long)]
+        json: bool,
     },
     /// Search the graph. `--mode rrf` (default) fuses BM25 + vector + graph
     /// proximity; `bm25` and `vector` are the ablation floors.
@@ -245,6 +249,10 @@ enum Cmd {
         /// Print a diff, then write the merged config file.
         #[arg(long)]
         write: bool,
+        /// With --print: emit `{path, exists, proposed, current, diff}` instead
+        /// of the raw merged JSON — machine-readable, still writes nothing.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -305,7 +313,11 @@ fn main() -> anyhow::Result<()> {
             project,
             artefact,
         } => artefact_cmd::import(&repo, project, artefact),
-        Cmd::BlastRadius { repo, project } => blast_cmd::run(&repo, project),
+        Cmd::BlastRadius {
+            repo,
+            project,
+            json,
+        } => blast_cmd::run(&repo, project, json),
         Cmd::Search {
             query,
             project,
@@ -387,14 +399,22 @@ fn main() -> anyhow::Result<()> {
             agent,
             print,
             write,
+            json,
         } => {
             if print && write {
                 anyhow::bail!("choose one of --print or --write, not both");
             }
+            if json && !print {
+                anyhow::bail!("--json only applies with --print");
+            }
             if write {
                 connect::write(&agent)
             } else if print {
-                connect::print(&agent)
+                if json {
+                    connect::print_json(&agent)
+                } else {
+                    connect::print(&agent)
+                }
             } else {
                 anyhow::bail!(
                     "specify --print (dump JSON, write nothing) or --write (apply after a diff)"

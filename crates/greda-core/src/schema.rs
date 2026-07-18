@@ -5,7 +5,7 @@
 //! is a rewrite (architecture.md) — are `edges.provenance` and
 //! `edges.confidence`. They are in migration V1 below and guarded by the S0 gate.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::error::{Error, Result};
 
@@ -131,6 +131,26 @@ pub fn user_version(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row("PRAGMA user_version", [], |r| r.get(0))?)
 }
 
+/// Set a `greda_meta` key (e.g. `indexed_at`), overwriting any existing value.
+pub fn set_meta(conn: &Connection, key: &str, value: &str) -> Result<()> {
+    conn.execute(
+        "INSERT INTO greda_meta(key, value) VALUES (?1, ?2)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        rusqlite::params![key, value],
+    )?;
+    Ok(())
+}
+
+/// Read a `greda_meta` key; `None` if unset (e.g. an artefact-imported db that
+/// predates this key, or one from a binary that never wrote it).
+pub fn get_meta(conn: &Connection, key: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row("SELECT value FROM greda_meta WHERE key = ?1", [key], |r| {
+            r.get::<_, String>(0)
+        })
+        .optional()?)
+}
+
 /// Apply any pending migrations. Refuses to run against a database newer than
 /// this binary understands.
 pub fn migrate(conn: &Connection) -> Result<()> {
@@ -149,4 +169,19 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         conn.execute_batch(&format!("PRAGMA user_version = {version};"))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn meta_round_trips_and_overwrites() {
+        let conn = open_in_memory().unwrap();
+        assert_eq!(get_meta(&conn, "indexed_at").unwrap(), None);
+        set_meta(&conn, "indexed_at", "100").unwrap();
+        assert_eq!(get_meta(&conn, "indexed_at").unwrap(), Some("100".into()));
+        set_meta(&conn, "indexed_at", "200").unwrap();
+        assert_eq!(get_meta(&conn, "indexed_at").unwrap(), Some("200".into()));
+    }
 }
