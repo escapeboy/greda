@@ -210,6 +210,32 @@ func Run() {
 }
 
 #[test]
+fn call_sites_capture_static_receiver() {
+    let src = r#"<?php
+class Widget
+{
+    public function render(): void
+    {
+        View::make('widget');
+        $this->helper->m();
+        foo();
+    }
+}
+"#;
+    let ex = QueryExtractor::new(Language::Php);
+    let sites = ex.call_sites_in(src.as_bytes(), "widget.php");
+
+    let view_make = sites.iter().find(|cs| cs.name == "make").unwrap();
+    assert_eq!(view_make.receiver.as_deref(), Some("View"));
+
+    let helper_call = sites.iter().find(|cs| cs.name == "m").unwrap();
+    assert_eq!(helper_call.receiver, None);
+
+    let foo_call = sites.iter().find(|cs| cs.name == "foo").unwrap();
+    assert_eq!(foo_call.receiver, None);
+}
+
+#[test]
 fn language_detection() {
     assert_eq!(Language::from_path("a/b.php"), Some(Language::Php));
     assert_eq!(Language::from_path("a/x.blade.php"), Some(Language::Blade));

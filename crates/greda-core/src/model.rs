@@ -22,6 +22,9 @@ pub enum Provenance {
     Heuristic,
     /// tree-sitter. Always eager: definitions, imports, unresolved call sites.
     Syntactic,
+    /// Framework-aware static rewrite (Laravel facade/container/Eloquent maps) —
+    /// more trustworthy than a bare-name guess, less than a real language server.
+    Facade,
     /// A real language server, resolved lazily and cached by content hash.
     Lsp,
     /// OTel trace ingestion. Optional, highest confidence.
@@ -34,6 +37,7 @@ impl Provenance {
         match self {
             Provenance::Heuristic => "heuristic",
             Provenance::Syntactic => "syntactic",
+            Provenance::Facade => "facade",
             Provenance::Lsp => "lsp",
             Provenance::Runtime => "runtime",
         }
