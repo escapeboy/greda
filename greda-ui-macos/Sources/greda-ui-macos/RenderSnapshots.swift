@@ -7,6 +7,8 @@ import AppKit
 //   GREDA_RENDER = all | callchain | blast | arch | routes | connect
 //   GREDA_OUT    = output directory
 //   GREDA_REPO   = repo root holding web/ + bench/results/ exports
+//   GREDA_SCHEME = dark (default) | light — lets the light palette (Tokens.swift)
+//                  be checked headlessly; ux-design.md requires both correct.
 //
 // The live app composes these same views in a NavigationSplitView; here they are
 // composed in a fixed-size window frame so ImageRenderer has a concrete size.
@@ -19,22 +21,23 @@ enum RenderSnapshots {
         let outDir = env["GREDA_OUT"] ?? NSTemporaryDirectory()
         let repo = URL(fileURLWithPath: env["GREDA_REPO"] ?? FileManager.default.currentDirectoryPath)
         let data = SnapshotData(repo: repo)
+        let scheme: ColorScheme = env["GREDA_SCHEME"] == "light" ? .light : .dark
 
         let targets = which == "all"
             ? ["overview", "callchain", "blast", "arch", "routes", "connect"]
             : [which]
         for t in targets {
             let url = URL(fileURLWithPath: outDir).appendingPathComponent("s7-view-\(t).png")
-            render(view: frame(for: t, data: data), to: url)
+            render(view: frame(for: t, data: data, scheme: scheme), to: url, scheme: scheme)
             FileHandle.standardError.write(Data("rendered \(url.path)\n".utf8))
         }
         return true
     }
 
-    private static func render(view: some View, to url: URL) {
+    private static func render(view: some View, to url: URL, scheme: ColorScheme) {
         let renderer = ImageRenderer(content: view
             .environment(\.isSnapshot, true)
-            .environment(\.colorScheme, .dark))
+            .environment(\.colorScheme, scheme))
         renderer.scale = 2
         guard let img = renderer.nsImage,
               let tiff = img.tiffRepresentation,
@@ -44,21 +47,21 @@ enum RenderSnapshots {
     }
 
     @ViewBuilder
-    private static func frame(for code: String, data: SnapshotData) -> some View {
+    private static func frame(for code: String, data: SnapshotData, scheme: ColorScheme) -> some View {
         if code == "connect" {
             ConnectView()
                 .frame(width: 820, height: 860)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(scheme)
         } else if code == "resolve" {
             // The Phase-2 call chain AFTER an on-demand resolve: the "Resolve
             // types" bar + the disambiguation of a bare hub into real methods.
             WindowFrame(mode: .callChain, data: data, resolveDemo: true)
                 .frame(width: 1280, height: 820)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(scheme)
         } else {
             WindowFrame(mode: ViewMode(code: code), data: data)
                 .frame(width: 1280, height: 820)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(scheme)
         }
     }
 }

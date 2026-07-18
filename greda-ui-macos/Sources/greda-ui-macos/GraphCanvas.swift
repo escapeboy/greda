@@ -478,6 +478,7 @@ struct GraphCanvas: View {
             }
             .buttonStyle(.bordered).controlSize(.small)
             .help("Focus: re-root the canvas at \(qname)")
+            .accessibilityLabel("Focus \(qname)")
         }
         .padding(.leading, Spacing.xxl).padding(.trailing, Spacing.md)
         .padding(.vertical, Spacing.xs)
