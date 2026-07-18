@@ -183,9 +183,12 @@ final class AdminClient: ObservableObject {
 
     var project: Project? {
         guard let sg = subgraph else { return nil }
+        let total = sg.edges.count
         let lsp = sg.edges.filter { $0.provenance == "lsp" || $0.provenance == "runtime" }.count
-        let frac = sg.edges.isEmpty ? 0 : Double(lsp) / Double(sg.edges.count)
-        return Project(name: currentProjectName, nodeCount: sg.nodes.count, lspFraction: frac,
+        let facade = sg.edges.filter { $0.provenance == "facade" }.count
+        return Project(name: currentProjectName, nodeCount: sg.nodes.count,
+                        lspFraction: total == 0 ? 0 : Double(lsp) / Double(total),
+                        facadeFraction: total == 0 ? 0 : Double(facade) / Double(total),
                         indexedAt: moduleGraph?.indexed_at)
     }
 
@@ -632,7 +635,10 @@ final class AdminClient: ObservableObject {
         try? FileManager.default.removeItem(at: dbURL)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Self.resolveGredaBinary())
-        var args = ["index", p.repoURL.path, "--mode", "full", "--project", p.name]
+        // `--framework` always: fast, dep-free Laravel facade/Eloquent resolution
+        // (a no-op on non-Laravel repos — LaravelMaps finds nothing). Gives real
+        // call targets for `where`/`create`/`make`/facade calls without intelephense.
+        var args = ["index", p.repoURL.path, "--mode", "full", "--project", p.name, "--framework"]
         if resolve { args.append("--resolve") }
         process.arguments = args
 

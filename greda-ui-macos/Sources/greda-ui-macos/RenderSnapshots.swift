@@ -110,9 +110,12 @@ struct SnapshotData {
 
     var project: Project? {
         guard let sg = subgraph else { return nil }
+        let total = sg.edges.count
         let lsp = sg.edges.filter { $0.provenance == "lsp" || $0.provenance == "runtime" }.count
-        let frac = sg.edges.isEmpty ? 0 : Double(lsp) / Double(sg.edges.count)
-        return Project(name: projectName, nodeCount: sg.nodes.count, lspFraction: frac,
+        let facade = sg.edges.filter { $0.provenance == "facade" }.count
+        return Project(name: projectName, nodeCount: sg.nodes.count,
+                        lspFraction: total == 0 ? 0 : Double(lsp) / Double(total),
+                        facadeFraction: total == 0 ? 0 : Double(facade) / Double(total),
                         indexedAt: moduleGraph?.indexed_at)
     }
 }

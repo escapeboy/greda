@@ -262,6 +262,11 @@ struct Project: Identifiable {
     let name: String
     let nodeCount: Int
     let lspFraction: Double // share of edges that are LSP-resolved
+    /// Share of edges resolved by framework knowledge (Laravel facade/Eloquent) —
+    /// a tier below LSP but well above a bare-name syntactic guess.
+    var facadeFraction: Double = 0
+    /// Total resolved share (LSP + framework) — what the provenance bar reports.
+    var resolvedFraction: Double { lspFraction + facadeFraction }
     /// Unix seconds the index was built (`ModuleGraph.indexed_at`), nil when the
     /// engine hasn't reported one — `freshness` reports `.unknown` for that case
     /// rather than a fabricated "fresh" (item 4b).

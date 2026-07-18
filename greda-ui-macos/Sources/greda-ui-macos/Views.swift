@@ -375,17 +375,21 @@ struct SidebarView: View {
         }
     }
 
-    private func provenanceBar(_ lsp: Double) -> some View {
-        GeometryReader { geo in
+    private func provenanceBar(lsp: Double, facade: Double) -> some View {
+        // Three honesty segments: LSP-resolved (blue) · framework-resolved
+        // (teal, Laravel facade/Eloquent) · syntactic guess (violet).
+        let syntactic = max(0, 1 - lsp - facade)
+        return GeometryReader { geo in
             HStack(spacing: 0) {
                 Rectangle().fill(ThemeColor.provLsp).frame(width: geo.size.width * lsp)
-                Rectangle().fill(ThemeColor.provSyntactic).frame(width: geo.size.width * (1 - lsp))
+                Rectangle().fill(ThemeColor.provFacade).frame(width: geo.size.width * facade)
+                Rectangle().fill(ThemeColor.provSyntactic).frame(width: geo.size.width * syntactic)
             }
         }
         .frame(height: 8)
         .clipShape(RoundedRectangle(cornerRadius: Radii.xs))
         .overlay(RoundedRectangle(cornerRadius: Radii.xs).strokeBorder(ThemeColor.borderSubtle, lineWidth: 1))
-        .accessibilityLabel("Provenance: \(Int(lsp * 100)) percent LSP-resolved")
+        .accessibilityLabel("Provenance: \(Int(lsp * 100)) percent LSP-resolved, \(Int(facade * 100)) percent framework-resolved")
     }
 
     // MARK: - Symbol search (Task #3 — jump to ANY symbol, not just the hub)
@@ -476,10 +480,15 @@ struct SidebarView: View {
     @ViewBuilder private func provenanceSection(_ p: Project) -> some View {
         Text("\(p.nodeCount) nodes in view · \(p.freshness.label)")
             .font(Typography.caption2).foregroundStyle(ThemeColor.textTertiary)
-        provenanceBar(p.lspFraction)
-        Text("\(Int(p.lspFraction * 100))% LSP-resolved")
+        provenanceBar(lsp: p.lspFraction, facade: p.facadeFraction)
+        // Honest breakdown: total resolved = LSP + framework (facade/Eloquent),
+        // with the framework share called out when present.
+        Text(p.facadeFraction > 0
+             ? "\(Int(p.resolvedFraction * 100))% resolved · \(Int(p.facadeFraction * 100))% framework"
+             : "\(Int(p.lspFraction * 100))% LSP-resolved")
             .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
-        if p.lspFraction == 0 {
+        // The "syntactic-only, run --resolve" prompt only when NOTHING resolved.
+        if p.resolvedFraction == 0 {
             LspActionRow(status: client.intelephenseStatus)
         }
     }
