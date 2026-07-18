@@ -241,10 +241,19 @@ struct GraphCanvas: View {
     }
 
     private func provColor(_ p: String) -> Color {
-        switch EdgeStyleKind.forProvenance(p) {
-        case .solid: return ThemeColor.provLsp
-        case .dotted: return ThemeColor.provHeuristic
-        case .dashed: return ThemeColor.provSyntactic
+        // Facade/Eloquent (framework-resolved) is its own honesty tier — a teal dot,
+        // distinct from lsp (blue), syntactic (violet), heuristic (amber).
+        switch p {
+        case "lsp", "runtime": return ThemeColor.provLsp
+        case "facade": return ThemeColor.provFacade
+        case "heuristic": return ThemeColor.provHeuristic
+        case "syntactic": return ThemeColor.provSyntactic
+        default:
+            switch EdgeStyleKind.forProvenance(p) {
+            case .solid: return ThemeColor.provLsp
+            case .dotted: return ThemeColor.provHeuristic
+            case .dashed: return ThemeColor.provSyntactic
+            }
         }
     }
 

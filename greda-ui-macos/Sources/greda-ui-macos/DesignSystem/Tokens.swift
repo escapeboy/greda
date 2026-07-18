@@ -51,6 +51,7 @@ public enum ThemeColor {
     // Colour is never the only channel: paired with line style in the renderer
     // (solid = lsp, dashed = syntactic, dotted = heuristic).
     public static let provLsp         = dyn(dark: 0x6FA0E6, light: 0x3D6FC4) // = accent
+    public static let provFacade      = dyn(dark: 0x5BB8A0, light: 0x2E8B73) // teal — framework-resolved (Laravel facade/Eloquent), below lsp
     public static let provSyntactic   = dyn(dark: 0x9B86E0, light: 0x6A52C0) // violet
     public static let provHeuristic   = dyn(dark: 0xE0A35B, light: 0xB5701A) // amber
 
