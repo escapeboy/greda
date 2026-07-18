@@ -263,7 +263,12 @@ enum ServiceAction {
 }
 
 fn main() -> anyhow::Result<()> {
+    // Logs go to STDERR, never stdout: stdout carries the data plane — the
+    // `serve` stdio MCP JSON-RPC stream, and the JSON that `search` / `trace` /
+    // `resolve --json` / `ui-export` print. A log line on stdout corrupts all of
+    // those (an MCP client sees non-JSON-RPC framing).
     tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
