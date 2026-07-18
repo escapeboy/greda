@@ -240,7 +240,12 @@ struct GraphCanvas: View {
 
                     if let r = result {
                         if r.lsp_available {
-                            Text("\(r.sites_resolved) resolved · \(r.pruned) guess\(r.pruned == 1 ? "" : "es") removed")
+                            // Honest about the cap: a hub over max-callers is only
+                            // partially resolved — the rest stay syntactic.
+                            let capped = r.callers_total > r.callers_examined
+                                ? " · \(r.callers_examined) of \(r.callers_total) callers checked"
+                                : ""
+                            Text("\(r.sites_resolved) resolved · \(r.pruned) guess\(r.pruned == 1 ? "" : "es") removed\(capped)")
                                 .font(Typography.caption2).foregroundStyle(ThemeColor.provLsp)
                         } else {
                             Text("intelephense not found — install to resolve")
