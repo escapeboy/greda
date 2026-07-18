@@ -2202,6 +2202,7 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "greda-core",
+ "greda-semantics",
  "keyring",
  "rmcp",
  "rusqlite",
@@ -2220,6 +2221,7 @@ version = "0.0.0"
 dependencies = [
  "greda-core",
  "lsp-types",
+ "rusqlite",
  "serde",
  "serde_json",
  "tracing",

@@ -78,7 +78,9 @@ Collapses `trace_path` + `detect_changes` + dead-code. Traversal is one concept;
   "to": "…",                       // paths_between
   "since": "HEAD~1" | "working",   // blast_radius
   "depth": 5,
-  "min_provenance": "lsp" }
+  "min_provenance": "lsp",
+  "resolve": true,                 // on-demand LSP resolution (default false)
+  "max_callers": 60 }              // with resolve: caller fan-out cap
 ```
 
 **`blast_radius`** = upstream's `detect_changes`, plus the thing they stop one step short of: **intersect with `TESTS` edges.** Output:
@@ -88,6 +90,8 @@ Collapses `trace_path` + `detect_changes` + dead-code. Traversal is one concept;
 That is the sentence a reviewer actually wants, and it is the primitive FleetQ's approval gate needs.
 
 **`min_provenance` is the differentiator.** An agent doing impact analysis before a refactor demands `lsp` and gets *only* type-resolved edges — no textually-guessed calls inflating the blast radius into noise. Upstream cannot offer this because it does not know which of its own edges are guesses.
+
+**`resolve: true` is on-demand precision.** On a syntactic index, `symbol`'s callers are bare-name matches (a `make` hub collapses `Container::make`, `View::make`, `Validator::make`). With `resolve`, the server drives the language server over *this symbol's neighbourhood only* (seconds) and returns **type-exact** callers/callees plus `resolved_targets` — the real methods a bare name stood for. It is **read-only**: the response is computed and returned, the persisted graph is not modified, so `greda_trace` keeps its `readOnlyHint`. (The `greda resolve` CLI is the persisting counterpart; docs/ux-design.md — "Resolution is on-demand".)
 
 ### `greda_read`
 

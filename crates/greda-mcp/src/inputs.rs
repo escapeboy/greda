@@ -119,6 +119,17 @@ pub struct TraceArgs {
     /// analysis.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_provenance: Option<String>,
+    /// On-demand LSP resolution (docs/ux-design.md). When true, drive the
+    /// language server over `symbol`'s neighbourhood and return **type-exact**
+    /// callers/callees for this call only — a bare-name hub (`make`) disambiguates
+    /// into the real methods it stood for. Read-only: the persisted graph is not
+    /// modified, so `greda_trace` stays a read-only tool. Costs seconds (one call).
+    #[serde(default)]
+    pub resolve: bool,
+    /// With `resolve`: cap on syntactic callers verified this pass (a hub has
+    /// hundreds). Default 60; the rest stay unresolved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_callers: Option<u32>,
 }
 
 /// Traversal mode for `greda_trace`.

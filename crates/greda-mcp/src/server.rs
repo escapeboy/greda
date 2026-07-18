@@ -318,6 +318,36 @@ impl GredaServer {
             Ok(s) => s,
             Err(p) => return Ok(p),
         };
+
+        // On-demand LSP resolution (docs/ux-design.md). Ephemeral and **read-only**
+        // on the graph — resolves `symbol`'s neighbourhood via the language server
+        // and returns type-exact callers/callees for this call only, WITHOUT
+        // persisting, so `greda_trace` keeps its `readOnly` annotation. A bare-name
+        // hub disambiguates into the real methods it stood for (`resolved_targets`).
+        if a.resolve {
+            let Some(sym) = a.symbol.as_deref() else {
+                return Err(McpError::invalid_params(
+                    "`symbol` is required with `resolve`",
+                    None,
+                ));
+            };
+            let root = std::env::current_dir().unwrap_or_default();
+            let max = a.max_callers.unwrap_or(60) as usize;
+            let res = greda_semantics::resolve_scoped(&root, store.conn(), sym, max)
+                .map_err(|e| McpError::internal_error(format!("resolve: {e}"), None))?;
+            let targets: Vec<Value> = res
+                .resolved_targets()
+                .into_iter()
+                .map(|(qname, callers)| json!({ "qname": qname, "callers": callers }))
+                .collect();
+            let mut v = serde_json::to_value(&res).unwrap_or(Value::Null);
+            if let Value::Object(ref mut m) = v {
+                m.insert("resolved".into(), json!(true));
+                m.insert("resolved_targets".into(), json!(targets));
+            }
+            return Ok(ok_json(v));
+        }
+
         match a.mode {
             TraceMode::Callers | TraceMode::Callees => {
                 let Some(sym) = a.symbol.as_deref() else {

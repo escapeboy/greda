@@ -24,10 +24,12 @@ pub mod jsonrpc;
 pub mod laravel;
 pub mod pool;
 pub mod resolver;
+pub mod scoped;
 
 pub use laravel::{LaravelMaps, Via};
 pub use pool::LspPool;
 pub use resolver::LspResolver;
+pub use scoped::{ResolvedEdge, ScopedResolution, resolve_scoped};
 
 /// A reference to be resolved: a position in a file, inside an owning symbol.
 ///
