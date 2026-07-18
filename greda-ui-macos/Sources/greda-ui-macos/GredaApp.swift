@@ -112,6 +112,7 @@ struct ContentView: View {
                         callees: inspectorCallees,
                         covered: inspectorCovered,
                         isLoadingMetrics: isLoadingTrace,
+                        symbolInfo: client.symbolInfo,
                         onFocus: selected.map { s in { Task { await client.loadSymbol(s.qname) } } }
                     )
                     .inspectorColumnWidth(min: Spacing.inspectorMinWidth, ideal: Spacing.inspectorWidth, max: 420)
@@ -143,6 +144,16 @@ struct ContentView: View {
             isLoadingTrace = true
             traceCounts = await client.traceCounts(for: s.qname)
             isLoadingTrace = false
+        }
+        // Blame + co-change (docs/ux-design.md inspector): any selected symbol
+        // with a defining file, real node or unfocused bucket member alike —
+        // cleared when nothing's selected or the selection has no file.
+        .task(id: selected?.qname) {
+            guard let s = selected, s.file != nil, client.currentDbPath != nil else {
+                client.symbolInfo = nil
+                return
+            }
+            await client.loadSymbolInfo(s.qname)
         }
         .sheet(isPresented: $showConnect) {
             ConnectView().frame(width: 780, height: 760)

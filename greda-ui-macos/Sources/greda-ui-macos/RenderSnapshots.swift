@@ -4,7 +4,8 @@ import AppKit
 // Offscreen snapshot renderer. `ImageRenderer` rasterises the REAL SwiftUI views
 // to PNG with no window and no Screen-Recording permission — the reliable way to
 // produce native screenshots headlessly. Driven by env:
-//   GREDA_RENDER = all | callchain | blast | arch | routes | connect
+//   GREDA_RENDER = all | callchain | blast | arch | routes | connect | resolve | syminfo
+//                  ("syminfo" is a verification-only inspector preview, not part of "all")
 //   GREDA_OUT    = output directory
 //   GREDA_REPO   = repo root holding web/ + bench/results/ exports
 //   GREDA_SCHEME = dark (default) | light — lets the light palette (Tokens.swift)
@@ -57,6 +58,14 @@ enum RenderSnapshots {
             // types" bar + the disambiguation of a bare hub into real methods.
             WindowFrame(mode: .callChain, data: data, resolveDemo: true)
                 .frame(width: 1280, height: 820)
+                .preferredColorScheme(scheme)
+        } else if code == "syminfo" {
+            // Verification-only preview (not part of "all"): the inspector
+            // alone with a hand-crafted SymbolInfo fixture, to check the
+            // blame + co-change rows decode and render correctly without a
+            // live `greda symbol-info` engine command in this worktree.
+            InspectorSymbolInfoPreview(data: data)
+                .frame(width: Spacing.inspectorWidth, height: 820)
                 .preferredColorScheme(scheme)
         } else {
             WindowFrame(mode: ViewMode(code: code), data: data)
@@ -231,5 +240,58 @@ private struct WindowFrame: View {
     private var callees: Int {
         guard let n = rootNode else { return 0 }
         return data.subgraph?.edges.filter { $0.src == n.id }.count ?? 0
+    }
+}
+
+/// Verification-only: decodes a hand-crafted, contract-shaped JSON doc (the
+/// exact shape `greda symbol-info --json` promises — see the S9 contract in
+/// docs/ux-design.md) through the real `SymbolInfo` `Decodable` conformance,
+/// then renders `InspectorView` with it — since the engine command doesn't
+/// exist in this worktree, this is how the decode + render path gets checked
+/// end-to-end (GREDA_RENDER=syminfo).
+private struct InspectorSymbolInfoPreview: View {
+    let data: SnapshotData
+
+    private static let fixtureJSON = """
+    {
+      "qname": "App\\\\Http\\\\Controllers\\\\SongController::store",
+      "file": "app/Http/Controllers/SongController.php",
+      "blame": {
+        "author": "Jane Doe",
+        "date": "2026-05-12T10:04:00Z",
+        "relative": "2 months ago",
+        "commit": "a1b2c3d4e5f6"
+      },
+      "cochange": [
+        { "file": "app/Http/Requests/SongRequest.php", "together": 12, "pct": 80 },
+        { "file": "resources/js/stores/songStore.ts", "together": 9, "pct": 60 },
+        { "file": "tests/Feature/SongControllerTest.php", "together": 7, "pct": 47 }
+      ]
+    }
+    """
+
+    private var decoded: SymbolInfo? {
+        try? JSONDecoder().decode(SymbolInfo.self, from: Data(Self.fixtureJSON.utf8))
+    }
+
+    private var selection: SelectedSymbol? {
+        guard let s = decoded else { return nil }
+        return SelectedSymbol(qname: s.qname, file: s.file, nodeId: rootPos?.id)
+    }
+
+    private var rootPos: Position? {
+        guard let root = data.subgraph?.root_id else { return nil }
+        return data.positions.first { $0.id == root }
+    }
+
+    var body: some View {
+        InspectorView(
+            projectName: data.projectName,
+            selection: selection,
+            layer: rootPos?.layer,
+            callers: 4, callees: 2,
+            covered: true,
+            symbolInfo: decoded)
+        .background(ThemeColor.background)
     }
 }
