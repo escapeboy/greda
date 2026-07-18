@@ -52,7 +52,10 @@ pub fn detect(edges: &[(i64, i64)], resolution: f64) -> Communities {
     }
     let n = index.len();
     if n == 0 {
-        return Communities { of_node: BTreeMap::new(), count: 0 };
+        return Communities {
+            of_node: BTreeMap::new(),
+            count: 0,
+        };
     }
     let ids: Vec<i64> = {
         let mut v = vec![0i64; n];
@@ -84,7 +87,10 @@ pub fn detect(edges: &[(i64, i64)], resolution: f64) -> Communities {
         let c = *relabel.entry(comp[i]).or_insert(next);
         of_node.insert(ids[i], c);
     }
-    Communities { count: relabel.len(), of_node }
+    Communities {
+        count: relabel.len(),
+        of_node,
+    }
 }
 
 /// Multi-level Louvain. Returns a community id per node of `adj` (0..n dense-ish;
@@ -148,7 +154,12 @@ fn local_moving(graph: &[BTreeMap<usize, f64>], two_m: f64, gamma: f64) -> Vec<u
     let k: Vec<f64> = graph
         .iter()
         .enumerate()
-        .map(|(i, neigh)| neigh.iter().map(|(&j, &w)| if j == i { 2.0 * w } else { w }).sum())
+        .map(|(i, neigh)| {
+            neigh
+                .iter()
+                .map(|(&j, &w)| if j == i { 2.0 * w } else { w })
+                .sum()
+        })
         .collect();
     let mut community: Vec<usize> = (0..n).collect();
     // Σtot: total degree of nodes in each community.
@@ -212,11 +223,7 @@ mod tests {
     #[test]
     fn two_cliques_two_communities() {
         // clique A: 1,2,3 ; clique B: 4,5,6 ; bridge 3-4.
-        let edges = vec![
-            (1, 2), (2, 3), (1, 3),
-            (4, 5), (5, 6), (4, 6),
-            (3, 4),
-        ];
+        let edges = vec![(1, 2), (2, 3), (1, 3), (4, 5), (5, 6), (4, 6), (3, 4)];
         let c = detect(&edges, 1.0);
         assert_eq!(c.count, 2, "expected two communities");
         assert_eq!(c.of_node[&1], c.of_node[&2]);
