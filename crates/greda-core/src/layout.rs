@@ -214,6 +214,166 @@ fn layout(g: &Subgraph) -> Positions {
     positions
 }
 
+// --- Module-graph force-directed layout (build-plan item 1) ---
+//
+// The Architecture / Overview map (`docs/ux-design.md`: "the one graph") lays
+// out ~dozens of module boxes, not thousands of symbol nodes — a layered DAG
+// layout is the wrong shape here (modules call each other in cycles routinely:
+// Services <-> Models). A classic Fruchterman-Reingold force-directed layout
+// fits, PROVIDED it stays deterministic: same input -> same output, byte for
+// byte, on every run and on both the native and WASM builds (ADR-0007, one
+// implementation). So there is no RNG and no wall-clock anywhere below —
+// symmetry is broken by a fixed, id-ordered initial placement on a circle
+// (not a random scatter), and every iteration walks nodes/edges in a fixed,
+// sorted order so floating-point summation order never varies between runs.
+
+/// A module node participating in [`module_layout`], identified by the
+/// `modules[].id` index the caller assigned it (ui-export's architecture
+/// graph).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ModuleNode {
+    pub id: i64,
+}
+
+/// A weighted inter-module edge (aggregated CALLS volume between two modules).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ModuleEdge {
+    pub from: i64,
+    pub to: i64,
+    pub weight: f64,
+}
+
+/// A module graph to lay out.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ModuleGraph {
+    pub nodes: Vec<ModuleNode>,
+    pub edges: Vec<ModuleEdge>,
+}
+
+/// Assigned position for one module.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ModulePosition {
+    pub id: i64,
+    pub x: f64,
+    pub y: f64,
+}
+
+/// Fixed iteration count — a constant (not a convergence threshold) keeps the
+/// result deterministic and bounds the cost for the ~40-module cap
+/// (`MAX_ARCH_MODULES`) the architecture graph already enforces.
+const FORCE_ITERATIONS: usize = 300;
+/// Layout canvas area the ideal edge length is derived from.
+const FORCE_AREA: f64 = 900.0 * 900.0;
+
+/// Deterministic force-directed layout of a module graph: initial positions on
+/// a circle in ascending-id order (fixed, not random), then a fixed number of
+/// Fruchterman-Reingold sweeps (all-pairs repulsion + weighted edge
+/// attraction) with linear cooling. Pure `f64` arithmetic over `Vec`s indexed
+/// by a sorted id list, so summation order — and therefore the result — is
+/// identical on every run and on both the native and WASM targets.
+pub fn module_layout(graph: &ModuleGraph) -> Vec<ModulePosition> {
+    let mut ids: Vec<i64> = graph.nodes.iter().map(|n| n.id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let n = ids.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    if n == 1 {
+        return vec![ModulePosition {
+            id: ids[0],
+            x: 0.0,
+            y: 0.0,
+        }];
+    }
+    let index: BTreeMap<i64, usize> = ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+
+    // Fixed initial placement: evenly spaced on a circle, ascending-id order —
+    // deterministic symmetry breaking, no randomness.
+    let radius = FORCE_AREA.sqrt() / 2.0;
+    let mut x = vec![0.0f64; n];
+    let mut y = vec![0.0f64; n];
+    for i in 0..n {
+        let theta = 2.0 * std::f64::consts::PI * (i as f64) / (n as f64);
+        x[i] = radius * theta.cos();
+        y[i] = radius * theta.sin();
+    }
+
+    // Undirected, deduped, weight-summed edge list over present nodes only,
+    // self-loops dropped, in a fixed (BTreeMap-drained) order.
+    let mut agg: BTreeMap<(usize, usize), f64> = BTreeMap::new();
+    for e in &graph.edges {
+        let (Some(&si), Some(&di)) = (index.get(&e.from), index.get(&e.to)) else {
+            continue;
+        };
+        if si == di {
+            continue;
+        }
+        let key = if si < di { (si, di) } else { (di, si) };
+        *agg.entry(key).or_insert(0.0) += e.weight.max(0.0);
+    }
+    let edges: Vec<(usize, usize, f64)> = agg.into_iter().map(|((a, b), w)| (a, b, w)).collect();
+
+    // Ideal edge length for `n` nodes spread over the canvas area.
+    let k = (FORCE_AREA / n as f64).sqrt();
+    let initial_temp = radius;
+
+    for iter in 0..FORCE_ITERATIONS {
+        let mut disp_x = vec![0.0f64; n];
+        let mut disp_y = vec![0.0f64; n];
+
+        // Repulsion: every pair, fixed ascending (i, j) order.
+        for i in 0..n {
+            for j in (i + 1)..n {
+                let dx = x[i] - x[j];
+                let dy = y[i] - y[j];
+                let dist = (dx * dx + dy * dy).sqrt().max(0.01);
+                let force = (k * k) / dist;
+                let (ux, uy) = (dx / dist, dy / dist);
+                disp_x[i] += ux * force;
+                disp_y[i] += uy * force;
+                disp_x[j] -= ux * force;
+                disp_y[j] -= uy * force;
+            }
+        }
+
+        // Attraction along edges, scaled by call weight (heavier inter-module
+        // traffic pulls the pair closer together — `ln_1p` so one very hot
+        // pair doesn't collapse the whole layout).
+        for &(a, b, w) in &edges {
+            let dx = x[a] - x[b];
+            let dy = y[a] - y[b];
+            let dist = (dx * dx + dy * dy).sqrt().max(0.01);
+            let force = (dist * dist) / k * (1.0 + w.ln_1p());
+            let (ux, uy) = (dx / dist, dy / dist);
+            disp_x[a] -= ux * force;
+            disp_y[a] -= uy * force;
+            disp_x[b] += ux * force;
+            disp_y[b] += uy * force;
+        }
+
+        // Cap displacement by the (linearly cooling) temperature and apply.
+        let temp = initial_temp * (1.0 - iter as f64 / FORCE_ITERATIONS as f64);
+        for i in 0..n {
+            let dlen = (disp_x[i] * disp_x[i] + disp_y[i] * disp_y[i])
+                .sqrt()
+                .max(0.01);
+            let capped = dlen.min(temp.max(0.01));
+            x[i] += (disp_x[i] / dlen) * capped;
+            y[i] += (disp_y[i] / dlen) * capped;
+        }
+    }
+
+    ids.iter()
+        .enumerate()
+        .map(|(i, &id)| ModulePosition {
+            id,
+            x: x[i],
+            y: y[i],
+        })
+        .collect()
+}
+
 fn refresh_positions(layers: &[Vec<usize>], pos: &mut [usize]) {
     for lv in layers {
         for (p, &nidx) in lv.iter().enumerate() {
@@ -305,5 +465,74 @@ mod tests {
         };
         let pos = Sugiyama.sugiyama(&g);
         assert_eq!(pos.len(), 3);
+    }
+
+    fn mgraph(n: usize, edges: &[(i64, i64, f64)]) -> ModuleGraph {
+        ModuleGraph {
+            nodes: (0..n as i64).map(|id| ModuleNode { id }).collect(),
+            edges: edges
+                .iter()
+                .map(|&(from, to, weight)| ModuleEdge { from, to, weight })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn module_layout_deterministic_across_runs() {
+        let g = mgraph(
+            6,
+            &[
+                (0, 1, 5.0),
+                (1, 2, 1.0),
+                (2, 3, 3.0),
+                (3, 4, 1.0),
+                (4, 5, 2.0),
+            ],
+        );
+        let first = module_layout(&g);
+        let second = module_layout(&g);
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn module_layout_covers_every_node_with_finite_coordinates() {
+        let g = mgraph(5, &[(0, 1, 2.0), (0, 2, 1.0), (1, 3, 4.0)]);
+        let pos = module_layout(&g);
+        assert_eq!(pos.len(), 5);
+        for p in &pos {
+            assert!(p.x.is_finite() && p.y.is_finite());
+        }
+        let mut ids: Vec<i64> = pos.iter().map(|p| p.id).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, vec![0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn module_layout_pulls_heavily_connected_modules_closer() {
+        // 0-1 has a much heavier call weight than 0-2; a force-directed layout
+        // should settle 1 closer to 0 than 2 is.
+        let g = mgraph(3, &[(0, 1, 50.0), (0, 2, 1.0)]);
+        let pos = module_layout(&g);
+        let at = |id: i64| pos.iter().find(|p| p.id == id).unwrap();
+        let (p0, p1, p2) = (at(0), at(1), at(2));
+        let dist = |a: &ModulePosition, b: &ModulePosition| {
+            ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
+        };
+        assert!(dist(p0, p1) < dist(p0, p2));
+    }
+
+    #[test]
+    fn module_layout_handles_empty_and_singleton() {
+        assert!(module_layout(&ModuleGraph::default()).is_empty());
+        let single = mgraph(1, &[]);
+        let pos = module_layout(&single);
+        assert_eq!(
+            pos,
+            vec![ModulePosition {
+                id: 0,
+                x: 0.0,
+                y: 0.0
+            }]
+        );
     }
 }

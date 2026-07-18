@@ -64,9 +64,24 @@ impl ScopedResolution {
     /// disambiguation surfaced when one bare name stood in for several real
     /// methods (`make` → `Container::make`, `Hash::make`, …). Computed from
     /// `caller_edges`, so it needs no database read.
+    ///
+    /// `self.symbol` was QUALIFIED (contains `::`) means the caller asked about
+    /// one specific method, not a bare-name disambiguation — `trace::callers`
+    /// (which underlies `caller_edges`) matches by local name, so its candidate
+    /// set can include callers of an unrelated `Class::method` that only shares
+    /// the local name (a bare-name collision). Only an edge whose resolved
+    /// `dst` is the exact symbol asked about is a confirmed caller in that
+    /// case; a qualified query with zero such edges returns an empty list
+    /// rather than surfacing those unrelated collisions. A bare-name query
+    /// (no `::`) keeps the full disambiguation above unfiltered — that is the
+    /// whole point of asking with a bare name.
     pub fn resolved_targets(&self) -> Vec<(String, usize)> {
+        let qualified = self.symbol.contains("::");
         let mut by: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
         for e in &self.caller_edges {
+            if qualified && e.dst != self.symbol {
+                continue;
+            }
             by.entry(&e.dst).or_default().insert(&e.src);
         }
         let mut v: Vec<(String, usize)> = by
@@ -278,5 +293,65 @@ mod tests {
         assert_eq!(targets.len(), 2);
         assert_eq!(targets[0], ("Container::make".into(), 2)); // most callers first
         assert_eq!(targets[1], ("View::make".into(), 1));
+    }
+
+    #[test]
+    fn resolved_targets_excludes_unrelated_collisions_for_qualified_symbol() {
+        // Query was for the QUALIFIED `Container::make` — `caller_edges` still
+        // holds an edge to `View::make` because `trace::callers` candidates are
+        // matched by bare local name ("make"), a collision unrelated to the
+        // symbol actually asked about. resolved_targets() must not surface it.
+        let res = ScopedResolution {
+            symbol: "Container::make".into(),
+            local: "make".into(),
+            lsp_available: true,
+            callers_examined: 3,
+            callers_total: 3,
+            sites_resolved: 3,
+            caller_edges: vec![
+                ResolvedEdge {
+                    src: "A::run".into(),
+                    dst: "Container::make".into(),
+                    file: "a.php".into(),
+                },
+                ResolvedEdge {
+                    src: "B::run".into(),
+                    dst: "Container::make".into(),
+                    file: "b.php".into(),
+                },
+                ResolvedEdge {
+                    src: "C::run".into(),
+                    dst: "View::make".into(),
+                    file: "c.php".into(),
+                },
+            ],
+            callee_edges: vec![],
+            prunable_callers: vec![],
+        };
+        let targets = res.resolved_targets();
+        assert_eq!(targets, vec![("Container::make".into(), 2)]);
+    }
+
+    #[test]
+    fn resolved_targets_empty_when_no_caller_resolves_to_the_qualified_symbol() {
+        // Every candidate caller resolved to a DIFFERENT class's `make` — none
+        // is really a caller of the qualified symbol asked about, so the
+        // disambiguation list must come back empty, not a false positive.
+        let res = ScopedResolution {
+            symbol: "Container::make".into(),
+            local: "make".into(),
+            lsp_available: true,
+            callers_examined: 1,
+            callers_total: 1,
+            sites_resolved: 1,
+            caller_edges: vec![ResolvedEdge {
+                src: "C::run".into(),
+                dst: "View::make".into(),
+                file: "c.php".into(),
+            }],
+            callee_edges: vec![],
+            prunable_callers: vec![],
+        };
+        assert!(res.resolved_targets().is_empty());
     }
 }

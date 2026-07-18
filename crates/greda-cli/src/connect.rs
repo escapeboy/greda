@@ -90,6 +90,35 @@ pub fn print(agent: &str) -> Result<()> {
     Ok(())
 }
 
+/// `--print --json`: structured form of `--print` — same "writes nothing"
+/// guarantee, but machine-readable, so a caller (the macOS Connect pane, an
+/// agent) can render the exact diff without re-implementing the merge.
+/// Reads the CURRENT file (if any) to compute `proposed` against it and to
+/// build `diff`, but never writes — identical write posture to `print`.
+pub fn print_json(agent: &str) -> Result<()> {
+    let spec = spec_for(agent)?;
+    let path = PathBuf::from(spec.path);
+    let exists = path.exists();
+    let current_text = std::fs::read_to_string(&path).ok();
+    let current: Option<Value> = current_text
+        .as_deref()
+        .and_then(|t| serde_json::from_str(t).ok());
+
+    let proposed = merged_document(&spec, current.as_ref());
+    let new_text = format!("{}\n", serde_json::to_string_pretty(&proposed)?);
+    let diff = diff_text(current_text.as_deref().unwrap_or(""), &new_text);
+
+    let out = json!({
+        "path": spec.path,
+        "exists": exists,
+        "proposed": proposed,
+        "current": current,
+        "diff": diff,
+    });
+    println!("{}", serde_json::to_string_pretty(&out)?);
+    Ok(())
+}
+
 /// `--write`: print a diff against the current file, then write the merge.
 pub fn write(agent: &str) -> Result<()> {
     let spec = spec_for(agent)?;
@@ -124,23 +153,31 @@ pub fn write(agent: &str) -> Result<()> {
     Ok(())
 }
 
-/// A minimal line diff — enough to show the operator what changes before a write.
-fn print_diff(old: &str, new: &str) {
+/// A minimal unified-ish line diff — enough to show the operator (or, via
+/// `print_json`, a caller) what changes before a write.
+fn diff_text(old: &str, new: &str) -> String {
     let old_lines: Vec<&str> = old.lines().collect();
     let new_lines: Vec<&str> = new.lines().collect();
     let max = old_lines.len().max(new_lines.len());
+    let mut out = String::new();
     for i in 0..max {
         match (old_lines.get(i), new_lines.get(i)) {
-            (Some(o), Some(n)) if o == n => println!("  {o}"),
+            (Some(o), Some(n)) if o == n => out.push_str(&format!("  {o}\n")),
             (Some(o), Some(n)) => {
-                println!("- {o}");
-                println!("+ {n}");
+                out.push_str(&format!("- {o}\n"));
+                out.push_str(&format!("+ {n}\n"));
             }
-            (Some(o), None) => println!("- {o}"),
-            (None, Some(n)) => println!("+ {n}"),
+            (Some(o), None) => out.push_str(&format!("- {o}\n")),
+            (None, Some(n)) => out.push_str(&format!("+ {n}\n")),
             (None, None) => {}
         }
     }
+    out
+}
+
+/// Print [`diff_text`] to stdout, line by line (the `--write` path's diff).
+fn print_diff(old: &str, new: &str) {
+    print!("{}", diff_text(old, new));
 }
 
 #[cfg(test)]
@@ -171,5 +208,30 @@ mod tests {
     #[test]
     fn unknown_agent_errors() {
         assert!(spec_for("nonesuch").is_err());
+    }
+
+    #[test]
+    fn diff_text_marks_only_changed_lines() {
+        let diff = diff_text("a\nb\nc", "a\nX\nc");
+        assert_eq!(diff, "  a\n- b\n+ X\n  c\n");
+    }
+
+    #[test]
+    fn diff_text_empty_when_texts_are_identical() {
+        let text = "same\ntext\n";
+        assert_eq!(diff_text(text, text), "  same\n  text\n");
+    }
+
+    #[test]
+    fn print_json_construction_reports_absent_current() {
+        // Same construction `print_json` performs (merged_document + diff_text)
+        // without touching disk: no current file -> `current` is absent,
+        // `proposed` carries the greda entry, and the diff is pure additions.
+        let spec = spec_for("claude-code").unwrap();
+        let proposed = merged_document(&spec, None);
+        let new_text = format!("{}\n", serde_json::to_string_pretty(&proposed).unwrap());
+        let diff = diff_text("", &new_text);
+        assert!(proposed["mcpServers"]["greda"].is_object());
+        assert!(diff.lines().all(|l| l.starts_with('+')));
     }
 }

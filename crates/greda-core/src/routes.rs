@@ -8,9 +8,11 @@
 //! are invisible to static text scanning, same honesty stance as the rest of
 //! Greda's provenance model (docs/ux-design.md: never invent rows).
 
+use std::collections::{BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use rusqlite::Connection;
 use serde::Serialize;
 
 use crate::error::Result;
@@ -23,6 +25,21 @@ pub struct RouteEntry {
     pub handler: String,
     pub file: String,
     pub line: usize,
+    /// Call-chain depth from the handler over `CALLS` (build-plan item 4a).
+    /// `0` when the handler is a closure/array-form the extractor can't name,
+    /// OR a real leaf handler with no traced callees — see [`route_metadata`].
+    /// Left at its default (`0`) unless the caller (`greda routes`) enriches
+    /// it from an indexed project db.
+    #[serde(default)]
+    pub depth: i64,
+    /// Best-effort: the handler's call closure reaches a symbol that looks
+    /// like a DB access ([`looks_like_db`]). `false` when unenriched.
+    #[serde(default)]
+    pub touches_db: bool,
+    /// Best-effort: the handler is a `TESTS`-edge target, or has a caller
+    /// defined under a test directory. `false` when unenriched.
+    #[serde(default)]
+    pub has_test: bool,
 }
 
 const HTTP_METHODS: &[&str] = &["get", "post", "put", "patch", "delete", "options", "any"];
@@ -269,6 +286,9 @@ fn emit_for_call(name: &str, args_src: &str, file: &str, line: usize, out: &mut 
             handler: describe_handler(&args[1]),
             file: file.to_string(),
             line,
+            depth: 0,
+            touches_db: false,
+            has_test: false,
         });
         return;
     }
@@ -285,6 +305,9 @@ fn emit_for_call(name: &str, args_src: &str, file: &str, line: usize, out: &mut 
                 handler: handler.clone(),
                 file: file.to_string(),
                 line,
+                depth: 0,
+                touches_db: false,
+                has_test: false,
             });
         }
         return;
@@ -313,9 +336,135 @@ fn emit_for_call(name: &str, args_src: &str, file: &str, line: usize, out: &mut 
                 handler: format!("{controller_class}::{action}"),
                 file: file.to_string(),
                 line,
+                depth: 0,
+                touches_db: false,
+                has_test: false,
             });
         }
     }
+}
+
+/// Cap on BFS hops from the handler — keeps `route_metadata` cheap on a hub-
+/// heavy graph and matches "call depth", not "everything reachable".
+const MAX_ROUTE_DEPTH: i64 = 8;
+/// Cap on distinct symbols visited per route — a defence against a syntactic
+/// hub (e.g. `make`, matched by bare local name — see `trace.rs`'s edge-keying
+/// note) turning one route's BFS into a walk of a large fraction of the graph.
+const MAX_ROUTE_VISITED: usize = 300;
+
+/// Local method names commonly used for Eloquent/query-builder DB access. A
+/// static-text tier: matching by bare name (not by type), so a completely
+/// unrelated `save`/`get`/`create` method also counts, and an unusual data
+/// access wrapper (a custom repository method with a different name) is
+/// missed. Honest best-effort, not a schema/query analysis — see
+/// `docs/ux-design.md`'s "never invent rows" stance and `blast.rs`'s
+/// analogous local-name-matching caveat.
+const DB_LOCAL_NAMES: &[&str] = &[
+    "save",
+    "find",
+    "findOrFail",
+    "where",
+    "create",
+    "update",
+    "delete",
+    "query",
+    "insert",
+    "first",
+    "firstOrFail",
+    "get",
+    "paginate",
+    "transaction",
+    "all",
+    "pluck",
+    "count",
+    "exists",
+];
+
+/// Whether `qname` looks like a DB-access symbol: its qualified name mentions
+/// a known DB namespace/facade, or its local (method) name is one of the
+/// common Eloquent/query-builder verbs above.
+fn looks_like_db(qname: &str) -> bool {
+    if qname.contains("Illuminate\\Database") || qname.contains("DB::") {
+        return true;
+    }
+    DB_LOCAL_NAMES.contains(&crate::trace::local_name(qname))
+}
+
+/// Whether `file` looks like a test file/directory (case-insensitive path
+/// segment `tests`, or a filename ending `Test.php`) — the "test-dir caller"
+/// half of the `has_test` heuristic.
+fn looks_like_test_path(file: &str) -> bool {
+    let lower = file.to_ascii_lowercase();
+    lower.split('/').any(|seg| seg == "tests" || seg == "test") || lower.ends_with("test.php")
+}
+
+/// Best-effort call-chain metadata for one route handler, computed over the
+/// ALREADY-INDEXED project graph (build-plan item 4a): `depth` (BFS hop count
+/// from the handler over `CALLS`, capped at [`MAX_ROUTE_DEPTH`]; `0` when the
+/// handler is a closure/array-form, or a real leaf with no traced callees —
+/// those two cases are indistinguishable here, an honest limitation),
+/// `touches_db` (the BFS closure includes a [`looks_like_db`] symbol), and
+/// `has_test` (a `TESTS` edge targets the handler, or one of its callers is
+/// defined under a test path). This runs over the SYNTACTIC graph, which keys
+/// `CALLS`/`TESTS` by bare local name (`trace.rs`'s edge-keying note) — a
+/// shared method name can pull in an unrelated symbol's edges. Honest, not
+/// exhaustive, matching the rest of this module's stance.
+pub fn route_metadata(conn: &Connection, handler: &str) -> Result<(i64, bool, bool)> {
+    if handler.is_empty() || handler == "Closure" || handler == "[array handler]" {
+        return Ok((0, false, false));
+    }
+
+    let mut visited: BTreeSet<String> = BTreeSet::new();
+    visited.insert(crate::trace::local_name(handler).to_string());
+    let mut queue: VecDeque<(String, i64)> = VecDeque::new();
+    queue.push_back((handler.to_string(), 0));
+
+    let mut depth = 0i64;
+    let mut touches_db = looks_like_db(handler);
+
+    while let Some((qname, d)) = queue.pop_front() {
+        if d > depth {
+            depth = d;
+        }
+        if d >= MAX_ROUTE_DEPTH || visited.len() >= MAX_ROUTE_VISITED {
+            continue;
+        }
+        for hit in crate::trace::callees(conn, &qname)? {
+            if looks_like_db(&hit.qname) {
+                touches_db = true;
+            }
+            let local = crate::trace::local_name(&hit.qname).to_string();
+            if visited.insert(local) {
+                queue.push_back((hit.qname, d + 1));
+            }
+        }
+    }
+
+    let has_test = has_test_for(conn, handler)?;
+
+    Ok((depth, touches_db, has_test))
+}
+
+/// `has_test` half of [`route_metadata`]: a `TESTS` edge targets `handler`
+/// (its local name — same syntactic-graph keying as `CALLS`), or any of its
+/// callers is defined under a test path.
+fn has_test_for(conn: &Connection, handler: &str) -> Result<bool> {
+    let local = crate::trace::local_name(handler);
+    let has_tests_edge: bool = conn.query_row(
+        "SELECT EXISTS(
+             SELECT 1 FROM edges e
+             JOIN nodes dst ON dst.id = e.dst
+             WHERE e.edge_type = 'TESTS' AND (dst.qname = ?1 OR dst.qname = ?2)
+         )",
+        rusqlite::params![handler, local],
+        |r| r.get(0),
+    )?;
+    if has_tests_edge {
+        return Ok(true);
+    }
+    Ok(crate::trace::callers(conn, handler)?
+        .iter()
+        .any(|h| looks_like_test_path(&h.file)))
 }
 
 #[cfg(test)]
@@ -359,5 +508,112 @@ mod tests {
     fn ignores_non_route_calls() {
         let src = "Foo::bar('/nope', 'x');";
         assert!(extract_from_source(src, "routes/web.php").is_empty());
+    }
+
+    /// Insert one node and return its id.
+    fn insert_node(conn: &Connection, qname: &str, file: &str) -> i64 {
+        conn.execute(
+            "INSERT INTO nodes(qname, label, file, start_line, end_line) VALUES (?1, 'Method', ?2, 1, 1)",
+            rusqlite::params![qname, file],
+        )
+        .unwrap();
+        conn.last_insert_rowid()
+    }
+
+    fn insert_edge(conn: &Connection, src: i64, dst: i64, edge_type: &str) {
+        conn.execute(
+            "INSERT INTO edges(src, dst, edge_type, provenance) VALUES (?1, ?2, ?3, 'syntactic')",
+            rusqlite::params![src, dst, edge_type],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn route_metadata_unnamed_handler_is_zero_and_false() {
+        let conn = crate::schema::open_in_memory().unwrap();
+        assert_eq!(route_metadata(&conn, "Closure").unwrap(), (0, false, false));
+        assert_eq!(
+            route_metadata(&conn, "[array handler]").unwrap(),
+            (0, false, false)
+        );
+    }
+
+    #[test]
+    fn route_metadata_walks_call_chain_and_detects_db_touch() {
+        let conn = crate::schema::open_in_memory().unwrap();
+        let handler = insert_node(
+            &conn,
+            "App\\Http\\Controllers\\PostController::store",
+            "app/Http/Controllers/PostController.php",
+        );
+        let service = insert_node(
+            &conn,
+            "App\\Services\\PostService::create",
+            "app/Services/PostService.php",
+        );
+        let model_save = insert_node(&conn, "App\\Models\\Post::save", "app/Models/Post.php");
+        insert_edge(&conn, handler, service, "CALLS");
+        insert_edge(&conn, service, model_save, "CALLS");
+
+        let (depth, touches_db, has_test) = route_metadata(&conn, "PostController::store").unwrap();
+        assert_eq!(depth, 2);
+        assert!(touches_db); // reaches `Post::save`
+        assert!(!has_test);
+    }
+
+    #[test]
+    fn route_metadata_detects_test_coverage_via_tests_edge() {
+        let conn = crate::schema::open_in_memory().unwrap();
+        insert_node(
+            &conn,
+            "App\\Http\\Controllers\\HealthController::index",
+            "app/Http/Controllers/HealthController.php",
+        );
+        // The syntactic tier keys a CALLS/TESTS edge's target by the invoked
+        // method's bare local name (a located-nowhere stub, `file = ''`) —
+        // same keying `trace.rs` documents and `graph::derive_test_edges`
+        // mirrors from the underlying CALLS edge.
+        let stub = insert_node(&conn, "index", "");
+        let test = insert_node(
+            &conn,
+            "Tests\\Feature\\HealthTest::test_index",
+            "tests/Feature/HealthTest.php",
+        );
+        insert_edge(&conn, test, stub, "TESTS");
+
+        let (_, _, has_test) = route_metadata(&conn, "HealthController::index").unwrap();
+        assert!(has_test);
+    }
+
+    #[test]
+    fn route_metadata_detects_test_coverage_via_test_dir_caller() {
+        let conn = crate::schema::open_in_memory().unwrap();
+        insert_node(
+            &conn,
+            "App\\Http\\Controllers\\HealthController::index",
+            "app/Http/Controllers/HealthController.php",
+        );
+        let stub = insert_node(&conn, "index", "");
+        let caller = insert_node(
+            &conn,
+            "Tests\\Feature\\HealthTest::boot",
+            "tests/Feature/HealthTest.php",
+        );
+        insert_edge(&conn, caller, stub, "CALLS");
+
+        let (_, _, has_test) = route_metadata(&conn, "HealthController::index").unwrap();
+        assert!(has_test);
+    }
+
+    #[test]
+    fn looks_like_db_matches_common_verbs_and_namespaces() {
+        assert!(looks_like_db("App\\Models\\Post::save"));
+        assert!(looks_like_db(
+            "Illuminate\\Database\\Eloquent\\Builder::where"
+        ));
+        assert!(looks_like_db("Illuminate\\Support\\Facades\\DB::table"));
+        assert!(!looks_like_db(
+            "App\\Http\\Controllers\\PostController::render"
+        ));
     }
 }

@@ -364,21 +364,6 @@ fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<se
         .collect();
     let index: BTreeMap<&String, usize> = kept.iter().enumerate().map(|(i, m)| (m, i)).collect();
 
-    let module_json: Vec<_> = kept
-        .iter()
-        .enumerate()
-        .map(|(i, m)| {
-            json!({
-                "id": i,
-                "name": m,
-                "symbols": symbols.get(m).copied().unwrap_or(0),
-                "files": files.get(m).map(|s| s.len()).unwrap_or(0),
-                "internal_calls": internal.get(m).copied().unwrap_or(0),
-                "entry": entry.get(m).map(|(_, q)| q.as_str()).filter(|q| !q.is_empty()),
-                "community": module_community.get(m),
-            })
-        })
-        .collect();
     // Only edges between kept modules; dropped-module edges are folded away
     // rather than pointing at absent nodes.
     let mut edge_json: Vec<_> = inter
@@ -396,6 +381,46 @@ fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<se
         let kb = (b["from"].as_i64(), b["to"].as_i64());
         ka.cmp(&kb)
     });
+
+    // Deterministic force-directed positions for the module boxes (build-plan
+    // item 1) — the SAME `greda_core::layout::module_layout` source the WASM
+    // web UI compiles (parity principle, ADR-0007).
+    let module_graph = greda_core::layout::ModuleGraph {
+        nodes: (0..kept.len() as i64)
+            .map(|id| greda_core::layout::ModuleNode { id })
+            .collect(),
+        edges: edge_json
+            .iter()
+            .map(|e| greda_core::layout::ModuleEdge {
+                from: e["from"].as_i64().unwrap_or(0),
+                to: e["to"].as_i64().unwrap_or(0),
+                weight: e["weight"].as_u64().unwrap_or(0) as f64,
+            })
+            .collect(),
+    };
+    let module_pos: BTreeMap<i64, (f64, f64)> = greda_core::layout::module_layout(&module_graph)
+        .into_iter()
+        .map(|p| (p.id, (p.x, p.y)))
+        .collect();
+
+    let module_json: Vec<_> = kept
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let (x, y) = module_pos.get(&(i as i64)).copied().unwrap_or((0.0, 0.0));
+            json!({
+                "id": i,
+                "name": m,
+                "symbols": symbols.get(m).copied().unwrap_or(0),
+                "files": files.get(m).map(|s| s.len()).unwrap_or(0),
+                "internal_calls": internal.get(m).copied().unwrap_or(0),
+                "entry": entry.get(m).map(|(_, q)| q.as_str()).filter(|q| !q.is_empty()),
+                "community": module_community.get(m),
+                "x": x,
+                "y": y,
+            })
+        })
+        .collect();
 
     // Communities as a report list, largest first, each with its god node's
     // qname + LLM-free label (the god node's local name).
@@ -420,12 +445,21 @@ fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<se
             .then(a["id"].as_u64().cmp(&b["id"].as_u64()))
     });
 
+    // Staleness (build-plan item 4b): when the index wrote `indexed_at`, surface
+    // it at the top level so a caller (UI freshness dot, `greda_architecture`
+    // MCP tool) never needs its own clock or the db file's mtime. Omitted
+    // (`null`) on a db from before this key existed, or an artefact-imported
+    // one that stripped it.
+    let indexed_at: Option<i64> =
+        greda_core::schema::get_meta(conn, "indexed_at")?.and_then(|v| v.parse::<i64>().ok());
+
     Ok(json!({
         "modules": module_json,
         "edges": edge_json,
         "overflow": overflow,
         "communities": comm_json,
         "community_count": communities.count,
+        "indexed_at": indexed_at,
     }))
 }
 
