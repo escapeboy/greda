@@ -1,6 +1,20 @@
 import SwiftUI
 import AppKit
 
+/// `greda connect <agent> --print --json` output — the exact path, whether it
+/// already exists, the proposed content, the current content (when it exists),
+/// and a diff between them. Mirrors `connect.rs`'s `--print --json` record
+/// (contract item 4d). `ConnectView` prefers this over the static
+/// `AgentConfig.previewText` once it's loaded for the chosen repository, so the
+/// pane shows a diff against the REAL file, not a generic template.
+struct ConnectPrintResult: Decodable {
+    let path: String
+    let exists: Bool
+    let proposed: String
+    let current: String?
+    let diff: String?
+}
+
 /// Drives the Connect-an-agent pane. Holds the chosen repository (as a
 /// security-scoped bookmark, ADR-0006) and performs the per-agent write — and
 /// ONLY that, only when `connect(_:)` is called from an explicit button press.
@@ -10,9 +24,49 @@ final class ConnectModel: ObservableObject {
     @Published var status: String?
     @Published var lastWritten: String?
 
+    /// `greda connect <agent> --print --json` results, keyed by `AgentConfig.id`
+    /// — populated for the currently chosen repo (contract item 4d).
+    @Published var printResults: [String: ConnectPrintResult] = [:]
+    @Published var loadingDiffAgentIds: Set<String> = []
+
     private let bookmarkKey = "greda.repoBookmark"
 
     init() { resolveStoredBookmark() }
+
+    // MARK: - Live diff preview (item 4d)
+
+    /// Runs `greda connect <agent> --print --json` with the CWD set to the
+    /// chosen repo (mirrors `connect.rs`'s CWD-relative path resolution) and
+    /// publishes the result. No-op when no repository is chosen yet — the
+    /// static `AgentConfig.previewText` template covers that case in the view.
+    func loadDiff(for agent: AgentConfig) async {
+        guard let repo = repoURL else { return }
+        loadingDiffAgentIds.insert(agent.id)
+        let bin = AdminClient.resolveGredaBinary()
+        let agentId = agent.id
+        let result = await Task.detached {
+            let scoped = repo.startAccessingSecurityScopedResource()
+            defer { if scoped { repo.stopAccessingSecurityScopedResource() } }
+            return Self.runConnectPrint(bin: bin, repo: repo, agentId: agentId)
+        }.value
+        loadingDiffAgentIds.remove(agent.id)
+        if let result { printResults[agent.id] = result }
+    }
+
+    nonisolated private static func runConnectPrint(bin: String, repo: URL, agentId: String) -> ConnectPrintResult? {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: bin)
+        proc.arguments = ["connect", agentId, "--print", "--json"]
+        proc.currentDirectoryURL = repo
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        guard (try? proc.run()) != nil else { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0 else { return nil }
+        return try? JSONDecoder().decode(ConnectPrintResult.self, from: data)
+    }
 
     /// The exact path a Connect would touch, always shown to the user before they act.
     func targetPath(for agent: AgentConfig) -> String {
@@ -36,6 +90,7 @@ final class ConnectModel: ObservableObject {
             UserDefaults.standard.set(data, forKey: bookmarkKey)
             repoURL = url
             status = nil
+            printResults = [:] // stale diffs from the previous repo, if any
         } catch {
             status = "Couldn't bookmark that folder: \(error.localizedDescription)"
         }
@@ -86,6 +141,7 @@ final class ConnectModel: ObservableObject {
             try text.write(to: target, atomically: true, encoding: .utf8)
             lastWritten = target.path
             status = "Wrote the Greda MCP server to \(target.path)."
+            Task { await loadDiff(for: agent) } // refresh so the diff reflects what was just written
         } catch {
             status = "Couldn't write \(target.path): \(error.localizedDescription)"
         }

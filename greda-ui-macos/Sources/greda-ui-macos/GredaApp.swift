@@ -73,6 +73,11 @@ struct ContentView: View {
     @State private var isLoadingTrace = false
     @State private var showConnect: Bool
     @State private var columns: NavigationSplitViewVisibility = .all
+    /// "From working diff" toggle (contract item 2). Falls back to the
+    /// per-symbol blast automatically when there's no live repo / no diff —
+    /// `loadBlastDiff()` leaves `client.blastDiff` nil in that case, so this
+    /// never flips to the diff list with nothing to show.
+    @State private var showBlastDiff = false
 
     init() {
         // Env-driven initial state so each screenshot variant launches
@@ -207,7 +212,7 @@ struct ContentView: View {
     @ViewBuilder private var content: some View {
         if mode == .overview {
             OverviewView(
-                graph: client.moduleGraph ?? ModuleGraph(modules: [], edges: [], overflow: 0, communities: nil, community_count: nil),
+                graph: client.moduleGraph ?? ModuleGraph(modules: [], edges: [], overflow: 0, communities: nil, community_count: nil, indexed_at: nil),
                 onOpenModule: { entry in openInCallChain(entry) },
                 onSelectModule: { m in selectedModuleId = m.id },
                 selectedModuleId: selectedModuleId)
@@ -220,10 +225,11 @@ struct ContentView: View {
         } else if mode == .routes {
             RoutesView(projectName: client.currentProjectName, routes: client.routes,
                        onSelect: client.currentDbPath != nil ? { q in openInCallChain(q) } : nil)
+        } else if mode == .blastRadius {
+            blastRadiusContent
         } else if let sg = client.subgraph {
-            let blast = mode == .blastRadius
             GraphCanvas(positions: client.positions, edges: sg.edges, rootId: sg.root_id,
-                        blast: blast, coveredIds: blast ? client.coveredIds : [], nodes: sg.nodes,
+                        nodes: sg.nodes,
                         onPick: { pos in select(nodeId: pos.id) },
                         onSelectMember: { qname, file in
                             selected = SelectedSymbol(qname: qname, file: file, nodeId: nil)
@@ -238,13 +244,77 @@ struct ContentView: View {
                             ? { if let q = client.subgraph?.root { Task { await client.resolveSymbol(q) } } }
                             : nil)
         } else {
-            VStack(spacing: Spacing.md) {
-                ProgressView()
-                Text(client.status).font(Typography.callout).foregroundStyle(ThemeColor.textSecondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(ThemeColor.background)
+            loadingView
         }
+    }
+
+    private var loadingView: some View {
+        VStack(spacing: Spacing.md) {
+            ProgressView()
+            Text(client.status).font(Typography.callout).foregroundStyle(ThemeColor.textSecondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(ThemeColor.background)
+    }
+
+    /// Blast radius: the "From working diff" list (contract item 2) when toggled
+    /// on and loaded, else the existing per-symbol blast (`GraphCanvas`, `blast:
+    /// true`) rooted at the selected node. Toggling on with no live repo, or a
+    /// clean working tree, leaves `client.blastDiff` nil — `showBlastDiff` never
+    /// flips, so this silently stays on the per-symbol view (the documented
+    /// fallback).
+    @ViewBuilder private var blastRadiusContent: some View {
+        VStack(spacing: 0) {
+            blastDiffToggleBar
+            if showBlastDiff, let diff = client.blastDiff {
+                BlastDiffListView(diff: diff, onFocusRoot: { qname in Task { await client.loadSymbol(qname) } })
+            } else if let sg = client.subgraph {
+                GraphCanvas(positions: client.positions, edges: sg.edges, rootId: sg.root_id,
+                            blast: true, coveredIds: client.coveredIds, nodes: sg.nodes,
+                            onPick: { pos in select(nodeId: pos.id) },
+                            onSelectMember: { qname, file in
+                                selected = SelectedSymbol(qname: qname, file: file, nodeId: nil)
+                            },
+                            onFocusRoot: { qname in Task { await client.loadSymbol(qname) } },
+                            selectedQname: selected?.qname,
+                            isResolving: client.isResolving,
+                            resolveResult: client.lastResolve,
+                            onResolve: client.currentDbPath != nil
+                                ? { if let q = client.subgraph?.root { Task { await client.resolveSymbol(q) } } }
+                                : nil)
+            } else {
+                loadingView
+            }
+        }
+    }
+
+    private var blastDiffToggleBar: some View {
+        HStack(spacing: Spacing.sm) {
+            Button {
+                if showBlastDiff {
+                    showBlastDiff = false
+                } else {
+                    Task {
+                        await client.loadBlastDiff()
+                        if client.blastDiff != nil { showBlastDiff = true }
+                    }
+                }
+            } label: {
+                HStack(spacing: Spacing.xxs) {
+                    if client.isLoadingBlastDiff {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: showBlastDiff ? "arrow.uturn.left" : "arrow.triangle.branch")
+                    }
+                    Text(showBlastDiff ? "Per-symbol blast" : "From working diff")
+                }
+            }
+            .buttonStyle(.bordered).controlSize(.small)
+            .disabled(client.isLoadingBlastDiff)
+            .help("Blast radius of the current git working diff vs HEAD (`greda blast-radius`)")
+            Spacer()
+        }
+        .padding(.horizontal, Spacing.lg).padding(.top, Spacing.sm)
     }
 
     private func select(nodeId: Int) {

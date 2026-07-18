@@ -234,6 +234,11 @@ struct RoutesView: View {
                     .lineLimit(1).truncationMode(.middle)
                     .frame(width: 130, alignment: .leading)
                     .help("\(r.file):\(r.line)")
+                Text(r.depth.map { "\($0)" } ?? "—").font(Typography.caption2)
+                    .foregroundStyle(ThemeColor.textTertiary)
+                    .frame(width: 40, alignment: .trailing)
+                flagDot(r.touches_db, tone: ThemeColor.accent).frame(width: 26, alignment: .center)
+                flagDot(r.has_test, tone: ThemeColor.covered).frame(width: 30, alignment: .center)
             }
             .padding(.leading, Spacing.md).padding(.trailing, Spacing.lg).padding(.vertical, Spacing.xs)
             .contentShape(Rectangle())
@@ -247,6 +252,14 @@ struct RoutesView: View {
     /// least-useful part of the path in a tight column (full path in the tooltip).
     private func fileBasename(_ path: String) -> String {
         path.split(separator: "/").last.map(String.init) ?? path
+    }
+
+    /// A compact •/— presence dot for the DB/TEST columns (route metadata, item
+    /// 4a) — never a color-only signal since the glyph itself already changes.
+    private func flagDot(_ on: Bool?, tone: Color) -> some View {
+        Text(on == true ? "•" : "—")
+            .font(Typography.code)
+            .foregroundStyle(on == true ? tone : ThemeColor.textTertiary)
     }
 
     private func methodColor(_ m: String) -> Color {
@@ -267,6 +280,9 @@ struct RoutesView: View {
                 Text("PATH").frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1)
                 Text("HANDLER").frame(width: 210, alignment: .leading)
                 Text("FILE").frame(width: 130, alignment: .leading)
+                Text("DEPTH").frame(width: 40, alignment: .trailing)
+                Text("DB").frame(width: 26, alignment: .center)
+                Text("TEST").frame(width: 30, alignment: .center)
             }
             .font(Typography.caption).tracking(0.6).foregroundStyle(ThemeColor.textTertiary)
             .padding(.leading, Spacing.md).padding(.trailing, Spacing.lg).padding(.vertical, Spacing.sm)
@@ -333,7 +349,7 @@ struct SidebarView: View {
                                     Text(p.name).font(Typography.headline)
                                         .foregroundStyle(ThemeColor.textPrimary)
                                     Spacer()
-                                    StatusPill(p.fresh ? "fresh" : "stale", tone: p.fresh ? .success : .warning)
+                                    StatusPill(p.freshness.label, tone: freshnessTone(p.freshness))
                                 }
                                 Text("\(p.nodeCount) nodes").font(Typography.caption)
                                     .foregroundStyle(ThemeColor.textTertiary)
@@ -358,6 +374,17 @@ struct SidebarView: View {
         .padding(Spacing.md)
         .frame(minWidth: Spacing.sidebarMinWidth)
         .background(ThemeColor.surface)
+    }
+
+    /// Freshness → pill tone (item 4b). `.unknown` is neutral, never green — an
+    /// index with no reported `indexed_at` is not "fresh", it's unmeasured.
+    private func freshnessTone(_ f: Freshness) -> StatusPill.Tone {
+        switch f {
+        case .fresh: return .success
+        case .amber: return .warning
+        case .stale: return .danger
+        case .unknown: return .neutral
+        }
     }
 
     private func provenanceBar(_ lsp: Double) -> some View {

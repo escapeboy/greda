@@ -103,7 +103,8 @@ struct SnapshotData {
         guard let sg = subgraph else { return nil }
         let lsp = sg.edges.filter { $0.provenance == "lsp" || $0.provenance == "runtime" }.count
         let frac = sg.edges.isEmpty ? 0 : Double(lsp) / Double(sg.edges.count)
-        return Project(name: projectName, nodeCount: sg.nodes.count, lspFraction: frac, fresh: true)
+        return Project(name: projectName, nodeCount: sg.nodes.count, lspFraction: frac,
+                        indexedAt: moduleGraph?.indexed_at)
     }
 }
 
@@ -190,7 +191,7 @@ private struct WindowFrame: View {
     @ViewBuilder private var center: some View {
         switch mode {
         case .overview:
-            OverviewView(graph: data.moduleGraph ?? ModuleGraph(modules: [], edges: [], overflow: 0, communities: nil, community_count: nil),
+            OverviewView(graph: data.moduleGraph ?? ModuleGraph(modules: [], edges: [], overflow: 0, communities: nil, community_count: nil, indexed_at: nil),
                          snapshotSize: centerSize)
         case .architecture:
             ArchitectureView(graph: data.moduleGraph)

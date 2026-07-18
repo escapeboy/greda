@@ -79,6 +79,29 @@ func communityColor(_ rank: Int) -> Color {
 /// index, where most edges escape to the filtered-out `(external)`) are parked
 /// in a tidy grid tray along the bottom instead of being flung to the corners.
 enum ForceLayout {
+    /// Item 1 of the x,y wire contract: when the engine supplied a position for
+    /// every module being shown, render THOSE coordinates — fit to the view via
+    /// bbox, same treatment `GraphCanvas.canvas(size:)` gives the Sugiyama call-
+    /// chain layout — instead of running the Swift force pass. "One
+    /// implementation, two renderers" (docs/ux-design.md). Callers check
+    /// `hasEngineCoords` first; this assumes every node's x/y is non-nil.
+    fileprivate static func fitEngineCoords(nodes: [ModuleNode], width: Double, height: Double) -> [PlacedModule] {
+        guard !nodes.isEmpty else { return [] }
+        guard nodes.count > 1 else {
+            return [PlacedModule(module: nodes[0], x: width / 2, y: height / 2)]
+        }
+        let xs = nodes.compactMap { $0.x }
+        let ys = nodes.compactMap { $0.y }
+        let minX = xs.min() ?? 0, maxX = xs.max() ?? 0
+        let minY = ys.min() ?? 0, maxY = ys.max() ?? 0
+        let w = max(maxX - minX, 1), h = max(maxY - minY, 1)
+        let pad = 52.0
+        let s = min((width - pad * 2) / w, (height - pad * 2) / h)
+        let ox = (width - w * s) / 2 - minX * s
+        let oy = (height - h * s) / 2 - minY * s
+        return nodes.map { PlacedModule(module: $0, x: ($0.x ?? 0) * s + ox, y: ($0.y ?? 0) * s + oy) }
+    }
+
     fileprivate static func compute(nodes: [ModuleNode], edges: [ModuleEdge],
                                     width: Double, height: Double) -> [PlacedModule] {
         guard !nodes.isEmpty else { return [] }
@@ -379,10 +402,13 @@ struct OverviewView: View {
                         .padding(.horizontal, Spacing.lg).padding(.top, Spacing.xs)
                 }
                 let h = connected.isEmpty ? size.height - 34 : size.height
-                let placed = connected.isEmpty
-                    ? ForceLayout.grid(nodes: nodes, width: max(size.width, 200), height: max(h, 200))
-                    : ForceLayout.compute(nodes: nodes, edges: edges,
-                                          width: max(size.width, 200), height: max(h, 200))
+                let hasEngineCoords = nodes.allSatisfy { $0.x != nil && $0.y != nil }
+                let placed = hasEngineCoords
+                    ? ForceLayout.fitEngineCoords(nodes: nodes, width: max(size.width, 200), height: max(h, 200))
+                    : (connected.isEmpty
+                        ? ForceLayout.grid(nodes: nodes, width: max(size.width, 200), height: max(h, 200))
+                        : ForceLayout.compute(nodes: nodes, edges: edges,
+                                              width: max(size.width, 200), height: max(h, 200)))
                 GraphContent(placed: placed,
                              edges: edges, size: CGSize(width: size.width, height: max(h, 200)),
                              scale: isSnapshot ? 1 : scale, offset: isSnapshot ? .zero : offset,
