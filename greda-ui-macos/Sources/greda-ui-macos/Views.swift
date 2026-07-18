@@ -327,6 +327,33 @@ struct SidebarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.lg) {
             searchSection
+            // VIEWING — the currently-loaded graph's honesty card (name, freshness,
+            // provenance bar, LSP%). Distinct from the PROJECTS list below: this is
+            // "what you're looking at", not one of "your indexed repos". `nodeCount`
+            // is the loaded subgraph, hence "in view" (not the project's full total).
+            if let p = project {
+                VStack(alignment: .leading, spacing: Spacing.sm) {
+                    SectionLabel("Viewing", systemImage: "eye")
+                    Card(padding: Spacing.md) {
+                        VStack(alignment: .leading, spacing: Spacing.sm) {
+                            HStack {
+                                Text(p.name).font(Typography.headline)
+                                    .foregroundStyle(ThemeColor.textPrimary)
+                                Spacer()
+                                StatusPill(p.freshness.label, tone: freshnessTone(p.freshness))
+                            }
+                            Text("\(p.nodeCount) nodes in view").font(Typography.caption)
+                                .foregroundStyle(ThemeColor.textTertiary)
+                            provenanceBar(p.lspFraction)
+                            Text("\(Int(p.lspFraction * 100))% LSP-resolved")
+                                .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
+                            if p.lspFraction == 0 {
+                                LspActionRow(status: client.intelephenseStatus)
+                            }
+                        }
+                    }
+                }
+            }
             HStack {
                 SectionLabel("Projects", systemImage: "shippingbox")
                 Spacer()
@@ -342,27 +369,9 @@ struct SidebarView: View {
             }
             SnapshotAwareScroll {
                 VStack(alignment: .leading, spacing: Spacing.md) {
-                    if let p = project {
-                        Card(padding: Spacing.md) {
-                            VStack(alignment: .leading, spacing: Spacing.sm) {
-                                HStack {
-                                    Text(p.name).font(Typography.headline)
-                                        .foregroundStyle(ThemeColor.textPrimary)
-                                    Spacer()
-                                    StatusPill(p.freshness.label, tone: freshnessTone(p.freshness))
-                                }
-                                Text("\(p.nodeCount) nodes").font(Typography.caption)
-                                    .foregroundStyle(ThemeColor.textTertiary)
-                                provenanceBar(p.lspFraction)
-                                Text("\(Int(p.lspFraction * 100))% LSP-resolved")
-                                    .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
-                                if p.lspFraction == 0 {
-                                    LspActionRow(status: client.intelephenseStatus)
-                                }
-                            }
-                        }
-                    } else {
-                        ProgressView().controlSize(.small)
+                    if client.indexedProjects.isEmpty {
+                        Text("No repositories added yet. Use + to index one.")
+                            .font(Typography.caption2).foregroundStyle(ThemeColor.textTertiary)
                     }
                     ForEach(client.indexedProjects) { ip in
                         indexedProjectCard(ip)

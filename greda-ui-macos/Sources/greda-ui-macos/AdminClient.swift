@@ -566,6 +566,15 @@ final class AdminClient: ObservableObject {
         panel.prompt = "Index"
         panel.message = "Choose the repository Greda should index."
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        // Dedup: a repo already tracked is not added again — re-index the existing
+        // entry and load it, instead of creating a confusing duplicate card.
+        let chosen = url.standardizedFileURL.path
+        if let existing = indexedProjects.first(where: { $0.repoURL.standardizedFileURL.path == chosen }) {
+            status = "\(existing.name) is already added — re-indexing"
+            startIndexJob(id: existing.id, resolve: false)
+            Task { await loadProject(existing) }
+            return
+        }
         do {
             let bookmark = try url.bookmarkData(options: .withSecurityScope,
                                                  includingResourceValuesForKeys: nil, relativeTo: nil)
@@ -718,10 +727,13 @@ final class AdminClient: ObservableObject {
     private func loadPersistedProjects() {
         guard let data = UserDefaults.standard.data(forKey: Self.projectsDefaultsKey),
               let entries = try? JSONDecoder().decode([PersistedProject].self, from: data) else { return }
+        var seenPaths = Set<String>()
         indexedProjects = entries.compactMap { entry in
             var stale = false
             guard let url = try? URL(resolvingBookmarkData: entry.bookmark, options: .withSecurityScope,
                                       relativeTo: nil, bookmarkDataIsStale: &stale) else { return nil }
+            // Drop any duplicate persisted before add-dedup existed — one card per repo.
+            guard seenPaths.insert(url.standardizedFileURL.path).inserted else { return nil }
             return IndexedProject(id: UUID(), name: entry.name, repoURL: url, bookmark: entry.bookmark,
                                    jobState: .idle, lastNodes: entry.lastNodes, lastEdges: entry.lastEdges,
                                    lastFiles: entry.lastFiles, resolvedWithLsp: entry.resolvedWithLsp)
