@@ -13,6 +13,7 @@ mod resolve_cmd;
 mod retrieval;
 mod routes_cmd;
 mod service_cmd;
+mod symbol_info_cmd;
 mod ui_export;
 
 use clap::{Parser, Subcommand};
@@ -175,6 +176,28 @@ enum Cmd {
         /// Cap on syntactic callers verified this pass (a hub has hundreds).
         #[arg(long, default_value_t = 60)]
         max_callers: usize,
+        /// Emit JSON instead of the human-readable summary.
+        #[arg(long)]
+        json: bool,
+    },
+    /// The Inspector's two git-history signals for one symbol (docs/ux-design.md):
+    /// blame (last touched: who, when, which commit) and co-change partners
+    /// (`FILE_CHANGES_WITH` — files that change alongside this one). Shells `git`
+    /// inside `--repo` against the symbol's defining file + line range.
+    #[command(name = "symbol-info")]
+    SymbolInfo {
+        /// Symbol name — a full qname or a bare method name.
+        symbol: String,
+        /// Project name (with --repo, locates `<repo>/.greda/<project>.db`).
+        #[arg(long)]
+        project: Option<String>,
+        /// Repository root (default: current dir) — both the db location and the
+        /// git checkout blame/co-change run against.
+        #[arg(long)]
+        repo: Option<String>,
+        /// Explicit db path (overrides --project/--repo).
+        #[arg(long)]
+        db: Option<String>,
         /// Emit JSON instead of the human-readable summary.
         #[arg(long)]
         json: bool,
@@ -367,6 +390,17 @@ fn main() -> anyhow::Result<()> {
                 resolve_cmd::print_scoped(&result);
             }
             Ok(())
+        }
+        Cmd::SymbolInfo {
+            symbol,
+            project,
+            repo,
+            db,
+            json,
+        } => {
+            let db_path = retrieval::db_path(db, project, repo.clone())?;
+            let root = repo.unwrap_or_else(|| ".".to_string());
+            symbol_info_cmd::run(&db_path, std::path::Path::new(&root), &symbol, json)
         }
         Cmd::UiExport {
             db,
