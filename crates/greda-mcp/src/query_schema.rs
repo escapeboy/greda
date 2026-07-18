@@ -65,7 +65,7 @@ fn edge_types() -> Value {
 
 /// Enum of valid `Provenance` tiers (ascending trust).
 fn provenance() -> Value {
-    json!(["heuristic", "syntactic", "lsp", "runtime"])
+    json!(["heuristic", "syntactic", "facade", "lsp", "runtime"])
 }
 
 /// A `NodeMatch` subschema.

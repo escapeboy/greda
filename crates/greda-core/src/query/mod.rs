@@ -188,9 +188,10 @@ fn column_for(key: &str) -> Option<&'static str> {
 
 /// `provenance IN (…)` for every tier at or above `floor` in the trust order.
 fn provenance_in_list(floor: Provenance) -> String {
-    const ALL: [Provenance; 4] = [
+    const ALL: [Provenance; 5] = [
         Provenance::Heuristic,
         Provenance::Syntactic,
+        Provenance::Facade,
         Provenance::Lsp,
         Provenance::Runtime,
     ];

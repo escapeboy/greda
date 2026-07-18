@@ -8,6 +8,7 @@ mod artefact_cmd;
 mod blast_cmd;
 mod connect;
 mod emit_s4;
+mod framework_cmd;
 mod index_cmd;
 mod resolve_cmd;
 mod retrieval;
@@ -54,6 +55,11 @@ enum Cmd {
         /// trace/blast-radius). Opt-in + slow — one LSP request per call site.
         #[arg(long)]
         resolve: bool,
+        /// After indexing, resolve Laravel facade/Eloquent call sites from source
+        /// alone (no language server) — cheap, framework-aware `CALLS` edges at
+        /// `Provenance::Facade` (ADR-0009).
+        #[arg(long)]
+        framework: bool,
     },
     /// Export the project graph to a zstd-compressed team artefact
     /// (`.greda/graph.db.zst` by default) — index-stripped, `VACUUM INTO`.
@@ -316,12 +322,21 @@ fn main() -> anyhow::Result<()> {
             embed,
             incremental,
             resolve,
+            framework,
         } => {
             let mode = index_cmd::Mode::parse(&mode)?;
             index_cmd::run(&path, mode, project.clone(), emit, embed, incremental)?;
             if resolve {
-                let db = retrieval::db_path(None, project, Some(path.clone()))?;
+                let db = retrieval::db_path(None, project.clone(), Some(path.clone()))?;
                 resolve_cmd::run(std::path::Path::new(&path), &db)?;
+            }
+            if framework {
+                let db = retrieval::db_path(None, project, Some(path.clone()))?;
+                let result = framework_cmd::resolve_framework(std::path::Path::new(&path), &db)?;
+                println!(
+                    "greda index --framework: {} facade/eloquent CALLS edge(s) over {} file(s)",
+                    result.facade_edges, result.files
+                );
             }
             Ok(())
         }

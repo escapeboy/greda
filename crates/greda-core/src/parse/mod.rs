@@ -220,7 +220,7 @@ impl QueryExtractor {
         let spec = self.lang.spec();
         let mut defs: Vec<RawDef> = Vec::new();
         let mut namespaces: Vec<(usize, String)> = Vec::new();
-        let mut calls: Vec<(usize, String, u32, u32)> = Vec::new();
+        let mut calls: Vec<(usize, String, u32, u32, Option<String>)> = Vec::new();
 
         let mut cursor = QueryCursor::new();
         let mut matches = cursor.matches(&self.query, tree.root_node(), src);
@@ -248,11 +248,21 @@ impl QueryExtractor {
                     Role::Namespace => namespaces.push((node.start_byte(), text.to_owned())),
                     Role::Call => {
                         let p = node.start_position();
+                        // Recover the static-call receiver generically from the
+                        // method-name node's parent scope field (`View::make` →
+                        // `View`); `$obj->m()` / `foo()` grammars have no `scope`
+                        // field on that parent, so this is `None` for them.
+                        let receiver = node
+                            .parent()
+                            .and_then(|p| p.child_by_field_name("scope"))
+                            .and_then(|s| s.utf8_text(src).ok())
+                            .map(str::to_owned);
                         calls.push((
                             node.start_byte(),
                             text.to_owned(),
                             p.row as u32 + 1,
                             p.column as u32,
+                            receiver,
                         ));
                     }
                     _ => {}
@@ -266,7 +276,7 @@ impl QueryExtractor {
 
         calls
             .into_iter()
-            .map(|(pos, name, line, col)| {
+            .map(|(pos, name, line, col, receiver)| {
                 let enclosing_qname = enclosing(&defs, pos, |_| true)
                     .map(|j| qnames[j].clone())
                     .unwrap_or_else(|| file.to_owned());
@@ -275,6 +285,7 @@ impl QueryExtractor {
                     enclosing_qname,
                     line,
                     col,
+                    receiver,
                 }
             })
             .collect()
@@ -292,6 +303,10 @@ pub struct CallSite {
     pub line: u32,
     /// 0-based column (byte offset within the line) of the method token.
     pub col: u32,
+    /// The static-call receiver as written (`View` in `View::make(...)`), when
+    /// the call node's grammar exposes a `scope` field. `None` for `$obj->m()`
+    /// or a bare `foo()` — no receiver to key a framework rewrite on.
+    pub receiver: Option<String>,
 }
 
 /// A definition captured from the tree, before qualified-name resolution.

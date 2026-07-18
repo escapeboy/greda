@@ -702,6 +702,7 @@ pub fn run(
 fn parse_provenance(s: &str) -> Provenance {
     match s {
         "heuristic" => Provenance::Heuristic,
+        "facade" => Provenance::Facade,
         "lsp" => Provenance::Lsp,
         "runtime" => Provenance::Runtime,
         _ => Provenance::Syntactic,

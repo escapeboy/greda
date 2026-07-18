@@ -229,7 +229,7 @@ fn write_lsp_edge(writer: &mut GraphWriter, conn: &Connection, src: &str, dst: &
 }
 
 /// PHP files under `root`, skipping vendored / VCS / build directories.
-fn walk_php(root: &Path) -> Vec<PathBuf> {
+pub(crate) fn walk_php(root: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
