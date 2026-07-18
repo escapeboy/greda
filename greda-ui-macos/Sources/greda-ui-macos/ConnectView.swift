@@ -27,6 +27,14 @@ struct ConnectView: View {
             scroll
         }
         .background(ThemeColor.background)
+        // Fetch the real per-agent diff (item 4d) whenever a repo is chosen (or
+        // on first appearance, if one was already bookmarked) — no extra click
+        // needed, matching the header's existing promise of "the exact JSON...
+        // and a diff". No-op per agent while no repo is chosen.
+        .task(id: model.repoURL) {
+            guard !isSnapshot else { return }
+            for agent in AgentConfig.all { await model.loadDiff(for: agent) }
+        }
     }
 
     private var scroll: some View {
@@ -120,6 +128,31 @@ struct ConnectView: View {
         }
     }
 
+    /// The exact diff `greda connect <agent> --print --json` reports for the
+    /// chosen repo (item 4d) when it has loaded; the static template preview
+    /// otherwise (no repo chosen yet, or the CLI call failed). `exists` decides
+    /// between an actual diff and "will create <path>" — never a diff against a
+    /// file that doesn't exist.
+    @ViewBuilder
+    private func diffOrPreview(_ agent: AgentConfig) -> some View {
+        if let result = model.printResults[agent.id] {
+            if result.exists {
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    Text("Diff — \(result.path)").font(Typography.caption2).foregroundStyle(ThemeColor.textTertiary)
+                    CodeBlock(code: (result.diff?.isEmpty == false ? result.diff! : "(no changes — already connected)"),
+                              json: false, maxHeight: 150)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: Spacing.xs) {
+                    Text("Will create \(result.path)").font(Typography.caption2).foregroundStyle(ThemeColor.textTertiary)
+                    CodeBlock(code: result.proposed, json: agent.isJSON, maxHeight: 150)
+                }
+            }
+        } else {
+            CodeBlock(code: agent.previewText, json: agent.isJSON, maxHeight: 150)
+        }
+    }
+
     private func agentCard(_ agent: AgentConfig) -> some View {
         Card {
             VStack(alignment: .leading, spacing: Spacing.md) {
@@ -136,6 +169,9 @@ struct ConnectView: View {
                             .foregroundStyle(ThemeColor.textTertiary)
                     }
                     Spacer()
+                    if model.loadingDiffAgentIds.contains(agent.id) {
+                        ProgressView().controlSize(.small)
+                    }
                     if agent.writable {
                         StatusPill("JSON · writable", tone: .success)
                     } else {
@@ -143,7 +179,7 @@ struct ConnectView: View {
                     }
                 }
 
-                CodeBlock(code: agent.previewText, json: agent.isJSON, maxHeight: 150)
+                diffOrPreview(agent)
 
                 HStack(spacing: Spacing.sm) {
                     if agent.writable {

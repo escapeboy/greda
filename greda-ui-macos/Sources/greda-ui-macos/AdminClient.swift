@@ -53,6 +53,12 @@ final class AdminClient: ObservableObject {
     /// honest empty state in that case, never invented rows.
     @Published private(set) var routes: [RouteEntry] = []
 
+    /// Blast radius of the CURRENT working diff (`git diff` vs `HEAD`) for the
+    /// loaded project — the "From working diff" affordance, as opposed to the
+    /// per-symbol blast rooted at whatever node is selected in the canvas.
+    @Published private(set) var blastDiff: BlastDiff?
+    @Published var isLoadingBlastDiff: Bool = false
+
     /// Projects added via the sidebar "+" affordance and indexed on-device.
     @Published var indexedProjects: [IndexedProject] = []
     @Published var intelephenseStatus: IntelephenseStatus = .unknown
@@ -155,7 +161,8 @@ final class AdminClient: ObservableObject {
         guard let sg = subgraph else { return nil }
         let lsp = sg.edges.filter { $0.provenance == "lsp" || $0.provenance == "runtime" }.count
         let frac = sg.edges.isEmpty ? 0 : Double(lsp) / Double(sg.edges.count)
-        return Project(name: currentProjectName, nodeCount: sg.nodes.count, lspFraction: frac, fresh: true)
+        return Project(name: currentProjectName, nodeCount: sg.nodes.count, lspFraction: frac,
+                        indexedAt: moduleGraph?.indexed_at)
     }
 
     // MARK: - Switch the canvas to a user-added project (Task #2 follow-up)
@@ -186,6 +193,7 @@ final class AdminClient: ObservableObject {
         breadcrumb = []
         searchResults = []
         routes = []
+        blastDiff = nil
         status = "\(loaded.positions.count) nodes · \(loaded.subgraph.edges.count) CALLS edges"
         await fetchRoutes(bin: bin, repoURL: repoURL)
     }
@@ -314,6 +322,49 @@ final class AdminClient: ObservableObject {
             return Self.runRoutes(bin: bin, repoURL: repoURL)
         }.value
         routes = hits ?? []
+    }
+
+    // MARK: - Blast radius of the working diff (contract item 2)
+
+    /// Runs `greda blast-radius --repo <root> --project <name> --json` against
+    /// the CURRENTLY loaded project and publishes the result. No-op (with a
+    /// status message) when there's no live repo — the bundled koel-app fixture
+    /// has none — or the CLI reports nothing (no git repo at that path, or a
+    /// clean working tree with no diff to blast). Callers fall back to the
+    /// existing per-symbol blast in that case.
+    func loadBlastDiff() async {
+        guard let repoURL = currentRepoURL else {
+            status = "Can't compute blast radius from the working diff — \(currentProjectName) has no live repo"
+            return
+        }
+        isLoadingBlastDiff = true
+        let bin = Self.resolveGredaBinary()
+        let name = currentProjectName
+        let result = await Task.detached {
+            let scoped = repoURL.startAccessingSecurityScopedResource()
+            defer { if scoped { repoURL.stopAccessingSecurityScopedResource() } }
+            return Self.runBlastDiff(bin: bin, repoURL: repoURL, name: name)
+        }.value
+        isLoadingBlastDiff = false
+        blastDiff = result
+        if result == nil {
+            status = "No working-diff blast radius for \(currentProjectName) (no git repo, or nothing changed)"
+        }
+    }
+
+    /// Runs `greda blast-radius` and decodes its stdout JSON doc.
+    nonisolated private static func runBlastDiff(bin: String, repoURL: URL, name: String) -> BlastDiff? {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: bin)
+        proc.arguments = ["blast-radius", "--repo", repoURL.path, "--project", name, "--json"]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        guard (try? proc.run()) != nil else { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0 else { return nil }
+        return try? JSONDecoder().decode(BlastDiff.self, from: data)
     }
 
     /// Runs `greda ui-export` synchronously (off the main actor) and decodes its
@@ -566,7 +617,10 @@ final class AdminClient: ObservableObject {
 
     /// `GREDA_BIN` env var, else the release build path, else `which greda`
     /// (via a login shell so the GUI app sees the same PATH as a Terminal).
-    private static func resolveGredaBinary() -> String {
+    /// Internal (not private): `ConnectModel` shells out to the same binary for
+    /// the `connect --print --json` diff (item 4d), and shouldn't duplicate this
+    /// resolution logic.
+    static func resolveGredaBinary() -> String {
         if let env = ProcessInfo.processInfo.environment["GREDA_BIN"], !env.isEmpty { return env }
         if FileManager.default.isExecutableFile(atPath: defaultBinaryPath) { return defaultBinaryPath }
         let which = Process()

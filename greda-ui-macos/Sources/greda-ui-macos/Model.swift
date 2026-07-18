@@ -87,11 +87,41 @@ struct RouteEntry: Decodable, Identifiable {
     let handler: String
     let file: String
     let line: Int
+    /// Call-chain depth from the handler (route metadata, item 4a). Optional so
+    /// routes fixtures written before this field existed still decode.
+    let depth: Int?
+    let touches_db: Bool?
+    let has_test: Bool?
     var id: String { "\(method) \(path) \(line)" }
 }
 
 struct RoutesDoc: Decodable {
     let routes: [RouteEntry]
+}
+
+/// One symbol changed in the working tree (`git diff` vs `HEAD`), with its
+/// blast-radius impact — the "From working diff" blast affordance (item 2).
+/// Mirrors `greda blast-radius --json`'s `changed[]`.
+struct BlastChangedSymbol: Decodable, Identifiable {
+    let qname: String
+    let file: String
+    let covered: Bool
+    let inbound: Int
+    var id: String { qname }
+}
+
+struct BlastDiffSummary: Decodable {
+    let changed: Int
+    let covered: Int
+    let uncovered: Int
+}
+
+/// `greda blast-radius --repo <root> --project <name> --json` output — the
+/// blast radius of the CURRENT working diff, as opposed to the per-symbol blast
+/// (`GraphCanvas` in `blast` mode) rooted at a manually-picked symbol.
+struct BlastDiff: Decodable {
+    let changed: [BlastChangedSymbol]
+    let summary: BlastDiffSummary
 }
 
 /// The symbol currently shown in the inspector. Either a real node in the
@@ -128,6 +158,12 @@ struct ModuleNode: Decodable, Identifiable {
     /// to — the *real* subsystem grouping, distinct from the directory. nil when
     /// none of the module's symbols carry CALLS edges.
     let community: Int?
+    /// Engine-computed screen position (`greda_core::layout`). Present on
+    /// fixtures written after the x,y wire-contract item landed; absent/nil on
+    /// older fixtures, in which case `ForceGraph.swift` falls back to its own
+    /// deterministic Swift layout for this graph.
+    let x: Double?
+    let y: Double?
 
     /// The synthetic bucket for calls whose target has no indexed file —
     /// third-party or (on a syntactic-only index) unresolved. Rendered
@@ -163,6 +199,10 @@ struct ModuleGraph: Decodable {
     /// without the field still decode.
     let communities: [CommunityInfo]?
     let community_count: Int?
+    /// Unix seconds when this index was built — drives the sidebar's freshness
+    /// dot (fresh/amber/stale). Absent on older fixtures, in which case
+    /// freshness reports `.unknown` rather than a fabricated "fresh".
+    let indexed_at: Int?
 }
 
 /// Result of `greda resolve <symbol>` — the on-demand scoped LSP pass
@@ -222,7 +262,37 @@ struct Project: Identifiable {
     let name: String
     let nodeCount: Int
     let lspFraction: Double // share of edges that are LSP-resolved
-    let fresh: Bool
+    /// Unix seconds the index was built (`ModuleGraph.indexed_at`), nil when the
+    /// engine hasn't reported one — `freshness` reports `.unknown` for that case
+    /// rather than a fabricated "fresh" (item 4b).
+    let indexedAt: Int?
+    var freshness: Freshness { Freshness.of(indexedAt: indexedAt) }
+}
+
+/// Index age, bucketed for the sidebar's freshness dot. `.unknown` (neutral,
+/// not green) is the honest default when the engine reports no `indexed_at`.
+enum Freshness: Equatable {
+    case fresh   // < 1h
+    case amber   // < 24h
+    case stale   // >= 24h
+    case unknown
+
+    static func of(indexedAt: Int?, now: Date = Date()) -> Freshness {
+        guard let indexedAt else { return .unknown }
+        let age = now.timeIntervalSince1970 - Double(indexedAt)
+        if age < 3600 { return .fresh }
+        if age < 86400 { return .amber }
+        return .stale
+    }
+
+    var label: String {
+        switch self {
+        case .fresh: return "fresh"
+        case .amber: return "aging"
+        case .stale: return "stale"
+        case .unknown: return "unknown"
+        }
+    }
 }
 
 /// The views. Overview (the whole-project module graph) was added on explicit

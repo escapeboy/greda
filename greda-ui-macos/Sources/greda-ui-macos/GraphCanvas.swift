@@ -27,6 +27,82 @@ import SwiftUI
 /// it via `onPick`. Call chain vs. blast radius differ genuinely here: blast
 /// colors test-directory buckets and computes "N callers, M covered by tests,
 /// X uncovered" from those buckets, not just a different title string.
+/// Blast radius fed by the CURRENT working diff (`git diff` vs `HEAD`), rather
+/// than the per-symbol blast rooted at whatever node is selected in the canvas
+/// (contract item 2, "From working diff"). Same list shape ux-design.md asks
+/// for: changed symbols, each tagged covered/uncovered, plus the killer
+/// sentence — "you changed N things; M are covered; this one is not, and X
+/// call sites depend on it".
+struct BlastDiffListView: View {
+    let diff: BlastDiff
+    var onFocusRoot: ((String) -> Void)? = nil
+
+    @Environment(\.isSnapshot) private var isSnapshot
+
+    private var sorted: [BlastChangedSymbol] {
+        diff.changed.sorted { $0.inbound != $1.inbound ? $0.inbound > $1.inbound : $0.qname < $1.qname }
+    }
+
+    private func local(_ qname: String) -> String {
+        let afterColon = qname.components(separatedBy: "::").last ?? qname
+        return afterColon.components(separatedBy: "\\").last ?? afterColon
+    }
+
+    var body: some View {
+        SnapshotAwareScroll {
+            VStack(alignment: .leading, spacing: Spacing.sm) {
+                SectionLabel("Blast radius · working diff", systemImage: "shield.lefthalf.filled")
+                Text("You changed \(diff.summary.changed) symbol\(diff.summary.changed == 1 ? "" : "s"); \(diff.summary.covered) covered by tests; \(diff.summary.uncovered) not.")
+                    .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if sorted.isEmpty {
+                    Text("No changed symbols in the working diff.")
+                        .font(Typography.callout).foregroundStyle(ThemeColor.textTertiary)
+                        .padding(.top, Spacing.sm)
+                } else {
+                    Card(padding: 0) {
+                        VStack(spacing: 0) {
+                            ForEach(Array(sorted.enumerated()), id: \.element.id) { idx, s in
+                                if idx > 0 { Divider() }
+                                row(s)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(Spacing.xl)
+            .frame(maxWidth: 900, alignment: .leading)
+        }
+        .background(ThemeColor.background)
+    }
+
+    private func row(_ s: BlastChangedSymbol) -> some View {
+        Button {
+            onFocusRoot?(s.qname)
+        } label: {
+            HStack(spacing: Spacing.sm) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(local(s.qname)).font(Typography.code)
+                        .foregroundStyle(ThemeColor.textPrimary)
+                        .lineLimit(1).truncationMode(.middle)
+                    Text(s.file).font(Typography.caption2).foregroundStyle(ThemeColor.textTertiary)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                Spacer(minLength: Spacing.sm)
+                Text("\(s.inbound) caller\(s.inbound == 1 ? "" : "s")")
+                    .font(Typography.caption2).monospacedDigit().foregroundStyle(ThemeColor.textTertiary)
+                StatusPill(s.covered ? "covered" : "uncovered", tone: s.covered ? .success : .danger, showsDot: true)
+                Image(systemName: "scope").font(.system(size: 10)).foregroundStyle(ThemeColor.textTertiary)
+            }
+            .padding(.horizontal, Spacing.md).padding(.vertical, Spacing.xs)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isSnapshot)
+        .help("Focus \(s.qname)")
+    }
+}
+
 struct GraphCanvas: View {
     let positions: [Position]
     let edges: [SubgraphEdge]
