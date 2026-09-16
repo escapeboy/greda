@@ -2,7 +2,7 @@
 //! (mcp-surface.md). `greda_search` results embed a `resource_uri` so an agent
 //! reads N resources directly instead of making N `get_code_snippet` calls.
 
-use rmcp::model::{Resource, ResourceContents};
+use rmcp::model::{Resource, ResourceContents, ResourceTemplate};
 
 /// URI scheme prefix for all Greda resources.
 pub const SCHEME: &str = "greda://project/";
@@ -36,6 +36,21 @@ pub fn project_resources(project: &str) -> Vec<Resource> {
             .with_description(
                 "Index freshness, node/edge counts, provenance histogram, encoder backend.",
             )
+            .with_mime_type("application/json"),
+    ]
+}
+
+/// The templated resource families, served by both the legacy handler and the
+/// stateless 2026-07-28 dispatcher — one definition, so the two cannot drift.
+pub fn all_templates() -> Vec<ResourceTemplate> {
+    vec![
+        ResourceTemplate::new("greda://project/{name}/symbol/{qname}", "symbol card")
+            .with_title("Symbol card")
+            .with_description("Signature, resolved types, body, callers, callees for one symbol.")
+            .with_mime_type("application/json"),
+        ResourceTemplate::new("greda://project/{name}/route/{method}/{path}", "route chain")
+            .with_title("Route chain")
+            .with_description("Route → handler → call chain, pre-rendered.")
             .with_mime_type("application/json"),
     ]
 }

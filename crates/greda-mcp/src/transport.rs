@@ -8,16 +8,19 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
+use axum::body::Body;
 use axum::extract::{Request, State};
-use axum::http::{StatusCode, header::AUTHORIZATION};
+use axum::http::{Method, StatusCode, header::AUTHORIZATION};
 use axum::middleware::{Next, from_fn_with_state};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use rmcp::ServiceExt;
-use rmcp::transport::stdio;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
+use serde_json::Value;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 use crate::keystore::TokenStore;
+use crate::protocol;
 use crate::server::GredaServer;
 
 /// The single loopback address the HTTP daemon binds. Not configurable by
@@ -41,10 +44,40 @@ pub enum TransportError {
     Keystore(#[from] crate::keystore::KeystoreError),
 }
 
-/// Serve the MCP protocol over stdio until the peer disconnects.
+/// Serve the MCP protocol over stdio until the peer disconnects, in whichever
+/// format the client speaks.
+///
+/// The first message decides the route, because it is exactly the message the
+/// two formats disagree about: a 2025-11-25 client opens with `initialize`,
+/// while a 2026-07-28 client has no handshake to open with (SEP-2575) and
+/// instead carries its version in `params._meta` — or asks `server/discover`.
+/// Legacy clients are handed to `rmcp` with the peeked line replayed, so that
+/// path (elicitation, progress, notifications) is bit-for-bit what it was.
 pub async fn serve_stdio() -> Result<(), TransportError> {
+    let mut reader = BufReader::new(tokio::io::stdin());
+    let mut first = String::new();
+    // Skip blank keep-alive lines to reach the first real message.
+    loop {
+        first.clear();
+        if reader.read_line(&mut first).await? == 0 {
+            return Ok(());
+        }
+        if !first.trim().is_empty() {
+            break;
+        }
+    }
+
+    let parsed = serde_json::from_str::<Value>(first.trim()).ok();
+    if parsed.as_ref().is_some_and(protocol::is_stateless_request) {
+        return serve_stdio_stateless(first, reader).await;
+    }
+
+    // Replay the peeked line ahead of the rest of stdin. `BufReader` may have
+    // read past the newline, so the *reader* is chained — not raw stdin — or
+    // the buffered remainder would be dropped.
+    let replay = std::io::Cursor::new(first.into_bytes());
     let running = GredaServer::default()
-        .serve(stdio())
+        .serve((replay.chain(reader), tokio::io::stdout()))
         .await
         .map_err(|e| TransportError::Serve(e.to_string()))?;
     running
@@ -52,6 +85,40 @@ pub async fn serve_stdio() -> Result<(), TransportError> {
         .await
         .map_err(|e| TransportError::Serve(e.to_string()))?;
     Ok(())
+}
+
+/// The stateless (2026-07-28) stdio loop: one self-contained request in, one
+/// response out, no session state carried between them (SEP-2567).
+async fn serve_stdio_stateless<R>(first: String, mut reader: R) -> Result<(), TransportError>
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+{
+    let server = GredaServer::default();
+    let mut stdout = tokio::io::stdout();
+    let mut line = first;
+    loop {
+        if !line.trim().is_empty() {
+            let response = match serde_json::from_str::<Value>(line.trim()) {
+                Ok(msg) => protocol::dispatch(&server, &msg),
+                Err(e) => Some(protocol::error_response(
+                    Value::Null,
+                    protocol::INVALID_REQUEST,
+                    format!("parse error: {e}"),
+                    None,
+                )),
+            };
+            // `None` is a notification — acknowledged by staying silent.
+            if let Some(response) = response {
+                stdout.write_all(response.to_string().as_bytes()).await?;
+                stdout.write_all(b"\n").await?;
+                stdout.flush().await?;
+            }
+        }
+        line.clear();
+        if reader.read_line(&mut line).await? == 0 {
+            return Ok(());
+        }
+    }
 }
 
 /// Serve the MCP protocol over Streamable HTTP on `127.0.0.1:7749/mcp`, guarded
@@ -78,9 +145,84 @@ pub fn http_router(token: Arc<String>) -> axum::Router {
     );
     // The rmcp service is a `tower::Service<Request<Body>>` whose boxed response
     // body is `IntoResponse`; axum mounts it directly.
+    //
+    // Layer order is outermost-last, so an unauthenticated request is refused
+    // before the dual-format dispatcher ever parses its body.
     axum::Router::new()
         .route_service(HTTP_PATH, service)
+        .layer(from_fn_with_state(
+            Arc::new(GredaServer::default()),
+            dual_format,
+        ))
         .layer(from_fn_with_state(token, bearer_auth))
+}
+
+/// The largest request body the dispatcher will buffer. A `greda_query` pattern
+/// is the biggest legitimate payload and is orders of magnitude under this.
+const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
+
+/// Serve a JSON-RPC value at a given HTTP status.
+fn json_response(status: StatusCode, body: Value) -> Response {
+    (
+        status,
+        [(axum::http::header::CONTENT_TYPE, "application/json")],
+        body.to_string(),
+    )
+        .into_response()
+}
+
+/// Route each POST by the format of its body, and enforce SEP-2243 on the
+/// stateless ones.
+///
+/// A 2026-07-28 request is answered here, statelessly — no `Mcp-Session-Id` is
+/// read or issued (SEP-2567). Anything else (a legacy `initialize` handshake,
+/// an SSE `GET`, a session `DELETE`) falls through to `rmcp` untouched, which is
+/// what keeps 2025-11-25 clients working.
+async fn dual_format(
+    State(server): State<Arc<GredaServer>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    if req.method() != Method::POST {
+        return next.run(req).await;
+    }
+    let (parts, body) = req.into_parts();
+    let bytes = match axum::body::to_bytes(body, MAX_BODY_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return json_response(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                protocol::error_response(
+                    Value::Null,
+                    protocol::INVALID_REQUEST,
+                    "request body too large",
+                    None,
+                ),
+            );
+        }
+    };
+
+    // Anything we cannot read as a stateless request is rmcp's to answer,
+    // including malformed JSON — it already emits the right JSON-RPC error.
+    let Ok(msg) = serde_json::from_slice::<Value>(&bytes) else {
+        return next.run(Request::from_parts(parts, Body::from(bytes))).await;
+    };
+    if !protocol::is_stateless_request(&msg) {
+        return next.run(Request::from_parts(parts, Body::from(bytes))).await;
+    }
+
+    let id = msg.get("id").cloned().unwrap_or(Value::Null);
+    // SEP-2243: a load balancer may route on the header while the server acts on
+    // the body. Letting the two disagree is the vulnerability, so a mismatch is
+    // a 400 rather than a best-effort answer.
+    if let Err(rejection) = protocol::validate_headers(&parts.headers, &msg) {
+        return json_response(StatusCode::BAD_REQUEST, rejection.into_response(id));
+    }
+    match protocol::dispatch(&server, &msg) {
+        Some(response) => json_response(StatusCode::OK, response),
+        // A notification carries no response body.
+        None => StatusCode::ACCEPTED.into_response(),
+    }
 }
 
 /// Bearer-token middleware. Rejects any request whose `Authorization` header is

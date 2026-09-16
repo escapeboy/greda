@@ -13,7 +13,7 @@ use rmcp::model::{
     CallToolRequestParams, CallToolResult, GetPromptRequestParams, GetPromptResult, Implementation,
     ListPromptsResult, ListResourceTemplatesResult, ListResourcesResult, ListToolsResult,
     PaginatedRequestParams, ProgressNotificationParam, ProtocolVersion, ReadResourceRequestParams,
-    ReadResourceResult, ResourceTemplate, ServerCapabilities, ServerInfo,
+    ReadResourceResult, ServerCapabilities, ServerInfo,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData as McpError, RoleServer};
@@ -164,12 +164,46 @@ fn parse_args<T: for<'de> Deserialize<'de>>(
         .map_err(|e| McpError::invalid_params(format!("invalid arguments: {e}"), None))
 }
 
+/// Deserialize `greda_query`'s arguments as a whole [`Pattern`](greda_core::query::Pattern),
+/// which — unlike the other tools — *is* the argument object.
+fn parse_query(
+    args: Option<serde_json::Map<String, Value>>,
+) -> Result<greda_core::query::Pattern, McpError> {
+    let map = args.unwrap_or_default();
+    serde_json::from_value(Value::Object(map))
+        .map_err(|e| McpError::invalid_params(format!("invalid query pattern: {e}"), None))
+}
+
 impl GredaServer {
     async fn handle_projects(
         &self,
         args: ProjectsArgs,
         ctx: &RequestContext<RoleServer>,
     ) -> Result<CallToolResult, McpError> {
+        // Emit progress plumbing if the client attached a token. This is the one
+        // step that needs a live session, so it stays on the handshake route —
+        // a stateless 2026-07-28 request has no peer to notify (SEP-2567). The
+        // real streaming index pipeline is lane A; here we acknowledge the job
+        // and report pending rather than blocking.
+        if matches!(args.action, ProjectsAction::Index)
+            && let Some(path) = args.path.as_deref()
+            && let Some(token) = ctx.meta.get_progress_token()
+        {
+            let _ = ctx
+                .peer
+                .notify_progress(
+                    ProgressNotificationParam::new(token, 0.0)
+                        .with_total(1.0)
+                        .with_message(format!("queued index of {path}")),
+                )
+                .await;
+        }
+        self.projects(args)
+    }
+
+    /// `greda_projects` without a session: the whole action set except the
+    /// progress notification, which [`Self::handle_projects`] layers on top.
+    fn projects(&self, args: ProjectsArgs) -> Result<CallToolResult, McpError> {
         match args.action {
             ProjectsAction::List => {
                 let mut names = Vec::new();
@@ -211,19 +245,6 @@ impl GredaServer {
                         None,
                     ));
                 };
-                // Emit progress plumbing if the client attached a token. The
-                // real streaming index pipeline is lane A; here we acknowledge
-                // the job and report pending rather than blocking.
-                if let Some(token) = ctx.meta.get_progress_token() {
-                    let _ = ctx
-                        .peer
-                        .notify_progress(
-                            ProgressNotificationParam::new(token, 0.0)
-                                .with_total(1.0)
-                                .with_message(format!("queued index of {path}")),
-                        )
-                        .await;
-                }
                 Ok(pending(
                     &format!("index of `{path}` accepted; streaming pipeline pending"),
                     "A (parse)",
@@ -282,6 +303,12 @@ impl GredaServer {
                 return Ok(self.symbol_card(&args.project, &choice.qname));
             }
         }
+        self.read_symbol(args)
+    }
+
+    /// `greda_read` without a session. Elicitation needs a live peer to ask, so
+    /// a stateless request (SEP-2567) resolves the symbol as given.
+    fn read_symbol(&self, args: ReadArgs) -> Result<CallToolResult, McpError> {
         Ok(self.symbol_card(&args.project, &args.symbol))
     }
 
@@ -458,6 +485,95 @@ impl GredaServer {
         ))
     }
 
+    /// Dispatch a tool call with no session attached — the path a stateless
+    /// 2026-07-28 request takes (SEP-2567). Every tool that needs only its
+    /// arguments is served identically to the handshake route; the two that use
+    /// the session (`greda_projects` progress, `greda_read` elicitation) degrade
+    /// to their session-free core rather than failing.
+    pub fn call_tool_stateless(
+        &self,
+        name: &str,
+        args: Option<serde_json::Map<String, Value>>,
+    ) -> Result<CallToolResult, McpError> {
+        match name {
+            tools::PROJECTS => self.projects(parse_args(args)?),
+            tools::SEARCH => self.handle_search(parse_args(args)?),
+            tools::TRACE => self.handle_trace(parse_args(args)?),
+            tools::READ => self.read_symbol(parse_args(args)?),
+            tools::ARCHITECTURE => self.handle_architecture(parse_args(args)?),
+            tools::QUERY => self.handle_query(parse_query(args)?),
+            other => Err(McpError::invalid_params(
+                format!("unknown tool `{other}`"),
+                None,
+            )),
+        }
+    }
+
+    /// Read a `greda://` resource with no session attached.
+    pub fn read_resource_stateless(&self, uri: &str) -> Result<ReadResourceResult, McpError> {
+        self.resource_body(uri)
+    }
+
+    /// Every indexed project's concrete resources.
+    pub fn all_resources(&self) -> Vec<rmcp::model::Resource> {
+        let mut all = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(self.projects_dir()) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if self.project_db(&name).exists() {
+                    all.extend(resources::project_resources(&name));
+                }
+            }
+        }
+        all
+    }
+
+    /// This server's [`ServerInfo`], for the `server/discover` reply (SEP-2575)
+    /// — the same values `initialize` used to return.
+    pub fn get_info_public(&self) -> ServerInfo {
+        <Self as ServerHandler>::get_info(self)
+    }
+
+    /// The server identity reported in a result's `_meta` (SEP-2575).
+    pub fn implementation_json(&self) -> Value {
+        serde_json::to_value(self.get_info_public().server_info).unwrap_or_else(|_| json!({}))
+    }
+
+    /// Render one `greda://` resource. Shared by both protocol formats.
+    fn resource_body(&self, uri: &str) -> Result<ReadResourceResult, McpError> {
+        let parsed = resources::parse_uri(uri).ok_or_else(|| {
+            McpError::resource_not_found(format!("not a greda resource: {uri}"), None)
+        })?;
+        let project = parsed.project().to_string();
+        let db = self.project_db(&project);
+
+        let body = match &parsed {
+            resources::ResourceUri::Health { .. } => {
+                if db.exists() {
+                    let store = Store::open(&db)
+                        .map_err(|e| McpError::internal_error(format!("open store: {e}"), None))?;
+                    store_health(&store, &project)
+                        .map_err(|e| McpError::internal_error(format!("read store: {e}"), None))?
+                } else {
+                    json!({ "project": project, "status": "not_indexed" })
+                }
+            }
+            resources::ResourceUri::Architecture { .. } => {
+                json!({ "project": project, "status": "pending", "lane": "A/B (parse/query)" })
+            }
+            resources::ResourceUri::Symbol { qname, .. } => {
+                json!({ "project": project, "symbol": qname, "status": "pending", "lane": "B/D" })
+            }
+            resources::ResourceUri::Route { method, path, .. } => {
+                json!({ "project": project, "method": method, "path": path,
+                        "status": "pending", "lane": "A/B" })
+            }
+        };
+        Ok(ReadResourceResult::new(vec![resources::json_contents(
+            uri, body,
+        )]))
+    }
+
     /// Read a symbol's exact source span — the token-efficient "read just this
     /// symbol" primitive. Falls back to a not-found note when the qname is unknown.
     fn symbol_card(&self, project: &str, symbol: &str) -> CallToolResult {
@@ -622,24 +738,12 @@ impl ServerHandler for GredaServer {
     ) -> Result<CallToolResult, McpError> {
         let name = request.name.as_ref();
         let args = request.arguments;
+        // The two session-aware tools take the peer; the rest are identical on
+        // both protocol formats and share one implementation.
         match name {
             tools::PROJECTS => self.handle_projects(parse_args(args)?, &ctx).await,
-            tools::SEARCH => self.handle_search(parse_args(args)?),
-            tools::TRACE => self.handle_trace(parse_args(args)?),
             tools::READ => self.handle_read(parse_args(args)?, &ctx).await,
-            tools::ARCHITECTURE => self.handle_architecture(parse_args(args)?),
-            tools::QUERY => {
-                let map = args.unwrap_or_default();
-                let pattern: greda_core::query::Pattern =
-                    serde_json::from_value(Value::Object(map)).map_err(|e| {
-                        McpError::invalid_params(format!("invalid query pattern: {e}"), None)
-                    })?;
-                self.handle_query(pattern)
-            }
-            other => Err(McpError::invalid_params(
-                format!("unknown tool `{other}`"),
-                None,
-            )),
+            other => self.call_tool_stateless(other, args),
         }
     }
 
@@ -678,16 +782,7 @@ impl ServerHandler for GredaServer {
         _ctx: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, McpError> {
         // List the concrete resources of every indexed project.
-        let mut all = Vec::new();
-        if let Ok(entries) = std::fs::read_dir(self.projects_dir()) {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if self.project_db(&name).exists() {
-                    all.extend(resources::project_resources(&name));
-                }
-            }
-        }
-        Ok(ListResourcesResult::with_all_items(all))
+        Ok(ListResourcesResult::with_all_items(self.all_resources()))
     }
 
     async fn list_resource_templates(
@@ -695,22 +790,9 @@ impl ServerHandler for GredaServer {
         _request: Option<PaginatedRequestParams>,
         _ctx: RequestContext<RoleServer>,
     ) -> Result<ListResourceTemplatesResult, McpError> {
-        let templates = vec![
-            ResourceTemplate::new("greda://project/{name}/symbol/{qname}", "symbol card")
-                .with_title("Symbol card")
-                .with_description(
-                    "Signature, resolved types, body, callers, callees for one symbol.",
-                )
-                .with_mime_type("application/json"),
-            ResourceTemplate::new(
-                "greda://project/{name}/route/{method}/{path}",
-                "route chain",
-            )
-            .with_title("Route chain")
-            .with_description("Route → handler → call chain, pre-rendered.")
-            .with_mime_type("application/json"),
-        ];
-        Ok(ListResourceTemplatesResult::with_all_items(templates))
+        Ok(ListResourceTemplatesResult::with_all_items(
+            resources::all_templates(),
+        ))
     }
 
     async fn read_resource(
@@ -718,38 +800,7 @@ impl ServerHandler for GredaServer {
         request: ReadResourceRequestParams,
         _ctx: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResult, McpError> {
-        let uri = request.uri.as_str();
-        let parsed = resources::parse_uri(uri).ok_or_else(|| {
-            McpError::resource_not_found(format!("not a greda resource: {uri}"), None)
-        })?;
-        let project = parsed.project().to_string();
-        let db = self.project_db(&project);
-
-        let body = match &parsed {
-            resources::ResourceUri::Health { .. } => {
-                if db.exists() {
-                    let store = Store::open(&db)
-                        .map_err(|e| McpError::internal_error(format!("open store: {e}"), None))?;
-                    store_health(&store, &project)
-                        .map_err(|e| McpError::internal_error(format!("read store: {e}"), None))?
-                } else {
-                    json!({ "project": project, "status": "not_indexed" })
-                }
-            }
-            resources::ResourceUri::Architecture { .. } => {
-                json!({ "project": project, "status": "pending", "lane": "A/B (parse/query)" })
-            }
-            resources::ResourceUri::Symbol { qname, .. } => {
-                json!({ "project": project, "symbol": qname, "status": "pending", "lane": "B/D" })
-            }
-            resources::ResourceUri::Route { method, path, .. } => {
-                json!({ "project": project, "method": method, "path": path,
-                        "status": "pending", "lane": "A/B" })
-            }
-        };
-        Ok(ReadResourceResult::new(vec![resources::json_contents(
-            uri, body,
-        )]))
+        self.resource_body(request.uri.as_str())
     }
 }
 

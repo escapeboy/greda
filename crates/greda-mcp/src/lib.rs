@@ -10,6 +10,7 @@
 pub mod inputs;
 pub mod keystore;
 pub mod prompts;
+pub mod protocol;
 pub mod query_schema;
 pub mod resources;
 pub mod server;
