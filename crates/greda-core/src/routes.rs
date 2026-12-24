@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use rusqlite::Connection;
 use serde::Serialize;
@@ -64,11 +64,10 @@ const API_RESOURCE_ACTIONS: &[&str] = &["index", "store", "show", "update", "des
 pub fn extract(repo: &Path) -> Result<Vec<RouteEntry>> {
     let routes_dir = repo.join("routes");
     let mut out = Vec::new();
-    if !routes_dir.is_dir() {
+    if !fs::symlink_metadata(&routes_dir).is_ok_and(|m| m.is_dir()) {
         return Ok(out);
     }
-    let mut files = Vec::new();
-    collect_php_files(&routes_dir, &mut files);
+    let mut files = crate::index::php_files(&routes_dir, &[]);
     files.sort();
     for file in files {
         let rel = crate::index::rel_path(repo, &file);
@@ -78,20 +77,6 @@ pub fn extract(repo: &Path) -> Result<Vec<RouteEntry>> {
         out.extend(extract_from_source(&src, &rel));
     }
     Ok(out)
-}
-
-fn collect_php_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            collect_php_files(&path, out);
-        } else if path.extension().is_some_and(|e| e == "php") {
-            out.push(path);
-        }
-    }
 }
 
 /// Scan one file's source for `Route::...(` calls, using balanced-paren
@@ -466,6 +451,25 @@ fn has_test_for(conn: &Connection, handler: &str) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_out_of_the_repository_are_not_followed() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let (outside, repo) = (tmp.path().join("outside"), tmp.path().join("repo"));
+        fs::create_dir_all(&outside).unwrap();
+        fs::create_dir_all(repo.join("routes")).unwrap();
+        fs::write(outside.join("secret.php"), "<?php Route::get('/x', 'A@b');").unwrap();
+        symlink(&outside, repo.join("routes/dir")).unwrap();
+        symlink(outside.join("secret.php"), repo.join("routes/file.php")).unwrap();
+        assert!(extract(&repo).unwrap().is_empty());
+
+        let linked = tmp.path().join("linked");
+        fs::create_dir_all(&linked).unwrap();
+        symlink(&outside, linked.join("routes")).unwrap();
+        assert!(extract(&linked).unwrap().is_empty());
+    }
 
     #[test]
     fn extracts_simple_get() {

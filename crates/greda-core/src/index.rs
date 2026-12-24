@@ -543,6 +543,29 @@ fn map_file(path: &Path) -> Option<Mmap> {
     unsafe { Mmap::map(&file).ok() }
 }
 
+/// PHP files under `root`, except in directories named in `skip`. Symlinks are not
+/// followed: a cloned repository could point them anywhere on the machine.
+pub fn php_files(root: &Path, skip: &[&str]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let path = entry.path();
+            if kind.is_dir() {
+                if !skip.iter().any(|s| entry.file_name() == *s) {
+                    stack.push(path);
+                }
+            } else if kind.is_file() && path.extension().is_some_and(|e| e == "php") {
+                out.push(path);
+            }
+        }
+    }
+    out
+}
+
 /// Recursively collect files under `root`, skipping VCS/build/vendor dirs and
 /// dotfiles. Errors on individual entries are skipped, not propagated.
 fn discover(root: &Path) -> Vec<PathBuf> {

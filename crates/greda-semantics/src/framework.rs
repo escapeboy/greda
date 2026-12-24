@@ -104,28 +104,7 @@ const SKIP: &[&str] = &[".git", "node_modules", "vendor", "target", ".greda"];
 
 /// PHP files under `root`, skipping vendored / VCS / build directories.
 pub fn walk_php(root: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                let skip = p
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| SKIP.contains(&n));
-                if !skip {
-                    stack.push(p);
-                }
-            } else if p.extension().and_then(|x| x.to_str()) == Some("php") {
-                out.push(p);
-            }
-        }
-    }
-    out
+    greda_core::index::php_files(root, SKIP)
 }
 
 #[cfg(test)]

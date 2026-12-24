@@ -99,7 +99,7 @@ impl LaravelMaps {
         let mut aliases: HashMap<String, String> = HashMap::new(); // 'Log' → facade FQN
         let mut models: HashSet<String> = HashSet::new();
 
-        for path in walk_php(root) {
+        for path in greda_core::index::php_files(root, &[".git", "node_modules", "storage"]) {
             let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
             let path_str = path.to_string_lossy();
             let is_provider = name.ends_with("ServiceProvider.php");
@@ -469,30 +469,6 @@ fn extends_model(src: &str) -> bool {
     src.contains("extends Model")
         || src.contains("extends Authenticatable")
         || src.contains("extends Pivot")
-}
-
-/// Walk `.php` files under `root` (skips `.git`, `node_modules`).
-fn walk_php(root: &Path) -> Vec<std::path::PathBuf> {
-    let mut out = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for e in entries.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                let n = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                if n == ".git" || n == "node_modules" || n == "storage" {
-                    continue;
-                }
-                stack.push(p);
-            } else if p.extension().and_then(|s| s.to_str()) == Some("php") {
-                out.push(p);
-            }
-        }
-    }
-    out
 }
 
 #[cfg(test)]
