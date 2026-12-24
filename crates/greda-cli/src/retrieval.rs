@@ -107,6 +107,12 @@ pub fn run_trace(db: &Path, repo: Option<&str>, symbol: &str, mode: &str) -> Res
             if found.elsewhere_total > found.elsewhere.len() {
                 eprintln!("{} such classes in all", found.elsewhere_total);
             }
+            for t in &found.templates {
+                eprintln!(
+                    "in a template, by name: {}:{}  {}",
+                    t.file, t.line.line, t.line.code
+                );
+            }
             let certain = found.callers.iter().map(|u| (u, true));
             let hits: Vec<_> = certain
                 .chain(found.possible.iter().map(|u| (u, false)))
