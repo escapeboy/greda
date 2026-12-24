@@ -81,18 +81,15 @@ impl<'a> Sources<'a> {
         }
     }
 
-    /// Empty if the file is gone, unreadable, or outside the repository.
+    /// Empty if the file is gone, unreadable, outside the repository, or withheld.
     fn lines(&mut self, file: &str) -> &[String] {
         let root = self.root;
         self.files.entry(file.to_string()).or_insert_with(|| {
             file_in_repo(root, file)
                 .and_then(|p| std::fs::read(p).ok())
-                .map(|b| {
-                    String::from_utf8_lossy(&b)
-                        .lines()
-                        .map(str::to_string)
-                        .collect()
-                })
+                .map(|b| String::from_utf8_lossy(&b).into_owned())
+                .filter(|text| !greda_core::iac::is_withheld(text, file))
+                .map(|text| text.lines().map(str::to_string).collect())
                 .unwrap_or_default()
         })
     }
@@ -755,4 +752,19 @@ pub fn route_chain(store: &Store, project: &Project, method: &str, path: &str) -
         out["call_chain_truncated"] = json!(walk.truncated);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_secret_added_after_indexing_is_not_shown() {
+        let repo = tempfile::tempdir().unwrap();
+        let file = repo.path().join("web.yaml");
+        std::fs::write(&file, "kind: Service\n").unwrap();
+        assert_eq!(Sources::new(repo.path()).lines("web.yaml").len(), 1);
+        std::fs::write(&file, "kind: Service\n---\nkind: Secret\n").unwrap();
+        assert!(Sources::new(repo.path()).lines("web.yaml").is_empty());
+    }
 }

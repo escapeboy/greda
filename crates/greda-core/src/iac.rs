@@ -36,6 +36,16 @@ fn is_yaml(path: &str) -> bool {
     path.ends_with(".yaml") || path.ends_with(".yml")
 }
 
+/// Whether the text of this file must not be shown. Readers of the file check it
+/// too: a secret can be added after the file was indexed.
+pub fn is_withheld(src: &str, file: &str) -> bool {
+    // Deliberately loose, to cover nested, quoted and flow-style spellings too.
+    is_yaml(file)
+        && src
+            .lines()
+            .any(|l| (l.contains("kind") && l.contains("Secret")) || l.contains("secretGenerator"))
+}
+
 /// The nodes and edges of one file. Empty for YAML that is not a manifest.
 pub fn extract(src: &str, file: &str) -> Vec<GraphOp> {
     if src.len() > MAX_BYTES {
@@ -150,10 +160,7 @@ fn dockerfile(src: &str, file: &str) -> Vec<GraphOp> {
 /// manifests and Kustomizations it lists.
 fn manifests(src: &str, file: &str) -> Vec<GraphOp> {
     let lines: Vec<&str> = src.lines().collect();
-    // Deliberately loose, to cover nested, quoted and flow-style spellings too.
-    let is_secret =
-        |l: &&str| (l.contains("kind") && l.contains("Secret")) || l.contains("secretGenerator");
-    if lines.iter().any(is_secret) {
+    if is_withheld(src, file) {
         return Vec::new();
     }
     let mut objects = Vec::new();

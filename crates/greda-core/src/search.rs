@@ -130,6 +130,7 @@ fn summary_of(repo_root: &Path, file: &str, start: u32, end: u32) -> String {
     const MAX_BYTES: usize = 2048;
     let Some(text) = crate::registry::file_in_repo(repo_root, file)
         .and_then(|path| std::fs::read_to_string(path).ok())
+        .filter(|text| !crate::iac::is_withheld(text, file))
     else {
         return String::new();
     };
