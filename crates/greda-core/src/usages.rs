@@ -216,6 +216,24 @@ struct Parsed {
     imports: Vec<Import>,
     /// See [`code_lines`]. Without the imports.
     code: Vec<String>,
+    /// Names it puts something else in place of: `charge` for `patch("shop.charge")`.
+    replaced: Vec<String>,
+    /// Modules it puts something else in place of: `vi.mock("./api")`.
+    mocked: Vec<Import>,
+}
+
+impl Parsed {
+    /// From how many places the file imports something as `name`.
+    fn sources(&self, name: &str) -> usize {
+        let bound = self
+            .imports
+            .iter()
+            .filter(|i| i.bound.as_deref() == Some(name));
+        let mut from: Vec<&str> = bound.map(|i| i.module.as_str()).collect();
+        from.sort();
+        from.dedup();
+        from.len()
+    }
 }
 
 /// The ways a name is used in a line.
@@ -238,7 +256,7 @@ impl Uses {
                 r"(?:^|[^\w$.]){name}(?:\s*[^\w\s(.]|\s+[\w(]|\s*$)"
             )),
             at_the_top: regex(format!(
-                r"^(?:(?:export\s+)?(?:const|let|var)\s+)?{name}\s*(?::|=[^=])"
+                r"^(?:(?:export\s+)?(?:const|let|var)\s+)?(?:[\w\s,(*]+,\s*)?\(?{name}(?:\s*:|[\s\w,)*]*=[^=])|^\s*global\s(?:.*\W)?{name}\b"
             )),
         }
     }
@@ -262,6 +280,15 @@ impl<'a> Files<'a> {
         let parsed = Rc::new(Parsed {
             imports: imports(file, &text),
             code: code_lines(&without_imports(&text)).collect(),
+            replaced: REPLACED
+                .captures_iter(&text)
+                .filter_map(|c| c.iter().skip(1).flatten().next())
+                .map(|name| local_part(name.as_str()).to_string())
+                .collect(),
+            mocked: JS_MOCK
+                .captures_iter(&text)
+                .map(|c| js_import(file, &c[1], ""))
+                .collect(),
         });
         self.parsed.insert(file.to_string(), parsed.clone());
         parsed
@@ -297,6 +324,10 @@ impl<'a> Files<'a> {
         let name = target.qname.as_str();
         let parsed = self.parsed(file);
         let imports = &parsed.imports;
+        let mut mocked = parsed.mocked.iter();
+        if mocked.any(|m| m.found_from(file, &target.file).is_some()) {
+            return false;
+        }
         let mut fits: Vec<(&Definition, bool, Vec<&Import>)> = Vec::new();
         for d in all.iter().filter(|d| d.qname == name && !d.method) {
             let package = d.file.ends_with(".go") && dir_of(file) == dir_of(&d.file);
@@ -366,7 +397,7 @@ impl<'a> Files<'a> {
         receivers.retain(|r| parsed.imports.iter().any(|i| i.bound.as_ref() == Some(r)));
         let body = match caller == file {
             true => String::new(),
-            false => self.span(conn, caller, file)?.1.join("\n"),
+            false => self.outermost(conn, caller, file)?.join("\n"),
         };
         let mut own = |used: &str| {
             let used = used.split('.').next().unwrap_or(used);
@@ -375,11 +406,32 @@ impl<'a> Files<'a> {
             (caller == file && parsed.code.iter().any(|l| other(l)))
                 || (body.contains(used) && code_lines(&body).any(|l| other(&l)))
                 || parsed.code.iter().any(|l| uses.at_the_top.is_match(l))
+                || parsed.replaced.iter().any(|n| n == used)
+                || parsed.sources(used) > 1
         };
+        if parsed.replaced.iter().any(|n| n == name) {
+            return Ok(Written::default());
+        }
         Ok(Written {
             plain: plain && !own(name),
             receivers: receivers.into_iter().filter(|r| !own(r)).collect(),
         })
+    }
+
+    /// The lines of the function around `caller`, or of itself: `caller` can use its parameters.
+    fn outermost(&mut self, conn: &Connection, caller: &str, file: &str) -> Result<&[String]> {
+        let around: Option<String> = conn
+            .prepare_cached(
+                "SELECT o.qname FROM nodes n JOIN nodes o ON o.file = n.file
+                    AND o.start_line <= n.start_line AND o.end_line >= n.end_line
+                  WHERE n.qname = ?1 AND n.file = ?2 AND o.label IN ('Function', 'Method')
+                  ORDER BY o.start_line, o.end_line DESC LIMIT 1",
+            )?
+            .query_row([caller, file], |r| r.get(0))
+            .optional()?;
+        Ok(self
+            .span(conn, around.as_deref().unwrap_or(caller), file)?
+            .1)
     }
 
     /// What stands before `.name(` in `caller`: `api` for `api.save()`.
@@ -608,26 +660,91 @@ static JS_CALL: LazyLock<Regex> = LazyLock::new(|| {
         .unwrap()
 });
 
+static REPLACED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"\b(?:patch|setattr|spyOn)(?:\.object)?\(\s*(?:[\w.]+\s*,\s*)?['"]([\w.]+)['"]|\.(\w+)\s*=\s*(?:\w+\.)?\w*Mock\("#,
+    )
+    .unwrap()
+});
+static JS_MOCK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\b(?:vi|jest)\.(?:mock|doMock|unstable_mockModule)\(\s*(?:import\(\s*)?['"]([^'"]+)['"]"#)
+        .unwrap()
+});
+
+/// The part after the last dot.
+fn local_part(name: &str) -> &str {
+    name.rsplit('.').next().unwrap_or(name)
+}
+
+/// `a as b, c` is `a` under the name `b`, and `c`.
+fn listed(list: &str) -> Vec<(String, String)> {
+    list.split([',', '(', ')', '\n', '{', '}'])
+        .map(|n| n.trim().trim_start_matches("type "))
+        .filter(|n| !n.starts_with('#'))
+        .filter_map(|n| {
+            let mut words = n.split([' ', '\t', ':']).filter(|w| !w.is_empty());
+            let name = words.next().filter(|n| *n != "\\")?;
+            let alias = words.find(|w| *w != "as").unwrap_or(name);
+            Some((name.to_string(), alias.to_string()))
+        })
+        .collect()
+}
+
+fn unchanged(names: Vec<(String, String)>) -> Vec<String> {
+    let same = names.into_iter().filter(|(name, alias)| name == alias);
+    same.map(|(name, _)| name).collect()
+}
+
+/// `taken` from the module `path` in a JavaScript or TypeScript `file`.
+fn js_import(file: &str, path: &str, taken: &str) -> Import {
+    let dir = dir_of(file);
+    let from = match path {
+        _ if path.starts_with('.') => Root::Repository,
+        _ if path.starts_with("@/") || path.starts_with("~/") => Root::Inside,
+        _ => Root::Unknown,
+    };
+    let mut parts: Vec<&str> = match from {
+        Root::Repository => dir.split('/').filter(|d| !d.is_empty()).collect(),
+        _ => Vec::new(),
+    };
+    for part in path
+        .trim_start_matches("@/")
+        .trim_start_matches("~/")
+        .split('/')
+    {
+        match part {
+            "" | "." => {}
+            ".." => drop(parts.pop()),
+            _ => parts.push(part),
+        }
+    }
+    let mut module = parts.join("/");
+    for end in [".js", ".jsx", ".ts", ".tsx", ".mjs", ".vue", "/index"] {
+        if let Some(short) = module.strip_suffix(end) {
+            module = short.to_string();
+        }
+    }
+    // `api, { save }`, `* as api`, `{ save as s }`
+    let (whole, names) = match taken.split_once('{') {
+        Some((whole, names)) => (whole, names),
+        None => (taken, ""),
+    };
+    let whole = whole
+        .trim()
+        .trim_start_matches("type ")
+        .trim_end_matches(',');
+    let whole = whole.trim_start_matches("* as ").trim();
+    Import {
+        module,
+        from,
+        bound: (!whole.is_empty()).then(|| whole.to_string()),
+        names: unchanged(listed(names)),
+    }
+}
+
 /// The modules `text`, the content of `file`, imports. Python, Go, JavaScript and TypeScript.
 fn imports(file: &str, text: &str) -> Vec<Import> {
     let dir = dir_of(file);
-    // `a as b, c` is `a` under the name `b`, and `c`.
-    let listed = |list: &str| -> Vec<(String, String)> {
-        list.split([',', '(', ')', '\n', '{', '}'])
-            .map(|n| n.trim().trim_start_matches("type "))
-            .filter(|n| !n.starts_with('#'))
-            .filter_map(|n| {
-                let mut words = n.split([' ', '\t', ':']).filter(|w| !w.is_empty());
-                let name = words.next().filter(|n| *n != "\\")?;
-                let alias = words.find(|w| *w != "as").unwrap_or(name);
-                Some((name.to_string(), alias.to_string()))
-            })
-            .collect()
-    };
-    let unchanged = |names: Vec<(String, String)>| -> Vec<String> {
-        let same = names.into_iter().filter(|(name, alias)| name == alias);
-        same.map(|(name, _)| name).collect()
-    };
     let mut out = Vec::new();
     if file.ends_with(".py") {
         for c in PY_FROM.captures_iter(text) {
@@ -684,50 +801,7 @@ fn imports(file: &str, text: &str) -> Vec<Import> {
             }
         }));
     } else {
-        let mut add = |path: &str, taken: &str| {
-            let from = match path {
-                _ if path.starts_with('.') => Root::Repository,
-                _ if path.starts_with("@/") || path.starts_with("~/") => Root::Inside,
-                _ => Root::Unknown,
-            };
-            let mut parts: Vec<&str> = match from {
-                Root::Repository => dir.split('/').filter(|d| !d.is_empty()).collect(),
-                _ => Vec::new(),
-            };
-            for part in path
-                .trim_start_matches("@/")
-                .trim_start_matches("~/")
-                .split('/')
-            {
-                match part {
-                    "" | "." => {}
-                    ".." => drop(parts.pop()),
-                    _ => parts.push(part),
-                }
-            }
-            let mut module = parts.join("/");
-            for end in [".js", ".jsx", ".ts", ".tsx", ".mjs", ".vue", "/index"] {
-                if let Some(short) = module.strip_suffix(end) {
-                    module = short.to_string();
-                }
-            }
-            // `api, { save }`, `* as api`, `{ save as s }`
-            let (whole, names) = match taken.split_once('{') {
-                Some((whole, names)) => (whole, names),
-                None => (taken, ""),
-            };
-            let whole = whole
-                .trim()
-                .trim_start_matches("type ")
-                .trim_end_matches(',');
-            let whole = whole.trim_start_matches("* as ").trim();
-            out.push(Import {
-                module,
-                from,
-                bound: (!whole.is_empty()).then(|| whole.to_string()),
-                names: unchanged(listed(names)),
-            });
-        };
+        let mut add = |path: &str, taken: &str| out.push(js_import(file, path, taken));
         for c in JS_FROM.captures_iter(text) {
             add(&c[2], &c[1]);
         }

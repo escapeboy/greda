@@ -414,3 +414,39 @@ fn a_name_the_test_defines_itself_proves_nothing() {
     let found = tests_of(&package, "app/redis.py", "from_url");
     assert_eq!(found, (names(&[]), names(&["test_r"])));
 }
+
+#[test]
+fn a_replaced_function_is_not_covered() {
+    let names = |n: &[&str]| n.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let covers = |file: &str, code: &str, test: &str, body: &str, symbol: &str| {
+        tests_of(&[(file, code), (test, body)], file, symbol)
+    };
+    let get = "def get(p):\n    return 1\n";
+    for before in [
+        "app, client = make()\n\ndef test_a():\n    client.get('/')\n",
+        "def setup_module():\n    global client\n    client = make()\n\ndef test_a():\n    client.get('/')\n",
+        "from other import client\n\ndef test_a():\n    client.get('/')\n",
+        "@patch('app.client.get')\ndef test_a(got):\n    client.get('/')\n",
+        "def test_a(monkeypatch):\n    monkeypatch.setattr(client, 'get', None)\n    client.get('/')\n",
+        "def test_a():\n    client.get = MagicMock()\n    client.get('/')\n",
+    ] {
+        let body = format!("from app import client\n\n{before}");
+        let found = covers("app/client.py", get, "tests/test_a.py", &body, "get");
+        assert_eq!(found, (names(&[]), names(&["test_a"])), "{body}");
+    }
+    let nested = "from app import client\n\ndef test_a(client):\n    def go():\n        client.get('/')\n    go()\n";
+    let found = covers("app/client.py", get, "tests/test_a.py", nested, "get");
+    assert_eq!(found.0, names(&[]));
+    let real = "from app import client\nfrom mock import patch\n\n@patch('app.mail.send')\ndef test_a(sent):\n    client.get('/')\n";
+    let found = covers("app/client.py", get, "tests/test_a.py", real, "get");
+    assert_eq!(found.0, names(&["test_a"]));
+
+    let save = "export function save() { return 1 }\n";
+    for (mock, sure) in [("vi.mock('./api')\n", false), ("vi.mock('./mail')\n", true)] {
+        let body = format!(
+            "import {{ save }} from './api'\n{mock}\nexport function testSave() {{\n  save()\n}}\n"
+        );
+        let found = covers("src/api.ts", save, "src/api.test.ts", &body, "save");
+        assert_eq!(found.0 == names(&["testSave"]), sure, "{body} {found:?}");
+    }
+}
