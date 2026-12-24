@@ -116,7 +116,15 @@ pub fn compute_with(
             let committed = repo
                 .diff_tree_to_tree(Some(&base), Some(&head), None)
                 .map_err(|e| git(&e))?;
-            changed_files.extend(committed.iter().map(|c| c.location().to_string()));
+            for change in &committed {
+                if let gix::diff::tree_with_rewrites::Change::Rewrite {
+                    source_location, ..
+                } = change
+                {
+                    changed_files.push(source_location.to_string());
+                }
+                changed_files.push(change.location().to_string());
+            }
             changed_files.sort();
             changed_files.dedup();
             Some(base)
@@ -137,7 +145,8 @@ pub fn compute_with(
     for file in &changed_files {
         let before = blob_text(base.as_ref(), file)?.unwrap_or_default();
         let after = crate::registry::file_in_repo(root, file)
-            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|p| std::fs::read(p).ok())
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
             .unwrap_or_default();
         for (lo, hi) in changed_line_ranges(&before, &after) {
             changed_ranges.push((file.clone(), lo, hi));
@@ -263,7 +272,15 @@ fn changed_tracked_files(repo: &gix::Repository) -> Result<Vec<String>> {
                 rela_path,
                 ..
             }) => files.push(rela_path.to_string()),
-            gix::status::Item::TreeIndex(change) => files.push(change.location().to_string()),
+            gix::status::Item::TreeIndex(change) => {
+                if let gix::diff::index::ChangeRef::Rewrite {
+                    source_location, ..
+                } = &change
+                {
+                    files.push(source_location.to_string());
+                }
+                files.push(change.location().to_string());
+            }
             _ => {}
         }
     }

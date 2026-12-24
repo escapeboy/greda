@@ -11,7 +11,8 @@
 //! Once every call behind a bare-name edge is answered, that edge goes. What is left at
 //! `syntactic` is a call whose receiver is not declared anywhere.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use greda_core::Result;
@@ -22,7 +23,7 @@ use greda_core::trace::CALLS_RESOLVED;
 use rayon::prelude::*;
 
 use crate::LaravelMaps;
-use crate::php_types::{Call, Project, Shape};
+use crate::php_types::{Call, Project};
 
 /// Outcome of a framework-resolution pass, for the CLI summary / bench JSON.
 #[derive(Debug, serde::Serialize)]
@@ -37,7 +38,7 @@ pub struct FrameworkResolve {
 
 /// Resolve the calls of every PHP file under `root` into `store`.
 pub fn resolve_framework(root: &Path, store: &Store) -> Result<FrameworkResolve> {
-    let done = resolve_files(root, store, &walk_php(root))?;
+    let done = write_all(store, read_calls(root, &walk_php(root))?)?;
     greda_core::schema::set_meta(store.conn(), CALLS_RESOLVED, "1")?;
     Ok(done)
 }
@@ -51,40 +52,68 @@ pub fn refresh(root: &Path, store: &mut Store) -> Result<Vec<String>> {
 }
 
 /// Redo the pass, if it ran on this graph, for `changed` (already re-indexed) and for
-/// the files whose calls the change can have redirected.
+/// every file whose calls the change redirected.
 pub fn after_change(root: &Path, store: &mut Store, changed: &[String]) -> Result<()> {
     if !was_run(store)? {
         return Ok(());
     }
-    let mut files: Vec<String> = changed
-        .iter()
-        .filter(|f| f.ends_with(".php"))
-        .cloned()
-        .collect();
-    if files.is_empty() {
-        return Ok(());
-    }
-    let mut dependents = BTreeSet::new();
-    for file in &files {
-        let old = shape_of(store, file)?.unwrap_or_default();
-        let new = std::fs::read(root.join(file))
-            .map(|src| Project::shape(&src))
-            .unwrap_or_default();
-        if old.hash != new.hash {
-            dependents.extend(affected(store, &old, &new)?);
+    let mut declarations = false;
+    for file in changed {
+        let src = std::fs::read(root.join(file)).unwrap_or_default();
+        declarations |= sets_wiring(file, &src) || file.starts_with("routes/");
+        if file.ends_with(".php") {
+            let old = greda_core::schema::get_meta(store.conn(), &shape_key(file))?;
+            let new = shape(&src);
+            if old.as_ref() != Some(&new) {
+                declarations = true;
+                greda_core::schema::set_meta(store.conn(), &shape_key(file), &new)?;
+            }
         }
     }
-    dependents.retain(|f| !files.contains(f));
-    let dependents: Vec<String> = dependents.into_iter().collect();
+    let is_changed = |rel: &String| changed.contains(rel);
+    let mut read = if declarations {
+        // Who a declaration matters to is not worth guessing: reading every file again
+        // is cheap, and only those with another answer are written.
+        read_calls(root, &walk_php(root))?
+    } else {
+        let paths: Vec<PathBuf> = changed
+            .iter()
+            .filter(|f| f.ends_with(".php"))
+            .filter_map(|f| greda_core::registry::file_in_repo(root, f))
+            .collect();
+        if paths.is_empty() {
+            return Ok(());
+        }
+        read_calls(root, &paths)?
+    };
+    let mut stale = HashSet::new();
+    for r in &read {
+        let known = greda_core::schema::get_meta(store.conn(), &calls_key(&r.file))?;
+        if is_changed(&r.file) || known.as_ref() != Some(&r.hash) {
+            stale.insert(r.file.clone());
+        }
+    }
+    // Two route files can register one path, which is one node with an edge from each.
+    if stale.iter().any(|f| f.starts_with("routes/")) {
+        let routes = read.iter().filter(|r| r.routes.is_some());
+        stale.extend(routes.map(|r| r.file.clone()));
+    }
+    read.retain(|r| stale.contains(&r.file));
+    let mut dependents: Vec<String> = stale.into_iter().filter(|f| !is_changed(f)).collect();
+    dependents.sort();
     // Brings back the edges by bare name that the last pass had answered.
     greda_core::index::reindex_files(root, &dependents, store)?;
-    files.extend(dependents);
-    let paths: Vec<PathBuf> = files
-        .iter()
-        .filter_map(|f| greda_core::registry::file_in_repo(root, f))
-        .collect();
-    resolve_files(root, store, &paths)?;
+    write_all(store, read)?;
     Ok(())
+}
+
+/// Whether [`LaravelMaps`] can read something from `file`.
+fn sets_wiring(file: &str, src: &[u8]) -> bool {
+    let src = String::from_utf8_lossy(src);
+    file.starts_with("config/")
+        || file.contains("Provider")
+        || src.contains("getFacadeAccessor")
+        || src.contains("$this->app->")
 }
 
 /// [`greda_core::blast::compute_since`] on a graph kept up to date by this pass.
@@ -99,42 +128,16 @@ pub fn blast_radius(
     })
 }
 
-/// Files with a call into the classes of a changed file, or with an unplaced call to a
-/// method the change added.
-fn affected(store: &Store, old: &Shape, new: &Shape) -> Result<Vec<String>> {
-    let mut out = Vec::new();
-    let mut into_class = store.conn().prepare_cached(
-        "SELECT DISTINCT s.file FROM nodes d
-           JOIN edges e ON e.dst = d.id AND e.edge_type = 'CALLS'
-           JOIN nodes s ON s.id = e.src
-          WHERE d.qname >= ?1 || '::' AND d.qname < ?1 || ':;' AND s.file LIKE '%.php'",
-    )?;
-    for class in old.classes.iter().chain(&new.classes) {
-        for file in into_class.query_map([class], |r| r.get(0))? {
-            out.push(file?);
-        }
-    }
-    let mut by_name = store.conn().prepare_cached(
-        "SELECT DISTINCT s.file FROM nodes d
-           JOIN edges e ON e.dst = d.id AND e.edge_type = 'CALLS'
-           JOIN nodes s ON s.id = e.src
-          WHERE d.qname = ?1 AND d.file = '' AND s.file LIKE '%.php'",
-    )?;
-    for member in new.members.iter().filter(|m| !old.members.contains(m)) {
-        for file in by_name.query_map([greda_core::trace::local_name(member)], |r| r.get(0))? {
-            out.push(file?);
-        }
-    }
-    Ok(out)
-}
-
 fn shape_key(file: &str) -> String {
     format!("shape:{file}")
 }
 
-fn shape_of(store: &Store, file: &str) -> Result<Option<Shape>> {
-    let stored = greda_core::schema::get_meta(store.conn(), &shape_key(file))?;
-    Ok(stored.and_then(|json| serde_json::from_str(&json).ok()))
+fn calls_key(file: &str) -> String {
+    format!("calls:{file}")
+}
+
+fn shape(src: &[u8]) -> String {
+    format!("{:x}", Project::shape(src))
 }
 
 /// Whether [`resolve_framework`] ran on this graph.
@@ -142,11 +145,11 @@ pub fn was_run(store: &Store) -> Result<bool> {
     greda_core::trace::calls_resolved(store.conn())
 }
 
-fn resolve_files(root: &Path, store: &Store, files: &[PathBuf]) -> Result<FrameworkResolve> {
+fn read_calls(root: &Path, files: &[PathBuf]) -> Result<Vec<Resolved>> {
     let (maps, project) = rayon::join(|| LaravelMaps::build(root), || read_project(root));
     let extractor = QueryExtractor::new(Language::Php);
     let real_root = root.canonicalize()?;
-    let read: Vec<Resolved> = files
+    Ok(files
         .par_iter()
         .filter_map(|file| {
             let rel = match file.strip_prefix(root) {
@@ -154,21 +157,27 @@ fn resolve_files(root: &Path, store: &Store, files: &[PathBuf]) -> Result<Framew
                 Err(_) => greda_core::index::rel_path(&real_root, file),
             };
             let src = std::fs::read(file).ok()?;
+            let calls: Vec<(Call, Provenance)> = project
+                .calls(&src, &rel, &extractor, &maps)
+                .into_iter()
+                .map(|call| place(call, &project, &maps))
+                .collect();
+            let mut hash = std::hash::DefaultHasher::new();
+            format!("{calls:?}").hash(&mut hash);
             Some(Resolved {
-                calls: project
-                    .calls(&src, &rel, &extractor, &maps)
-                    .into_iter()
-                    .map(|call| place(call, &project, &maps))
-                    .collect(),
-                shape: Project::shape(&src),
+                calls,
+                hash: format!("{:x}", hash.finish()),
+                shape: shape(&src),
                 routes: rel
                     .starts_with("routes/")
                     .then(|| String::from_utf8_lossy(&src).into_owned()),
                 file: rel,
             })
         })
-        .collect();
+        .collect())
+}
 
+fn write_all(store: &Store, read: Vec<Resolved>) -> Result<FrameworkResolve> {
     // One transaction: nobody sees half of it, and thousands of small commits are slow.
     let own_transaction = store.conn().is_autocommit();
     if own_transaction {
@@ -192,6 +201,7 @@ fn write(store: &Store, read: Vec<Resolved>) -> Result<FrameworkResolve> {
     for Resolved {
         file,
         calls,
+        hash,
         shape,
         routes,
     } in read
@@ -204,8 +214,7 @@ fn write(store: &Store, read: Vec<Resolved>) -> Result<FrameworkResolve> {
                 _ => typed_edges += call.targets.len(),
             }
             if let Some(name) = call.name {
-                *by_name.entry((call.src.clone(), name)).or_insert(true) &=
-                    !call.targets.is_empty();
+                *by_name.entry((call.src.clone(), name)).or_insert(true) &= call.complete;
             }
             let confidence = if call.targets.len() > 1 { 0.7 } else { 0.9 };
             for dst in call.targets {
@@ -227,7 +236,7 @@ fn write(store: &Store, read: Vec<Resolved>) -> Result<FrameworkResolve> {
         if let Some(src) = routes {
             write_routes(&mut writer, store, &src, &file)?;
         }
-        let shape = serde_json::to_string(&shape).expect("plain data");
+        greda_core::schema::set_meta(store.conn(), &calls_key(&file), &hash)?;
         greda_core::schema::set_meta(store.conn(), &shape_key(&file), &shape)?;
     }
     writer.finish(store.conn())?;
@@ -245,7 +254,9 @@ fn write(store: &Store, read: Vec<Resolved>) -> Result<FrameworkResolve> {
 struct Resolved {
     file: String,
     calls: Vec<(Call, Provenance)>,
-    shape: Shape,
+    /// Of `calls`.
+    hash: String,
+    shape: String,
     /// The source, if it registers routes.
     routes: Option<String>,
 }
@@ -258,9 +269,15 @@ fn place(mut call: Call, project: &Project, maps: &LaravelMaps) -> (Call, Proven
         && let Some((dst, _via)) = maps.rewrite(&format!("{receiver}::{name}"), None)
     {
         call.targets = vec![dst];
+        call.complete = true;
         return (call, Provenance::Facade);
     }
-    (call, Provenance::Typed)
+    let provenance = if call.name.is_none() && !call.complete {
+        Provenance::Syntactic
+    } else {
+        Provenance::Typed
+    };
+    (call, provenance)
 }
 
 fn read_project(root: &Path) -> Project {

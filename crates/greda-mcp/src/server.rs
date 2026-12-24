@@ -664,9 +664,9 @@ impl ServerHandler for GredaServer {
                  - Find a symbol: greda_search (`mode: structural` for a name, `code` for text).\n\
                  - Read it without opening the file: greda_read.\n\
                  - Before you change or rename something: greda_trace `callers`. It gives file, \
-                 line and code of every caller, so there is no need to grep. `results` are \
-                 certain; `possible` are same-named calls on an object of unknown class, so look \
-                 at those lines; `templates` are Blade lines.\n\
+                 line and code of each caller. `results` are calls the declared types lead to; \
+                 `possible` are same-named calls on an object whose class is not fully known, so \
+                 look at those lines too; `templates` are Blade lines.\n\
                  - After an edit, before you call it done: greda_trace `blast_radius`. It lists \
                  the changed symbols, the tests that cover them, and callers left on anything \
                  you removed or renamed.\n\

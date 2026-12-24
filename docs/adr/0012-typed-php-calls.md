@@ -21,13 +21,17 @@ Eloquent queries, relations and scopes, facades through the maps of ADR-0009.
 
 - An edge found this way has provenance `typed`, between `facade` and `lsp`.
 - **It says nothing when it does not know.** A receiver without a declared class keeps
-  its bare-name edge, and `greda_trace` reports it apart, as `possible`.
+  its bare-name edge, and `greda_trace` reports it apart, as `possible`. So does one
+  where only some of the types are known: one branch of an `if`, a variable passed by
+  reference, an interface from `vendor/` that a class here may implement indirectly.
+- A call on a class also reaches the methods that override it in the classes below.
+  More than 32 of them, and the call is `possible` instead.
 - When every call behind a bare-name edge is answered, that edge is deleted.
 - Laravel calls that are not written as calls are edges too: a dispatched job runs
   `handle`, an event runs its listeners, a Livewire test runs the action it names, and
   `with('items.product')` runs the relation methods.
-- A changed file is read again. When its declarations changed, so are the files that
-  use them.
+- A changed file is read again. When its declarations changed, every file is, and those
+  with another answer are written again. The refreshed graph equals a fresh index.
 - It is part of the default index. `--mode fast` leaves it out.
 
 ## Why this is not the treadmill of ADR-0004
@@ -46,12 +50,13 @@ of those kinds counts here as wrong.
 |---|---|---|
 | Matched by name (0.1.0) | 0.10 | 0.97 |
 | `typed` and `facade` | 0.79 | 0.96 |
+| with `possible` | 0.32 | 0.97 |
 
 Two samples of the edges counted as wrong were checked against the source. In 32 written
 as ordinary calls, all were correct. Of 94 without a call expression, all were relation
 names, relation properties read, or events that reach their listeners.
 
-Full indexing of `laravel/framework` `src` takes about 1.7 times as long as `--mode fast`.
+Full indexing of `laravel/framework` `src` takes about 1.6 times as long as `--mode fast`, and four times the CPU.
 
 ## Costs
 

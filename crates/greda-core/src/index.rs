@@ -625,7 +625,13 @@ pub fn php_files(root: &Path, skip: &[&str]) -> Vec<PathBuf> {
                 if !skip.iter().any(|s| entry.file_name() == *s) {
                     stack.push(path);
                 }
-            } else if kind.is_file() && path.extension().is_some_and(|e| e == "php") {
+            } else if kind.is_file()
+                && path.extension().is_some_and(|e| e == "php")
+                // The index leaves larger ones out too.
+                && entry
+                    .metadata()
+                    .is_ok_and(|m| m.len() <= crate::iac::MAX_BYTES as u64)
+            {
                 out.push(path);
             }
         }

@@ -206,9 +206,162 @@ fn deep_nesting_does_not_overflow_the_stack() {
 
 #[test]
 fn a_shape_changes_with_declarations_only() {
-    let shape = |body: &str| {
-        Project::shape(format!("<?php class A {{ function f() {body} }}").as_bytes()).hash
-    };
+    let shape =
+        |body: &str| Project::shape(format!("<?php class A {{ function f() {body} }}").as_bytes());
     assert_eq!(shape("{ return 1; }"), shape("{ return 2; }"));
     assert_ne!(shape("{ return 1; }"), shape(": B { return 1; }"));
+}
+
+/// Classes with a `run` each, for calls that can reach more than one.
+const RUNS: &str = "<?php namespace App;
+class A { function run(){} } class B { function run(){} }
+class Base { function run(){} function go(){ $this->run(); } } class Child extends Base { function run(){} }
+trait TA { function run(){} } trait TB { function run(){} }
+class X { use TA, TB { TB::run insteadof TA; TA::run as other; } }
+class Mine implements \\Psr\\Log\\LoggerInterface { function info($m){} }
+function fill(&$x) { $x = new B; }";
+
+/// The targets of the last call of `name` in `C::go($c, $u, …)`, and whether they are all.
+fn reached(name: &str, body: &str) -> (Vec<String>, bool) {
+    let src = format!(
+        "<?php namespace App;\nclass C {{ function go($c, $u, $xs, a $a, Base $base, X $x2, \\Psr\\Log\\LoggerInterface $log) {{ {body} }}\n\
+         function maybe(): ?B {{}} function mixed($u) {{ if ($u) {{ return new A; }} return $u; }} }}"
+    );
+    let project = Project::read(&[RUNS, &src].map(|s| s.as_bytes().to_vec()));
+    let calls = project.calls(
+        src.as_bytes(),
+        "app/C.php",
+        &QueryExtractor::new(Language::Php),
+        &LaravelMaps::default(),
+    );
+    let call = calls
+        .into_iter()
+        .rfind(|c| c.name.as_deref() == Some(name) && c.src == "App\\C::go")
+        .unwrap();
+    let mut targets: Vec<String> = call
+        .targets
+        .iter()
+        .map(|t| t.trim_start_matches("App\\").to_string())
+        .collect();
+    targets.sort();
+    (targets, call.complete)
+}
+
+#[test]
+fn a_call_reaches_every_type_its_receiver_can_have() {
+    let both = ["A::run", "B::run"].as_slice();
+    for (body, targets, complete) in [
+        (
+            "if($c){ $x=new A; } else { $x=new B; } $x->run();",
+            both,
+            true,
+        ),
+        ("$x=new A; if($c){ $x=new B; } $x->run();", both, true),
+        (
+            "$x=new A; switch($c){ case 1: $x=new B; break; case 2: break; } $x->run();",
+            both,
+            true,
+        ),
+        (
+            "$x=new A; try { $x=new B; f(); } catch (\\Exception $e) {} $x->run();",
+            both,
+            true,
+        ),
+        (
+            "$x=new A; foreach($xs as $i){ $x->run(); $x=new B; }",
+            both,
+            true,
+        ),
+        (
+            "$x=new A; while($c){ if($u){ $x=new B; break; } $c--; } $x->run();",
+            both,
+            true,
+        ),
+        ("$x=$this->maybe(); $x ??= new A; $x->run();", both, true),
+        ("$x=null; if($c){ $x=new A; } $x->run();", &["A::run"], true),
+        ("$x=$u; if(!$x){ $x=new B; } $x->run();", &["B::run"], false),
+        ("$x=$c ? new A : $u; $x->run();", &["A::run"], false),
+        ("$x=new A; fill($x); $x->run();", &["A::run"], false),
+        (
+            "$x=new A; $f=function() use (&$x){ $x=new B; }; $x->run();",
+            &["A::run"],
+            false,
+        ),
+        ("$this->mixed(1)->run();", &["A::run"], false),
+        ("$x=new A; foreach($xs as [$x]){ $x->run(); }", &[], false),
+        (
+            "if($u instanceof A){ return 1; } else { $u->run(); }",
+            &[],
+            false,
+        ),
+        ("if($u instanceof A){ return 1; } $u->run();", &[], false),
+        (
+            "if(!$u instanceof A){ return 1; } $u->run();",
+            &["A::run"],
+            true,
+        ),
+        (
+            "if($u instanceof A || $u instanceof B){ $u->run(); }",
+            both,
+            true,
+        ),
+        ("$c && $u instanceof A && $u->run();", &["A::run"], true),
+        ("$base->run();", &["Base::run", "Child::run"], true),
+        ("(new Base)->run();", &["Base::run"], true),
+        ("$a->run();", &["A::run"], true),
+        ("$x2->run();", &["TB::run"], true),
+    ] {
+        let expected = targets.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        assert_eq!(reached("run", body), (expected, complete), "{body}");
+    }
+    assert_eq!(reached("other", "$x2->other();").0, ["TA::run"]);
+    assert_eq!(
+        reached("info", "$log->info(1);").0,
+        ["Mine::info", "Psr\\Log\\LoggerInterface::info"]
+    );
+}
+
+#[test]
+fn names_follow_the_namespace_they_are_in() {
+    let src = "<?php namespace N1 { class X { function run(){} } function helper(){} }
+        namespace N2 { use function N1\\helper; class X { function run(){} }
+        class C { function go(X $x){ $x->run(); helper(); \\N1\\helper(); strlen(1); } } }";
+    let project = Project::read(&[src.as_bytes().to_vec()]);
+    let calls = project.calls(
+        src.as_bytes(),
+        "a.php",
+        &QueryExtractor::new(Language::Php),
+        &LaravelMaps::default(),
+    );
+    let targets: Vec<_> = calls.iter().flat_map(|c| &c.targets).collect();
+    assert_eq!(
+        targets,
+        ["N2\\X::run", "N1\\helper", "N1\\helper", "\\strlen"]
+    );
+}
+
+#[test]
+fn hostile_declarations_do_not_overflow_the_stack() {
+    let brackets = format!(
+        "<?php class A {{ /** @return A{} */ function f(){{}} }}",
+        "[]".repeat(100_000)
+    );
+    let nested = format!(
+        "<?php class A {{ /** @return {}A */ function f(){{}} }}",
+        "array<".repeat(50_000)
+    );
+    let mut chain = String::from("<?php class K0 {}");
+    for i in 1..50_000 {
+        chain.push_str(&format!(" class K{i} extends K{} {{}}", i - 1));
+    }
+    chain.push_str(" class C { function go(K49999 $k){ $k->run(); } }");
+    for src in [brackets, nested, chain] {
+        let project = Project::read(&[src.as_bytes().to_vec()]);
+        project.calls(
+            src.as_bytes(),
+            "a.php",
+            &QueryExtractor::new(Language::Php),
+            &LaravelMaps::default(),
+        );
+    }
 }

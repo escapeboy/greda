@@ -35,6 +35,7 @@
 
 ; --- call sites ------------------------------------------------------------
 (function_call_expression function: (name) @call.name)
+(function_call_expression function: (qualified_name (name) @call.name))
 (member_call_expression   name: (name) @call.name)
 (nullsafe_member_call_expression name: (name) @call.name)
 (scoped_call_expression   name: (name) @call.name)
