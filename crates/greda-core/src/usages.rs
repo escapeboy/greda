@@ -228,40 +228,73 @@ impl<'a> Files<'a> {
         })
     }
 
-    /// Whether a call in `file` is for `target`, and for none of the other definitions of
-    /// that name in `all`. `plain`: it is written `name()`, not `other.name()`.
+    /// Whether `call` in `file` is for the function `target`, by what the file imports, and
+    /// for none of the other definitions of that name in `all`. Never for a method: a name
+    /// does not tell the class of `x` in `x.get()`.
     pub(crate) fn means(
         &mut self,
         file: &str,
-        plain: bool,
+        call: &Written,
         target: &Definition,
         all: &[Definition],
     ) -> bool {
+        let name = target.qname.as_str();
         let imports = imports(file, &self.get(file).join("\n"));
-        let mut meant = Vec::new();
-        for d in all {
-            let method = d.qname.contains('.');
-            let reached = if plain && method {
-                false
-            } else if d.file == file {
-                plain || method
-            } else if d.file.ends_with(".go") {
-                let package = self.go_package(&d.file);
-                let same = file.ends_with(".go") && dir_of(file) == dir_of(&d.file);
-                (plain && same) || package.is_some_and(|p| imports.iter().any(|i| i.module == p))
-            } else {
-                let name = d.qname.split('.').next().unwrap_or(&d.qname);
-                imports.iter().any(|i| i.reaches(file, &d.file, name))
-            };
-            if reached {
-                meant.push(d);
-            }
-        }
-        meant == [target]
+        let candidates: Vec<(&Definition, Option<String>)> = all
+            .iter()
+            .filter(|d| d.qname == name && !name.contains('.'))
+            .map(|d| (d, self.go_package(&d.file)))
+            .collect();
+        let only = |used: &dyn Fn(&Import) -> bool, own: bool| {
+            let mut meant = candidates.iter().filter(|(d, go)| {
+                let package = d.file.ends_with(".go") && dir_of(file) == dir_of(&d.file);
+                (own && (d.file == file || package))
+                    || imports.iter().any(|i| {
+                        used(i)
+                            && match go {
+                                Some(path) => i.module == *path,
+                                None => i.leads_to(file, &d.file),
+                            }
+                    })
+            });
+            meant.next().is_some_and(|(d, _)| *d == target) && meant.next().is_none()
+        };
+        (call.plain && only(&|i| i.brings(name), true))
+            || call
+                .receivers
+                .iter()
+                .any(|r| only(&|i| i.bound.as_ref() == Some(r), false))
+    }
+
+    /// What stands before `.name(` in `caller`: `api` for `api.save()`.
+    pub(crate) fn receivers(
+        &mut self,
+        conn: &Connection,
+        caller: &str,
+        file: &str,
+        name: &str,
+    ) -> Result<Vec<String>> {
+        let call = format!(r"(?:^|[^\w.)\]])([\w.]+)\.{}\s*\(", regex::escape(name));
+        let call = Regex::new(&call).expect("escaped name");
+        // Code outside any function, and in the closures of a JavaScript test.
+        let lines = match caller == file {
+            true => self.get(file),
+            false => self.span(conn, caller, file)?.1,
+        };
+        let mut found: Vec<String> = lines
+            .iter()
+            .flat_map(|l| call.captures_iter(l).map(|c| c[1].to_string()))
+            .collect();
+        found.sort();
+        found.dedup();
+        Ok(found)
     }
 
     /// The path other packages import the package of `file` by, from its `go.mod`.
     fn go_package(&mut self, file: &str) -> Option<String> {
+        if !file.ends_with(".go") {
+            return None;
+        }
         let package = dir_of(file);
         let mut root = package;
         loop {
@@ -333,6 +366,15 @@ pub(crate) struct Definition {
     pub qname: String,
 }
 
+/// How a caller writes a call.
+#[derive(Debug, Default)]
+pub(crate) struct Written {
+    /// `name()`.
+    pub plain: bool,
+    /// See [`Files::receivers`].
+    pub receivers: Vec<String>,
+}
+
 fn dir_of(file: &str) -> &str {
     file.rsplit_once('/').map_or("", |(dir, _)| dir)
 }
@@ -343,8 +385,10 @@ struct Import {
     /// A path: `shop/services`.
     module: String,
     from: Root,
-    /// What is taken from it. `None`: the module itself, or all of it.
-    names: Option<Vec<String>>,
+    /// The name the module has in the file: `s` for `import services as s`.
+    bound: Option<String>,
+    /// What is taken from it under its own name. `*`: everything.
+    names: Vec<String>,
 }
 
 /// Where the path of an [`Import`] starts.
@@ -359,8 +403,13 @@ enum Root {
 }
 
 impl Import {
-    /// Whether it brings `name` from `target` into `file`. Not for Go.
-    fn reaches(&self, file: &str, target: &str, name: &str) -> bool {
+    /// Whether it lets the file write `name()`.
+    fn brings(&self, name: &str) -> bool {
+        self.bound.as_deref() == Some(name) || self.names.iter().any(|n| n == name || n == "*")
+    }
+
+    /// Whether `target` is the module, seen from `file`. Not for Go.
+    fn leads_to(&self, file: &str, target: &str) -> bool {
         let (dir, base) = target.rsplit_once('/').unwrap_or(("", target));
         let stem = base.split('.').next().unwrap_or(base);
         let path = match stem {
@@ -368,11 +417,12 @@ impl Import {
             _ if dir.is_empty() => stem.to_string(),
             _ => format!("{dir}/{stem}"),
         };
-        let found = !self.module.is_empty()
+        !self.module.is_empty()
             && match self.from {
                 Root::Repository => path == self.module,
                 Root::Inside => ends_in(&path, &self.module),
-                // `json` is rather the library than `app/json.py`.
+                // `json` is the library, not `app/json.py`.
+                Root::Unknown if file.ends_with(".py") && is_python_library(&self.module) => false,
                 Root::Unknown if !self.module.contains('/') => {
                     file.ends_with(".py")
                         && (path == self.module
@@ -393,14 +443,17 @@ impl Import {
                             || dir_of(file) == start
                             || file.starts_with(&format!("{start}/"))
                     }),
-            };
-        found
-            && self
-                .names
-                .as_ref()
-                .is_none_or(|n| n.iter().any(|n| n == name))
+            }
     }
 }
+
+fn is_python_library(module: &str) -> bool {
+    let first = module.split('/').next().unwrap_or(module);
+    PYTHON_LIBRARY.split_whitespace().any(|name| name == first)
+}
+
+/// `sys.stdlib_module_names` of Python 3.11.
+const PYTHON_LIBRARY: &str = "abc aifc antigravity argparse array ast asynchat asyncio asyncore atexit audioop base64 bdb binascii bisect builtins bz2 cProfile calendar cgi cgitb chunk cmath cmd code codecs codeop collections colorsys compileall concurrent configparser contextlib contextvars copy copyreg crypt csv ctypes curses dataclasses datetime dbm decimal difflib dis distutils doctest email encodings ensurepip enum errno faulthandler fcntl filecmp fileinput fnmatch fractions ftplib functools gc genericpath getopt getpass gettext glob graphlib grp gzip hashlib heapq hmac html http idlelib imaplib imghdr imp importlib inspect io ipaddress itertools json keyword lib2to3 linecache locale logging lzma mailbox mailcap marshal math mimetypes mmap modulefinder msilib msvcrt multiprocessing netrc nis nntplib nt ntpath nturl2path numbers opcode operator optparse os ossaudiodev pathlib pdb pickle pickletools pipes pkgutil platform plistlib poplib posix posixpath pprint profile pstats pty pwd py_compile pyclbr pydoc pydoc_data pyexpat queue quopri random re readline reprlib resource rlcompleter runpy sched secrets select selectors shelve shlex shutil signal site smtpd smtplib sndhdr socket socketserver spwd sqlite3 sre_compile sre_constants sre_parse ssl stat statistics string stringprep struct subprocess sunau symtable sys sysconfig syslog tabnanny tarfile telnetlib tempfile termios textwrap this threading time timeit tkinter token tokenize tomllib trace traceback tracemalloc tty turtle turtledemo types typing unicodedata unittest urllib uu uuid venv warnings wave weakref webbrowser winreg winsound wsgiref xdrlib xml xmlrpc zipapp zipfile zipimport zlib zoneinfo";
 
 /// Whether the last directories of `path` are `end`.
 fn ends_in(path: &str, end: &str) -> bool {
@@ -417,25 +470,37 @@ fn imports(file: &str, text: &str) -> Vec<Import> {
     static PY_IMPORT: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?m)^[ \t]*import[ \t]+([^\n#]*)").unwrap());
     static GO: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?m)^[ \t]*(?:import[ \t]+)?(?:[\w.]+[ \t]+)?"([^"\s]+)"[ \t]*(?://.*)?$"#)
+        Regex::new(r#"(?m)^[ \t]*(?:import[ \t]+)?(?:([\w.]+)[ \t]+)?"([^"\s]+)"[ \t]*(?://.*)?$"#)
             .unwrap()
     });
     static JS_FROM: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?m)^[ \t]*(?:import|export)\s+([^'";]*?)\s*from\s*['"]([^'"]+)['"]"#)
             .unwrap()
     });
-    static JS_CALL: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"\b(?:require|import)\(\s*['"]([^'"]+)['"]"#).unwrap());
+    static JS_CALL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"\b(?:const|let|var)\s+(\{[^}]*\}|[\w$]+)\s*=\s*(?:await\s+)?(?:require|import)\(\s*['"]([^'"]+)['"]"#,
+        )
+        .unwrap()
+    });
 
     let dir = dir_of(file);
-    // `import a as b, c` brings `a` and `c`.
-    let listed = |list: &str| -> Vec<String> {
+    // `a as b, c` is `a` under the name `b`, and `c`.
+    let listed = |list: &str| -> Vec<(String, String)> {
         list.split([',', '(', ')', '\n', '{', '}'])
             .map(|n| n.trim().trim_start_matches("type "))
-            .filter_map(|n| n.split_whitespace().next())
-            .filter(|n| !n.starts_with('#') && *n != "\\")
-            .map(str::to_string)
+            .filter(|n| !n.starts_with('#'))
+            .filter_map(|n| {
+                let mut words = n.split([' ', '\t', ':']).filter(|w| !w.is_empty());
+                let name = words.next().filter(|n| *n != "\\")?;
+                let alias = words.find(|w| *w != "as").unwrap_or(name);
+                Some((name.to_string(), alias.to_string()))
+            })
             .collect()
+    };
+    let unchanged = |names: Vec<(String, String)>| -> Vec<String> {
+        let same = names.into_iter().filter(|(name, alias)| name == alias);
+        same.map(|(name, _)| name).collect()
     };
     let mut out = Vec::new();
     if file.ends_with(".py") {
@@ -453,34 +518,47 @@ fn imports(file: &str, text: &str) -> Vec<Import> {
             } else {
                 Root::Unknown
             };
-            for name in &names {
+            for (name, alias) in &names {
                 out.push(Import {
                     module: join(&module, name),
                     from,
-                    names: None,
+                    bound: Some(alias.clone()),
+                    names: Vec::new(),
                 });
             }
             out.push(Import {
                 module,
                 from,
-                names: (!names.iter().any(|n| n == "*")).then_some(names),
+                bound: None,
+                names: unchanged(names),
             });
         }
         for c in PY_IMPORT.captures_iter(text) {
-            out.extend(listed(&c[1]).into_iter().map(|module| Import {
+            out.extend(listed(&c[1]).into_iter().map(|(module, alias)| Import {
                 module: module.replace('.', "/"),
                 from: Root::Unknown,
-                names: None,
+                bound: Some(alias),
+                names: Vec::new(),
             }));
         }
     } else if file.ends_with(".go") {
-        out.extend(GO.captures_iter(text).map(|c| Import {
-            module: c[1].to_string(),
-            from: Root::Unknown,
-            names: None,
+        out.extend(GO.captures_iter(text).map(|c| {
+            let path = &c[2];
+            // `x.org/store/v2` is the package `store`.
+            let version = |p: &&str| {
+                p.strip_prefix('v')
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            };
+            let last = path.rsplit('/').find(|p| !version(p)).unwrap_or(path);
+            Import {
+                module: path.to_string(),
+                from: Root::Unknown,
+                bound: Some(c.get(1).map_or(last, |alias| alias.as_str()).to_string()),
+                names: Vec::new(),
+            }
         }));
     } else {
-        let mut add = |path: &str, names: Option<Vec<String>>| {
+        let mut add = |path: &str, taken: &str| {
             let from = match path {
                 _ if path.starts_with('.') => Root::Repository,
                 _ if path.starts_with("@/") || path.starts_with("~/") => Root::Inside,
@@ -507,19 +585,28 @@ fn imports(file: &str, text: &str) -> Vec<Import> {
                     module = short.to_string();
                 }
             }
+            // `api, { save }`, `* as api`, `{ save as s }`
+            let (whole, names) = match taken.split_once('{') {
+                Some((whole, names)) => (whole, names),
+                None => (taken, ""),
+            };
+            let whole = whole
+                .trim()
+                .trim_start_matches("type ")
+                .trim_end_matches(',');
+            let whole = whole.trim_start_matches("* as ").trim();
             out.push(Import {
                 module,
                 from,
-                names,
+                bound: (!whole.is_empty()).then(|| whole.to_string()),
+                names: unchanged(listed(names)),
             });
         };
         for c in JS_FROM.captures_iter(text) {
-            // `import api, { save }` can use `api.save` too.
-            let only_names = c[1].trim_start_matches("type ").starts_with('{');
-            add(&c[2], only_names.then(|| listed(&c[1])));
+            add(&c[2], &c[1]);
         }
         for c in JS_CALL.captures_iter(text) {
-            add(&c[1], None);
+            add(&c[2], &c[1]);
         }
     }
     out
@@ -757,95 +844,145 @@ mod tests {
 
     #[test]
     fn an_import_says_which_file_a_name_is_from() {
+        let check =
+            |defined: [&str; 2], name: &str, cases: &[(&str, &str, &str, Option<usize>)]| {
+                for (file, text, call, meant) in cases {
+                    let dir = tempfile::tempdir().unwrap();
+                    let path = dir.path().join(file);
+                    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    std::fs::write(path, text).unwrap();
+                    std::fs::write(dir.path().join("go.mod"), "module x.org\n").unwrap();
+                    let defined = defined.map(|file| Definition {
+                        file: file.to_string(),
+                        qname: name.to_string(),
+                    });
+                    let call = Written {
+                        plain: call.is_empty(),
+                        receivers: vec![call.to_string()],
+                    };
+                    let mut files = Files::new(dir.path());
+                    for (i, target) in defined.iter().enumerate() {
+                        let found = files.means(file, &call, target, &defined);
+                        assert_eq!(found, *meant == Some(i), "{text} in {file} for {target:?}");
+                    }
+                }
+            };
         let two = ["shop/services.py", "blog/services.py"];
-        for (file, text, meant) in [
-            ("t/a.py", "from shop.services import process", Some(0)),
-            (
-                "t/a.py",
-                "from shop.services import (\n    other,\n    process as p,\n)",
-                Some(0),
-            ),
-            ("t/a.py", "from blog import services", Some(1)),
-            ("t/a.py", "import blog.services as s", Some(1)),
-            ("blog/a.py", "from .services import *", Some(1)),
-            ("blog/t/a.py", "from ..services import process", Some(1)),
-            ("t/a.py", "from shop.services import other", None),
-            ("t/a.py", "from services import process", None),
-            (
-                "t/a.py",
-                "from shop.services import process\nimport blog.services",
-                None,
-            ),
-            ("t/a.py", "process()", None),
-            ("shop/a.py", "from services import process", Some(0)),
-            ("blog/t/a.py", "from myshop.services import process", None),
-        ] {
-            check_import(file, text, &two, "process", meant);
-        }
-        let two = ["web/shop/api.ts", "web/blog/api.ts"];
-        for (file, text, meant) in [
-            ("web/shop/f.ts", "import { process } from './api';", Some(0)),
-            (
-                "web/shop/f.ts",
-                "import {\n  other,\n  process,\n} from '../blog/api.js';",
-                Some(1),
-            ),
-            ("web/f.ts", "import * as api from '@/blog/api'", Some(1)),
-            ("web/f.ts", "const api = require('./shop/api')", Some(0)),
-            ("web/f.ts", "import { other } from './shop/api'", None),
-        ] {
-            check_import(file, text, &two, "process", meant);
-        }
-        let two = ["shop/store/s.go", "blog/store/s.go"];
-        for (file, text, meant) in [
-            ("m.go", "import (\n\t\"x.org/shop/store\"\n)", Some(0)),
-            ("m.go", "import b \"x.org/blog/store\"", Some(1)),
-            ("blog/store/s_test.go", "package store", Some(1)),
-            ("m.go", "import \"x.org/store\"", None),
-        ] {
-            check_import(file, text, &two, "Open", meant);
-        }
-        let two = ["a/app/s.py", "b/src/app/s.py"];
-        for (file, meant) in [
-            ("a/t/x.py", Some(0)),
-            ("b/t/x.py", Some(1)),
-            ("t/x.py", None),
-        ] {
-            check_import(file, "from app.s import run", &two, "run", meant);
-        }
-        // A package from elsewhere, and the class next to the one that is called.
+        let several = "from shop.services import (\n    other,\n    process,\n)";
+        let both = "from shop.services import process\nimport blog.services";
+        check(
+            two,
+            "process",
+            &[
+                ("t/a.py", "from shop.services import process", "", Some(0)),
+                ("t/a.py", "from shop.services import process", "queue", None),
+                ("t/a.py", several, "", Some(0)),
+                ("t/a.py", "from shop.services import x as process", "", None),
+                ("t/a.py", "from blog import services", "services", Some(1)),
+                ("t/a.py", "from blog import services", "", None),
+                ("t/a.py", "import blog.services as s", "s", Some(1)),
+                ("t/a.py", "import blog.services", "blog.services", Some(1)),
+                ("blog/a.py", "from .services import *", "", Some(1)),
+                ("blog/t/a.py", "from ..services import process", "", Some(1)),
+                ("t/a.py", "from shop.services import other", "", None),
+                ("t/a.py", "from services import process", "", None),
+                ("t/a.py", both, "", Some(0)),
+                ("t/a.py", both, "blog.services", Some(1)),
+                ("t/a.py", "process()", "", None),
+                ("shop/a.py", "from services import process", "", Some(0)),
+                (
+                    "blog/t/a.py",
+                    "from myshop.services import process",
+                    "",
+                    None,
+                ),
+                ("shop/services.py", "", "", Some(0)),
+                ("shop/services.py", "", "queue", None),
+            ],
+        );
+        let several = "import {\n  other,\n  process,\n} from '../blog/api.js';";
+        let default = "import api, { other } from './shop/api'";
+        check(
+            ["web/shop/api.ts", "web/blog/api.ts"],
+            "process",
+            &[
+                (
+                    "web/shop/f.ts",
+                    "import { process } from './api';",
+                    "",
+                    Some(0),
+                ),
+                ("web/shop/f.ts", several, "", Some(1)),
+                (
+                    "web/f.ts",
+                    "import * as api from '@/blog/api'",
+                    "api",
+                    Some(1),
+                ),
+                (
+                    "web/f.ts",
+                    "const api = require('./shop/api')",
+                    "api",
+                    Some(0),
+                ),
+                (
+                    "web/f.ts",
+                    "const { process } = require('./shop/api')",
+                    "",
+                    Some(0),
+                ),
+                ("web/f.ts", default, "api", Some(0)),
+                ("web/f.ts", default, "", None),
+                ("web/f.ts", "import { other } from './shop/api'", "x", None),
+            ],
+        );
+        check(
+            ["shop/store/s.go", "blog/store/s.go"],
+            "Open",
+            &[
+                (
+                    "m.go",
+                    "import (\n\t\"x.org/shop/store\"\n)",
+                    "store",
+                    Some(0),
+                ),
+                ("m.go", "import b \"x.org/blog/store\"", "b", Some(1)),
+                ("m.go", "import \"x.org/blog/store\"", "file", None),
+                ("blog/store/s_test.go", "package store", "", Some(1)),
+                ("blog/store/s_test.go", "package store", "resp.Body", None),
+                ("m.go", "import \"x.org/store\"", "store", None),
+            ],
+        );
+        check(
+            ["a/app/s.py", "b/src/app/s.py"],
+            "run",
+            &[
+                ("a/t/x.py", "from app.s import run", "", Some(0)),
+                ("b/t/x.py", "from app.s import run", "", Some(1)),
+                ("t/x.py", "from app.s import run", "", None),
+            ],
+        );
+        // A package from elsewhere, and a method.
         let json = ["app/json.py", "app/serial.py"];
-        check_import("t/a.py", "import json", &json, "dumps", None);
+        check(json, "dumps", &[("app/t.py", "import json", "json", None)]);
         let path = ["src/path.ts", "src/url.ts"];
-        check_import(
-            "src/a.ts",
-            "import { join } from 'path'",
-            &path,
+        check(
+            path,
             "join",
-            None,
+            &[("src/a.ts", "import { join } from 'path'", "", None)],
         );
         let http = ["http/a.go", "web/a.go"];
-        check_import("m.go", "import \"net/http\"", &http, "Get", None);
-    }
-
-    fn check_import(file: &str, text: &str, defined: &[&str], name: &str, meant: Option<usize>) {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(file);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-        std::fs::write(dir.path().join("go.mod"), "module x.org\n").unwrap();
-        let defined: Vec<Definition> = defined
-            .iter()
-            .map(|d| Definition {
-                file: d.to_string(),
-                qname: name.to_string(),
-            })
-            .collect();
-        let mut files = Files::new(dir.path());
-        for (i, target) in defined.iter().enumerate() {
-            let found = files.means(file, true, target, &defined);
-            assert_eq!(found, meant == Some(i), "{text} in {file} for {target:?}");
-        }
+        check(
+            http,
+            "Get",
+            &[("m.go", "import \"net/http\"", "http", None)],
+        );
+        let repo = ["shop/repo.py", "shop/cache.py"];
+        check(
+            repo,
+            "Repo.get",
+            &[("t.py", "from shop.repo import Repo", "Repo", None)],
+        );
     }
 
     #[test]

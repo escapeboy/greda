@@ -139,7 +139,7 @@ fn callers_of(conn: &Connection, qname: &str) -> Result<Vec<TraceHit>> {
         // is for this definition; `api.save()`, or one from elsewhere, can be for any.
         let mut stmt = conn.prepare_cached(
             "SELECT DISTINCT src.qname, src.file, e.provenance, dst.qname = ?2
-                    AND ((src.file = ?1 AND e.confidence = 1) OR NOT EXISTS(
+                    AND ((src.file = ?1 AND e.confidence > 0.5) OR NOT EXISTS(
                          SELECT 1 FROM nodes o WHERE o.qname = ?2 AND o.file NOT IN ('', ?1)))
                FROM edges e
                JOIN nodes dst ON dst.id = e.dst
@@ -225,7 +225,8 @@ fn callees_from(conn: &Connection, ids: Vec<i64>) -> Result<Vec<TraceHit>> {
     let mut stmt = conn.prepare_cached(
         "SELECT DISTINCT dst.qname, dst.file, e.provenance,
                 dst.file != '' OR instr(dst.qname, '::') > 0 OR substr(dst.qname, 1, 1) = '\\',
-                src.file != dst.file OR e.confidence < 1
+                src.file != dst.file OR e.confidence < 1,
+                src.file = dst.file AND e.confidence > 0.5
            FROM edges e JOIN nodes dst ON dst.id = e.dst JOIN nodes src ON src.id = e.src
           WHERE e.edge_type = 'CALLS' AND e.src = ?1",
     )?;
@@ -235,8 +236,12 @@ fn callees_from(conn: &Connection, ids: Vec<i64>) -> Result<Vec<TraceHit>> {
     )?;
     let mut hits = Vec::new();
     for id in ids {
-        for row in stmt.query_map([id], |r| Ok((row_to_hit(r)?, r.get::<_, bool>(4)?)))? {
-            let (mut hit, unsure) = row?;
+        for row in stmt.query_map([id], |r| {
+            Ok((row_to_hit(r)?, r.get::<_, bool>(4)?, r.get::<_, bool>(5)?))
+        })? {
+            // `own`: the caller writes `save()` where its file defines it. It can write
+            // `api.save()` as well.
+            let (mut hit, unsure, own) = row?;
             if hit.file.is_empty() || !unsure || !crate::graph::names_are_per_file(&hit.file) {
                 hits.push(hit);
                 continue;
@@ -246,12 +251,21 @@ fn callees_from(conn: &Connection, ids: Vec<i64>) -> Result<Vec<TraceHit>> {
                     r.get(0)
                 })?
                 .collect::<std::result::Result<_, _>>()?;
+            if own {
+                hits.push(hit.clone());
+            }
             hit.exact = files.len() < 2;
+            let its_own = std::mem::take(&mut hit.file);
+            let files = files.into_iter().filter(|f| !own || *f != its_own);
+            let files: Vec<String> = files.collect();
+            if hit.exact && own {
+                continue;
+            }
             if hit.exact {
+                hit.file = its_own;
                 hits.push(hit);
             } else if files.len() as i64 > SHARED_LISTED {
                 // Any of too many to list: the name alone.
-                hit.file.clear();
                 hits.push(hit);
             } else {
                 hits.extend(files.into_iter().map(|file| TraceHit {
@@ -738,6 +752,40 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_function_can_call_its_own_and_another_of_one_name() {
+        let dir = tempfile::tempdir().unwrap();
+        for (file, body) in [
+            (
+                "plugin.py",
+                "def load():\n    pass\n\ndef setup():\n    load()\n",
+            ),
+            (
+                "cli.py",
+                "import plugin\n\ndef setup():\n    pass\n\ndef main():\n    setup()\n    plugin.setup()\n",
+            ),
+        ] {
+            std::fs::write(dir.path().join(file), body).unwrap();
+        }
+        let mut store = crate::graph::Store::open_in_memory().unwrap();
+        crate::index::index_project(dir.path(), &mut store).unwrap();
+        let conn = store.conn();
+        let hits = |hits: Vec<TraceHit>| -> Vec<(String, bool)> {
+            hits.into_iter().map(|h| (h.file, h.exact)).collect()
+        };
+        let both = [
+            ("cli.py".to_string(), true),
+            ("plugin.py".to_string(), false),
+        ];
+        assert_eq!(hits(callees(conn, "main").unwrap()), both);
+        for (symbol, sure) in [("cli.py::setup", true), ("plugin.py::setup", false)] {
+            let found = hits(callers(conn, symbol).unwrap());
+            assert_eq!(found, [("cli.py".to_string(), sure)]);
+        }
+        let path = paths_between(conn, "main", "load", 5, Provenance::Heuristic).unwrap();
+        assert_eq!(path.unwrap(), ["main", "setup", "load"]);
     }
 
     #[test]

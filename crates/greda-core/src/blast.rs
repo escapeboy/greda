@@ -12,7 +12,7 @@
 //! *"3 symbols changed. 2 are covered by 6 tests. `X` has no coverage at all
 //! and 14 inbound call sites."*
 
-use crate::usages::Definition;
+use crate::usages::{Definition, Written};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -39,6 +39,9 @@ pub struct SymbolImpact {
     pub template_uses: u64,
     /// Distinct test symbols reaching this one via a `TESTS` edge, sorted.
     pub covering_tests: Vec<String>,
+    /// Tests that call something of this name, which may be another definition.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub possible_tests: Vec<String>,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -174,6 +177,7 @@ pub fn compute_with(
         // otherwise they are all there is.
         let local = local_name(&qname);
         let mut apart = resolved && qname.contains("::");
+        let mut tests_apart = apart;
         let mut calls = inbound(store.conn(), &qname, local, "CALLS", floor)?;
         let mut tests = inbound(store.conn(), &qname, local, "TESTS", Provenance::Heuristic)?;
         if crate::graph::names_are_per_file(&file) {
@@ -181,26 +185,39 @@ pub fn compute_with(
                 by_name = definitions_by_name(store.conn())?;
             }
             let all = by_name.get(local).map_or(&[][..], Vec::as_slice);
-            if all.len() > 1 {
-                apart = true;
-                let target = Definition {
-                    file: file.clone(),
-                    qname: qname.clone(),
-                };
-                for c in calls.iter_mut().chain(&mut tests) {
-                    // An edge to `Order.total` itself comes from a language server.
-                    c.exact =
-                        (c.exact && qname != local) || lines.means(&c.file, c.plain, &target, all);
+            let target = Definition {
+                file: file.clone(),
+                qname: qname.clone(),
+            };
+            apart = all.len() > 1;
+            tests_apart = true;
+            // A test has to be for this very definition even where the name is the only one
+            // here: `json.dumps()` is a call of the library.
+            let shared = calls.iter_mut().filter(|_| apart);
+            for c in shared.chain(&mut tests) {
+                // An edge to `Order.total` itself comes from a language server.
+                if c.exact && qname != local {
+                    continue;
                 }
+                let receivers = match c.qualified {
+                    true => lines.receivers(store.conn(), &c.qname, &c.file, local)?,
+                    false => Vec::new(),
+                };
+                let call = Written {
+                    plain: c.plain,
+                    receivers,
+                };
+                c.exact = lines.means(&c.file, &call, &target, all);
             }
         }
         let (inbound_calls, possible_calls) = count(&calls, apart);
-        let mut covering_tests: Vec<String> = tests
-            .into_iter()
-            .filter(|c| c.exact || !apart)
-            .map(|c| c.qname)
-            .collect();
-        covering_tests.sort();
+        let (covering, possible): (Vec<Inbound>, Vec<Inbound>) =
+            tests.into_iter().partition(|c| c.exact || !tests_apart);
+        let names = |tests: Vec<Inbound>| {
+            let mut names: Vec<String> = tests.into_iter().map(|c| c.qname).collect();
+            names.sort();
+            names
+        };
         let template_uses = template_uses(&templates, &qname);
         changed_symbols.push(SymbolImpact {
             qname,
@@ -208,7 +225,8 @@ pub fn compute_with(
             inbound_calls,
             possible_calls,
             template_uses,
-            covering_tests,
+            covering_tests: names(covering),
+            possible_tests: names(possible),
         });
     }
     changed_symbols.sort_by(|a, b| a.qname.cmp(&b.qname));
@@ -410,8 +428,10 @@ struct Inbound {
     file: String,
     /// The edge goes to the full name, not to the bare one.
     exact: bool,
-    /// Written `name()`, not `other.name()`.
+    /// Written `name()`.
     plain: bool,
+    /// Written `other.name()`.
+    qualified: bool,
 }
 
 /// The distinct symbols reaching `qname` (or its bare `local` name) via an inbound edge
@@ -425,7 +445,7 @@ fn inbound(
 ) -> Result<Vec<Inbound>> {
     let mut stmt = conn.prepare_cached(
         "SELECT DISTINCT e.src, src.qname, e.provenance, dst.qname = ?1, src.file,
-                e.confidence = 1 FROM edges e
+                e.confidence > 0.5, e.confidence < 1 FROM edges e
          JOIN nodes dst ON dst.id = e.dst
          JOIN nodes src ON src.id = e.src
          WHERE dst.qname IN (?1, ?2) AND e.edge_type = ?3",
@@ -439,6 +459,7 @@ fn inbound(
                 exact: r.get(3)?,
                 file: r.get(4)?,
                 plain: r.get(5)?,
+                qualified: r.get(6)?,
             },
         ))
     })?;
@@ -446,10 +467,11 @@ fn inbound(
     for row in rows {
         let (id, provenance, caller) = row?;
         if floor.admits(&provenance) {
-            let (exact, plain) = (caller.exact, caller.plain);
+            let (exact, plain, qualified) = (caller.exact, caller.plain, caller.qualified);
             let known = seen.entry(id).or_insert(caller);
             known.exact |= exact;
             known.plain |= plain;
+            known.qualified |= qualified;
         }
     }
     Ok(seen.into_values().collect())
@@ -484,8 +506,13 @@ fn sentence_for(symbols: &[SymbolImpact]) -> String {
     } else {
         for s in &uncovered {
             sentence.push_str(&format!(
-                " `{}` has no coverage at all and {} inbound call site{}{}.",
+                " `{}` {} {} inbound call site{}{}.",
                 s.qname,
+                match s.possible_tests.len() {
+                    0 => "has no coverage at all and".to_string(),
+                    1 => "may be covered by 1 test, which calls that name, and has".to_string(),
+                    n => format!("may be covered by {n} tests, which call that name, and has"),
+                },
                 s.inbound_calls,
                 if s.inbound_calls == 1 { "" } else { "s" },
                 match s.possible_calls {

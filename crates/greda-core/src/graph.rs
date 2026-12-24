@@ -3,6 +3,7 @@
 //! S0 provides open + schema application + basic counts. The streaming
 //! bounded-channel writer (architecture.md) lands with lane A.
 
+use crate::model::{BOTH_WAYS, QUALIFIED_CALL};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -169,7 +170,11 @@ impl GraphWriter {
                     "INSERT INTO edges(src, dst, edge_type, provenance, confidence)
                      VALUES (?1, ?2, ?3, ?4, ?5)
                      ON CONFLICT(src, dst, edge_type, provenance)
-                     DO UPDATE SET confidence = max(confidence, excluded.confidence)",
+                     DO UPDATE SET confidence = CASE
+                       WHEN confidence = excluded.confidence THEN confidence
+                       WHEN ?6 IN (confidence, excluded.confidence)
+                         OR ?7 IN (confidence, excluded.confidence) THEN ?7
+                       ELSE max(confidence, excluded.confidence) END",
                 )?;
                 st.execute(params![
                     src,
@@ -177,6 +182,8 @@ impl GraphWriter {
                     rec.edge_type.as_str(),
                     rec.provenance.as_str(),
                     rec.confidence,
+                    QUALIFIED_CALL,
+                    BOTH_WAYS,
                 ])?;
             }
         }

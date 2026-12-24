@@ -89,7 +89,7 @@ Collapses `trace_path` + `detect_changes` + dead-code. Traversal is one concept;
 
 **`orphans`** leaves out the methods Laravel and Livewire call by name (`handle`, `mount`, `rules`), even when they are unused.
 
-**`blast_radius`** = upstream's `detect_changes`, plus the thing they stop one step short of: **intersect with `TESTS` edges.** Output:
+**`blast_radius`** = upstream's `detect_changes`, plus the thing they stop one step short of: **intersect with `TESTS` edges.** Outside PHP a test covers a function only if its imports lead there; tests that merely call the same name, and tests of a method, are listed as `possible_tests`. Output:
 
 > *"You changed 3 symbols. 2 are covered by 6 tests. `OrderService::recalculate` has **no test coverage at all** and 14 inbound call sites."*
 

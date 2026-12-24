@@ -46,6 +46,7 @@ pub fn run(repo: &str, project: Option<String>, json_out: bool) -> Result<()> {
             "possible_calls": s.possible_calls,
             "template_uses": s.template_uses,
             "covering_tests": s.covering_tests,
+            "possible_tests": s.possible_tests,
         })).collect::<Vec<_>>(),
         "removed": report.removed,
         "sentence": report.sentence,
