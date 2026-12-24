@@ -343,6 +343,7 @@ fn stub_label(edge_type: EdgeType) -> NodeLabel {
         EdgeType::Implements => NodeLabel::Interface,
         EdgeType::Imports => NodeLabel::Module,
         EdgeType::UsesType => NodeLabel::Type,
+        EdgeType::Configures => NodeLabel::Resource,
         _ => NodeLabel::Function,
     }
 }

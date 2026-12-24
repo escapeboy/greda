@@ -25,8 +25,8 @@
 //!    the 500 MB cap, not hardcoded — see [`byte_budget`].
 //!
 //! Pass coverage at this tier: discovery → structure → definitions → call sites →
-//! (syntactic) import edges. Import/package *resolution*, HTTP/route linking, IaC,
-//! tests, Louvain and embeddings are later lanes/passes.
+//! (syntactic) import edges, and infrastructure files ([`crate::iac`]).
+//! Import/package *resolution*, HTTP/route linking, tests, Louvain and embeddings are later lanes/passes.
 
 use std::sync::{Condvar, Mutex};
 
@@ -406,9 +406,13 @@ pub fn refresh(root: &Path, store: &mut Store) -> Result<Vec<String>> {
 const INDEXED_AT_MS: &str = "indexed_at_ms";
 
 fn parse_one(root: &Path, rel_file: &str) -> Option<Vec<GraphOp>> {
-    let lang = Language::from_path(rel_file)?;
     // The path can come from the graph, which can come from a cloned repository.
-    let mmap = map_file(&crate::registry::file_in_repo(root, rel_file)?)?;
+    let path = crate::registry::file_in_repo(root, rel_file)?;
+    if crate::iac::is_iac_path(rel_file) {
+        return extract_iac(&path, rel_file);
+    }
+    let lang = Language::from_path(rel_file)?;
+    let mmap = map_file(&path)?;
     let src: &[u8] = &mmap;
     let mut parser = Parser::new();
     parser
@@ -416,6 +420,11 @@ fn parse_one(root: &Path, rel_file: &str) -> Option<Vec<GraphOp>> {
         .expect("grammar loads for a supported language");
     let tree = parser.parse(src, None)?;
     Some(QueryExtractor::new(lang).extract(&tree, src, rel_file))
+}
+
+fn extract_iac(path: &Path, rel: &str) -> Option<Vec<GraphOp>> {
+    let bytes = map_file(path)?;
+    Some(crate::iac::extract(&String::from_utf8_lossy(&bytes), rel))
 }
 
 /// Drop the nodes of `rel_file` that its current source no longer defines.
@@ -472,6 +481,9 @@ fn remove_stale(
 /// file is empty/unreadable, or parsing fails — such files are skipped, not fatal.
 fn extract_file(registry: &Registry, root: &Path, path: &Path) -> Option<Vec<GraphOp>> {
     let rel = rel_path(root, path);
+    if crate::iac::is_iac_path(&rel) {
+        return extract_iac(path, &rel);
+    }
     let lang = Language::from_path(&rel)?;
 
     let mmap = map_file(path)?;
@@ -507,7 +519,11 @@ pub fn rel_path(root: &Path, path: &Path) -> String {
 /// include.
 pub fn is_indexed_path(rel: &str) -> bool {
     let dir = rel.rsplit_once('/').map_or("", |(dir, _)| dir);
-    Language::from_path(rel).is_some() && is_source_dir(dir)
+    is_indexed_name(rel) && is_source_dir(dir)
+}
+
+fn is_indexed_name(name: &str) -> bool {
+    Language::from_path(name).is_some() || crate::iac::is_iac_path(name)
 }
 
 /// Whether a full index descends into `rel` (a [`rel_path`]; empty = the root).
@@ -601,7 +617,7 @@ fn walk(root: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
                     continue;
                 }
                 stack.push(path);
-            } else if ft.is_file() && Language::from_path(&name).is_some() {
+            } else if ft.is_file() && is_indexed_name(&name) {
                 out.push(path);
             }
         }

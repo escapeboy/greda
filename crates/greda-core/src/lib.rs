@@ -14,6 +14,7 @@ pub mod community;
 pub mod embed;
 pub mod error;
 pub mod graph;
+pub mod iac;
 pub mod index;
 pub mod layout;
 pub mod model;
