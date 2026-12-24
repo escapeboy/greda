@@ -206,6 +206,40 @@ mod tests {
     }
 
     #[test]
+    fn a_reader_never_sees_a_half_refreshed_file() {
+        let repo = tempfile::tempdir().unwrap();
+        let file = repo.path().join("a.php");
+        let write = |i: usize| {
+            let calls: String = (0..200).map(|c| format!("f{c}(); ")).collect();
+            std::fs::write(&file, format!("<?php /* {i} */ function a() {{ {calls} }}")).unwrap();
+        };
+        write(0);
+        let db = index_repository(repo.path(), "demo", &|_, _| {}, None)
+            .unwrap()
+            .db;
+        let edges = Store::open(&db).unwrap().edge_count().unwrap();
+        assert!(edges >= 200);
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                let store = Store::open(&db).unwrap();
+                let mut fewest = i64::MAX;
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    fewest = fewest.min(store.edge_count().unwrap());
+                }
+                fewest
+            });
+            let mut store = Store::open(&db).unwrap();
+            for i in 1..40 {
+                write(i);
+                index::reindex_file(repo.path(), "a.php", &mut store).unwrap();
+            }
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(reader.join().unwrap(), edges);
+        });
+    }
+
+    #[test]
     fn refresh_never_reads_outside_the_repo() {
         let outer = tempfile::tempdir().unwrap();
         let repo = outer.path().join("repo");

@@ -101,10 +101,10 @@ impl LaravelMaps {
 
         for path in greda_core::index::php_files(root, &[".git", "node_modules", "storage"]) {
             let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            let path_str = path.to_string_lossy();
+            let path_str = format!("/{}", greda_core::index::rel_path(root, &path));
             let is_provider = name.ends_with("ServiceProvider.php");
             let is_facade = path_str.contains("/Facades/") || name.ends_with("Facade.php");
-            let is_config_app = path_str.ends_with("config/app.php");
+            let is_config_app = path_str.ends_with("/config/app.php");
             // Models: cheap prefilter by directory; content-verified below.
             let maybe_model = path_str.contains("/Models/") || path_str.contains("/Model/");
             if !(is_provider || is_facade || is_config_app || maybe_model) {

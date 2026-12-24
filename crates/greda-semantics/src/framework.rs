@@ -43,16 +43,17 @@ pub fn resolve_framework(root: &Path, store: &Store) -> Result<FrameworkResolve>
 /// and, if this pass ran on it, redo the pass for the files that changed. Returns
 /// those files.
 pub fn refresh(root: &Path, store: &mut Store) -> Result<Vec<String>> {
-    let changed = greda_core::index::refresh(root, store)?;
-    let php: Vec<PathBuf> = changed
-        .iter()
-        .filter(|f| f.ends_with(".php"))
-        .filter_map(|f| greda_core::registry::file_in_repo(root, f))
-        .collect();
-    if !php.is_empty() && was_run(store)? {
-        resolve_files(root, store, &php)?;
-    }
-    Ok(changed)
+    greda_core::index::refresh_with(root, store, |store, changed| {
+        let php: Vec<PathBuf> = changed
+            .iter()
+            .filter(|f| f.ends_with(".php"))
+            .filter_map(|f| greda_core::registry::file_in_repo(root, f))
+            .collect();
+        if !php.is_empty() && was_run(store)? {
+            resolve_files(root, store, &php)?;
+        }
+        Ok(())
+    })
 }
 
 const META_FRAMEWORK: &str = "framework_pass";

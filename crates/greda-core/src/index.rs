@@ -32,11 +32,9 @@ use std::sync::{Condvar, Mutex};
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use crossbeam_channel::bounded;
-use memmap2::Mmap;
 use rayon::prelude::*;
 use tree_sitter::Parser;
 
@@ -291,14 +289,16 @@ pub fn reindex_files(
     rel_files: &[String],
     store: &mut Store,
 ) -> Result<IncrementalStats> {
-    for rel_file in rel_files {
-        replace_file(root, rel_file, store.conn())?;
-    }
-    crate::graph::derive_test_edges(store.conn())?;
-    Ok(IncrementalStats {
-        files_touched: rel_files.len(),
-        nodes: store.node_count()?,
-        edges: store.edge_count()?,
+    store.atomically(|store| {
+        for rel_file in rel_files {
+            replace_file(root, rel_file, store.conn())?;
+        }
+        crate::graph::derive_test_edges(store.conn())?;
+        Ok(IncrementalStats {
+            files_touched: rel_files.len(),
+            nodes: store.node_count()?,
+            edges: store.edge_count()?,
+        })
     })
 }
 
@@ -394,11 +394,24 @@ pub fn mark_indexed(conn: &rusqlite::Connection, started: std::time::SystemTime)
 
 /// Bring the graph up to date with every [`stale_files`] entry. Returns them.
 pub fn refresh(root: &Path, store: &mut Store) -> Result<Vec<String>> {
+    refresh_with(root, store, |_, _| Ok(()))
+}
+
+/// [`refresh`], with a further pass over the changed files. Readers see the result
+/// of both at once.
+pub fn refresh_with(
+    root: &Path,
+    store: &mut Store,
+    pass: impl FnOnce(&Store, &[String]) -> Result<()>,
+) -> Result<Vec<String>> {
     let started = std::time::SystemTime::now();
     let stale = stale_files(root, store)?.unwrap_or_default();
     if !stale.is_empty() {
-        reindex_files(root, &stale, store)?;
-        mark_indexed(store.conn(), started)?;
+        store.atomically(|store| {
+            reindex_files(root, &stale, store)?;
+            pass(store, &stale)?;
+            mark_indexed(store.conn(), started)
+        })?;
     }
     Ok(stale)
 }
@@ -550,10 +563,18 @@ fn skip_dir(name: &str, path: &str) -> bool {
         || SKIP_PATH_SUFFIXES.iter().any(|s| path.ends_with(s))
 }
 
+/// Windows refuses to overwrite a mapped file: an editor could not save while the
+/// file is being indexed. So read it there. `None` for empty or unreadable files.
+#[cfg(windows)]
+fn map_file(path: &Path) -> Option<Vec<u8>> {
+    std::fs::read(path).ok().filter(|bytes| !bytes.is_empty())
+}
+
 /// mmap a file read-only. `None` for empty or unreadable files.
+#[cfg(not(windows))]
 #[allow(unsafe_code)]
-fn map_file(path: &Path) -> Option<Mmap> {
-    let file = File::open(path).ok()?;
+fn map_file(path: &Path) -> Option<memmap2::Mmap> {
+    let file = std::fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
     if len == 0 {
         // mmap of a zero-length file is an error on some platforms; nothing to
@@ -565,7 +586,7 @@ fn map_file(path: &Path) -> Option<Mmap> {
     // files, and a concurrent external truncation would at worst fault a page we
     // never write. This is the standard, accepted use of `memmap2` for read-only
     // scanning.
-    unsafe { Mmap::map(&file).ok() }
+    unsafe { memmap2::Mmap::map(&file).ok() }
 }
 
 /// PHP files under `root`, except in directories named in `skip`. Symlinks are not

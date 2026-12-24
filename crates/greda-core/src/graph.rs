@@ -59,6 +59,23 @@ impl Store {
         self.conn
     }
 
+    /// Run `f` in one transaction, so that no reader sees its work half done.
+    /// Nothing `f` wrote is kept if it fails. Nested calls join the outer one.
+    pub fn atomically<T>(&mut self, f: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
+        if !self.conn.is_autocommit() {
+            return f(self);
+        }
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let done = f(self).and_then(|value| {
+            self.conn.execute_batch("COMMIT")?;
+            Ok(value)
+        });
+        if done.is_err() && !self.conn.is_autocommit() {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+        done
+    }
+
     /// Number of nodes currently stored.
     pub fn node_count(&self) -> Result<i64> {
         Ok(self
@@ -159,7 +176,8 @@ impl GraphWriter {
     }
 
     fn ensure_txn(&mut self, conn: &Connection) -> Result<()> {
-        if !self.in_txn {
+        // Inside `Store::atomically` the transaction is not this writer's.
+        if !self.in_txn && conn.is_autocommit() {
             conn.execute_batch("BEGIN")?;
             self.in_txn = true;
         }
