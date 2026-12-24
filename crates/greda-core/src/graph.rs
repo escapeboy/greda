@@ -117,6 +117,8 @@ impl Store {
 pub struct GraphWriter {
     interner: StringInterner<StringBackend>,
     ids: HashMap<DefaultSymbol, i64>,
+    /// The definitions of the file being written: a name used there means its own first.
+    local: HashMap<DefaultSymbol, i64>,
     pending: u64,
     batch_size: u64,
     in_txn: bool,
@@ -134,10 +136,23 @@ impl GraphWriter {
         Self {
             interner: StringInterner::new(),
             ids: HashMap::new(),
+            local: HashMap::new(),
             pending: 0,
             batch_size: 2048,
             in_txn: false,
         }
+    }
+
+    /// Apply the ops of one file: what it defines first, then what it refers to.
+    pub fn apply_file(&mut self, conn: &Connection, ops: &[GraphOp]) -> Result<()> {
+        self.local.clear();
+        let (nodes, edges): (Vec<_>, Vec<_>) =
+            ops.iter().partition(|op| matches!(op, GraphOp::Node(_)));
+        for op in nodes.into_iter().chain(edges) {
+            self.apply(conn, op)?;
+        }
+        self.local.clear();
+        Ok(())
     }
 
     /// Apply one graph op, inserting inside the current batch transaction.
@@ -197,6 +212,20 @@ impl GraphWriter {
     /// qname to its real label/location. Returns the row id.
     fn upsert_node(&mut self, conn: &Connection, rec: &NodeRecord) -> Result<i64> {
         let sym = self.interner.get_or_intern(&rec.qname);
+        if let Some(&id) = self.local.get(&sym) {
+            return Ok(id);
+        }
+        let id = self.upsert_definition(conn, rec, sym)?;
+        self.local.insert(sym, id);
+        Ok(id)
+    }
+
+    fn upsert_definition(
+        &mut self,
+        conn: &Connection,
+        rec: &NodeRecord,
+        sym: DefaultSymbol,
+    ) -> Result<i64> {
         if let Some(&id) = self.ids.get(&sym) {
             // Upgrade a stub (empty file) once its real definition arrives.
             conn.prepare_cached(
@@ -210,7 +239,11 @@ impl GraphWriter {
                 rec.end_line,
                 id,
             ])?;
-            return Ok(id);
+            // A PHP class has one name in the whole project. Elsewhere `main` in another
+            // file is another function.
+            if conn.changes() > 0 || !names_are_per_file(&rec.file) {
+                return Ok(id);
+            }
         }
         // A prior — possibly separate-process — writer may have left a
         // located-nowhere stub for this qname (referenced before it was
@@ -290,7 +323,7 @@ impl GraphWriter {
     /// definition has been written for it.
     fn resolve_or_stub(&mut self, conn: &Connection, qname: &str, label: NodeLabel) -> Result<i64> {
         let sym = self.interner.get_or_intern(qname);
-        if let Some(&id) = self.ids.get(&sym) {
+        if let Some(&id) = self.local.get(&sym).or_else(|| self.ids.get(&sym)) {
             return Ok(id);
         }
         // A prior — possibly separate-process — writer may already have LOCATED
@@ -326,6 +359,11 @@ impl GraphWriter {
         self.ids.insert(sym, id);
         Ok(id)
     }
+}
+
+/// Whether two files of this kind can define one name and mean two things.
+pub fn names_are_per_file(file: &str) -> bool {
+    !file.ends_with(".php")
 }
 
 /// Derive `TESTS` edges from already-written `CALLS` edges (build-plan S6 —

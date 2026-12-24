@@ -456,3 +456,20 @@ fn a_vague_type_does_not_hide_a_better_one() {
         assert_eq!(runs(code).0, ["App\\A::run"], "{code}");
     }
 }
+
+#[test]
+fn a_method_is_found_in_any_letter_case() {
+    let src = "<?php namespace App; class A { function run(): B {} } class B { function go(){} }
+        class C { function x(A $a){ $a->Run()->GO(); } }";
+    let project = Project::read(&[src.as_bytes().to_vec()]);
+    let calls = project.calls(
+        src.as_bytes(),
+        "a.php",
+        &QueryExtractor::new(Language::Php),
+        &LaravelMaps::default(),
+    );
+    let mut targets: Vec<_> = calls.iter().flat_map(|c| &c.targets).collect();
+    targets.sort();
+    assert_eq!(targets, ["App\\A::run", "App\\B::go"]);
+    assert!(calls.iter().all(|c| c.complete));
+}

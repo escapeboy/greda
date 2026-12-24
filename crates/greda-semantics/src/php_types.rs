@@ -300,6 +300,8 @@ pub struct Project {
     unnamed: BTreeSet<String>,
     /// `scopeActive`, for every query scope.
     scopes: HashSet<String>,
+    /// Method names by their lower case.
+    methods: HashMap<String, BTreeSet<String>>,
     children: HashMap<String, Vec<String>>,
     /// Event class → the `handle` methods that take it.
     listeners: HashMap<String, Vec<String>>,
@@ -529,7 +531,7 @@ fn templates(src: &[u8]) -> HashSet<String> {
         .collect()
 }
 
-fn without_comments(statement: &str) -> String {
+pub(crate) fn without_comments(statement: &str) -> String {
     let mut out = String::new();
     let mut rest = statement;
     while let Some(at) = rest.find(['/', '#']) {
@@ -757,7 +759,13 @@ impl Project {
                 .extend(&m.refs);
         }
         let names = self.classes.values().flat_map(|c| c.methods.keys());
-        self.scopes = names.filter(|m| m.starts_with("scope")).cloned().collect();
+        for name in names {
+            if name.starts_with("scope") {
+                self.scopes.insert(name.clone());
+            }
+            let spellings = self.methods.entry(name.to_lowercase()).or_default();
+            spellings.insert(name.clone());
+        }
         let mut users = Vec::new();
         for (name, class) in &self.classes {
             for parent in class.parents.iter().chain(&class.traits) {
@@ -934,6 +942,14 @@ impl Project {
                 .get(class)
                 .is_some_and(|c| c.methods.contains_key(method)),
             None => self.functions.contains_key(target),
+        }
+    }
+
+    /// PHP does not mind the case of a method name: `written` as the code declares it.
+    fn method_name<'s>(&'s self, written: &'s str) -> &'s str {
+        match self.methods.get(&written.to_lowercase()) {
+            Some(all) if !all.contains(written) => all.first().map_or(written, String::as_str),
+            _ => written,
         }
     }
 
@@ -2321,7 +2337,9 @@ impl Reader<'_> {
             let function = call.child_by_field_name("function")?;
             return Some(self.function(text(function, self.src)));
         }
-        let method = text(call.child_by_field_name("name")?, self.src);
+        let method = self
+            .project
+            .method_name(text(call.child_by_field_name("name")?, self.src));
         let on = match call.child_by_field_name("object") {
             Some(object) => self.infer(object, scope),
             None => self.class_reference(call.child_by_field_name("scope")?, scope),
@@ -2427,7 +2445,9 @@ impl Reader<'_> {
             return;
         };
         let at = name.start_position();
-        let method = text(name, self.src);
+        let written = text(name, self.src);
+        let project = self.project;
+        let method = project.method_name(written);
         let object = node.child_by_field_name("object");
         let named = node.child_by_field_name("scope").map(|n| text(n, self.src));
         // `A::run()` and `parent::run()` run just that one.
@@ -2904,7 +2924,7 @@ impl Reader<'_> {
         else {
             return Vec::new();
         };
-        let method = text(name, self.src);
+        let method = self.project.method_name(text(name, self.src));
         let first = arguments(call).into_iter().next();
         each(on, |t| self.returns(t, method, first))
     }

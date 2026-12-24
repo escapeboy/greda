@@ -50,6 +50,9 @@ pub fn calls_resolved(conn: &Connection) -> Result<bool> {
 
 /// The full name of `symbol` when it names exactly one, else `symbol` itself.
 pub fn canonical(conn: &Connection, symbol: &str) -> Result<String> {
+    if in_file(conn, symbol)?.is_some() {
+        return Ok(symbol.to_string());
+    }
     let mut stmt = conn.prepare_cached("SELECT qname FROM nodes WHERE id = ?1")?;
     let mut names = definitions(conn, symbol)?
         .into_iter()
@@ -62,6 +65,48 @@ pub fn canonical(conn: &Connection, symbol: &str) -> Result<String> {
     })
 }
 
+/// The file and the name of `scripts/build.py::main`, which tells apart the functions
+/// that have one name in several files.
+pub fn in_file<'s>(conn: &Connection, symbol: &'s str) -> Result<Option<(&'s str, &'s str)>> {
+    let Some((file, name)) = symbol.split_once("::") else {
+        return Ok(None);
+    };
+    let known: bool = file.contains('.')
+        && conn
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM nodes WHERE file = ?1 AND qname = ?2)")?
+            .query_row([file, name], |r| r.get(0))?;
+    Ok(known.then_some((file, name)))
+}
+
+/// What to call each of [`definitions`]: its qname, with the file in front when another
+/// file defines the same one.
+pub fn labels(conn: &Connection, symbol: &str) -> Result<Vec<(i64, String)>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT qname, file, (SELECT count(DISTINCT o.file) FROM nodes o
+                               WHERE o.qname = n.qname AND o.file != '')
+           FROM nodes n WHERE id = ?1",
+    )?;
+    let mut out: Vec<(i64, String)> = Vec::new();
+    for id in definitions(conn, symbol)? {
+        let (qname, file, files) = stmt.query_row([id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        })?;
+        let label = if files > 1 && crate::graph::names_are_per_file(&file) {
+            format!("{file}::{qname}")
+        } else {
+            qname
+        };
+        if out.iter().all(|(_, l)| *l != label) {
+            out.push((id, label));
+        }
+    }
+    Ok(out)
+}
+
 /// Callers of `symbol` — distinct sources of an inbound `CALLS` edge to it, or to its
 /// bare name. Ordered by (file, qname), exact ones first within a caller.
 pub fn callers(conn: &Connection, symbol: &str) -> Result<Vec<TraceHit>> {
@@ -69,6 +114,20 @@ pub fn callers(conn: &Connection, symbol: &str) -> Result<Vec<TraceHit>> {
 }
 
 fn callers_of(conn: &Connection, qname: &str) -> Result<Vec<TraceHit>> {
+    if let Some((file, name)) = in_file(conn, qname)? {
+        // A call in another file that defines the name itself is not for this one. A call
+        // in a file that does not can be for any of them.
+        let mut stmt = conn.prepare_cached(
+            "SELECT DISTINCT src.qname, src.file, e.provenance, src.file = ?1
+               FROM edges e
+               JOIN nodes dst ON dst.id = e.dst
+               JOIN nodes src ON src.id = e.src
+              WHERE e.edge_type = 'CALLS' AND dst.qname = ?2
+                AND (dst.file = ?1 OR src.file != dst.file)
+              ORDER BY src.file, src.qname",
+        )?;
+        return collect(stmt.query_map([file, name], row_to_hit)?);
+    }
     let mut stmt = conn.prepare_cached(
         "SELECT DISTINCT src.qname, src.file, e.provenance, dst.qname = ?1
            FROM edges e
@@ -89,6 +148,13 @@ pub fn definitions(conn: &Connection, symbol: &str) -> Result<Vec<i64>> {
     let exact = ids(conn, "qname = ?1", symbol)?;
     if !exact.is_empty() {
         return Ok(exact);
+    }
+    if let Some((file, name)) = in_file(conn, symbol)? {
+        let mut stmt = conn.prepare_cached(
+            "SELECT id FROM nodes WHERE file = ?1 AND qname = ?2 ORDER BY start_line",
+        )?;
+        let rows = stmt.query_map([file, name], |r| r.get(0))?;
+        return Ok(rows.collect::<std::result::Result<_, _>>()?);
     }
     for (qualified, separator) in [("::", '\\'), (".", '.')] {
         if symbol.contains(qualified) {

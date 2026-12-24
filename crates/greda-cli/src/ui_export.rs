@@ -203,25 +203,17 @@ struct WirePos {
 /// `overflow` count.
 const MAX_ARCH_MODULES: usize = 40;
 
-/// Derive a module key from a repo-relative file path: its directory, at most two
-/// levels deep (e.g. `app/Services/Foo/Bar.php` → `app/Services`, `config/app.php`
-/// → `config`). Files at the top share `(root)`; file-less/external symbols
-/// collapse to `(external)`. Directory-based
-/// (not namespace-based) so it works for any language, and matches how a
-/// developer thinks about "the Services folder calls the Models folder".
-fn module_key(file: &str) -> String {
+/// The module of a repo-relative file: its directory ([`greda_core::layout::module_of`]).
+/// Files at the top share `(root)`; external symbols collapse to `(external)`.
+/// Directory-based (not namespace-based) so it works for any language, and matches how
+/// a developer thinks about "the Services folder calls the Models folder".
+fn module_key(file: &str, levels: usize) -> String {
     if file.is_empty() {
         return "(external)".to_string();
     }
-    let parts: Vec<&str> = Path::new(file)
-        .components()
-        .filter_map(|c| c.as_os_str().to_str())
-        .collect();
-    match parts.len() {
-        0 => "(external)".to_string(),
-        1 => "(root)".to_string(),
-        2 => parts[0].to_string(),
-        _ => format!("{}/{}", parts[0], parts[1]),
+    match greda_core::layout::module_of(file, levels) {
+        top if top.is_empty() => "(root)".to_string(),
+        module => module,
     }
 }
 
@@ -243,6 +235,11 @@ fn is_bare_name_stub(file: &str, qname: &str) -> bool {
 /// name their target exactly (imports, route handlers). Computed over the ENTIRE db, not the rooted call-chain subgraph — this is the
 /// "from above" view the app never had before.
 fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<serde_json::Value> {
+    let all_files: Vec<String> = conn
+        .prepare("SELECT DISTINCT file FROM nodes WHERE file != ''")?
+        .query_map([], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    let levels = greda_core::layout::module_levels(all_files.iter().map(String::as_str));
     // node id → (module, qname). One pass over all nodes.
     let mut node_module: BTreeMap<i64, String> = BTreeMap::new();
     let mut node_qname: BTreeMap<i64, String> = BTreeMap::new();
@@ -265,7 +262,7 @@ fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<se
             if is_bare_name_stub(&file, &qname) {
                 continue;
             }
-            let m = module_key(&file);
+            let m = module_key(&file, levels);
             node_module.insert(id, m.clone());
             node_qname.insert(id, qname);
             *symbols.entry(m.clone()).or_insert(0) += 1;
@@ -539,7 +536,12 @@ pub fn run(
         adj.entry(e.dst).or_default().insert(e.src);
     }
 
-    // Choose a root: the requested qname, else the highest-degree node (a hub —
+    let located: BTreeSet<i64> = conn
+        .prepare("SELECT id FROM nodes WHERE file != ''")?
+        .query_map([], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+
+    // Choose a root: the requested qname, else the highest-degree node of the project (a hub —
     // the most useful "what calls this and what does it call" centre). Ties break
     // by ascending id so the selection is deterministic.
     let root_id = match &root {
@@ -552,9 +554,11 @@ pub fn run(
             .with_context(|| format!("root qname `{qname}` not found in db"))?,
         None => *adj
             .iter()
+            // `is_null` has more callers than anything, and says nothing about the project.
+            .filter(|(id, _)| located.contains(id) || located.is_empty())
             .max_by(|a, b| a.1.len().cmp(&b.1.len()).then(b.0.cmp(a.0)))
             .map(|(id, _)| id)
-            .expect("adjacency non-empty (edges non-empty)"),
+            .expect("every edge starts at a located node"),
     };
 
     // Deterministic BFS from the root, capped at `max_nodes`.
@@ -759,7 +763,7 @@ mod tests {
             ("main.go", "(root)"),
             ("", "(external)"),
         ] {
-            assert_eq!(module_key(file), module);
+            assert_eq!(module_key(file, 2), module);
         }
     }
 

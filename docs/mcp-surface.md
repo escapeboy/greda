@@ -85,7 +85,7 @@ Collapses `trace_path` + `detect_changes` + dead-code. Traversal is one concept;
   "max_callers": 60 }              // with resolve: caller fan-out cap
 ```
 
-**`callers`** answers with places, not only names: each caller has `calls`, the lines that make the call. The answer has four parts. `results` are calls resolved to this symbol. `possible` are calls of a method with this name on an object whose class the code does not declare. `elsewhere` names the other classes on which calls of the same name were placed, with a count, in case one was placed wrongly. `templates` are Blade lines that name it. When the symbol is not defined (it was just renamed or removed), `possible` lists the calls left behind. An ambiguous short name returns the candidates.
+**`callers`** answers with places, not only names: each caller has `calls`, the lines that make the call. The answer has four parts. `results` are calls resolved to this symbol. `possible` are calls of a method with this name on an object whose class the code does not declare. `elsewhere` names the other classes on which calls of the same name were placed, with a count, in case one was placed wrongly. `templates` are Blade lines that name it. When the symbol is not defined (it was just renamed or removed), `possible` lists the calls left behind. An ambiguous short name returns the candidates. Outside PHP, functions that share a name in several files are told apart as `scripts/build.py::main`.
 
 **`orphans`** leaves out the methods Laravel and Livewire call by name (`handle`, `mount`, `rules`), even when they are unused.
 

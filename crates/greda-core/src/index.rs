@@ -211,9 +211,7 @@ pub fn index_project_with(
         let writer = scope.spawn(move || -> Result<(i64, i64)> {
             let mut w = GraphWriter::new();
             while let Ok((ops, charge)) = rx.recv() {
-                for op in &ops {
-                    w.apply(store.conn(), op)?;
-                }
+                w.apply_file(store.conn(), &ops)?;
                 drop(ops);
                 budget.release(charge);
             }
@@ -317,9 +315,7 @@ fn replace_file(root: &Path, rel_file: &str, conn: &rusqlite::Connection) -> Res
         })
         .collect();
     let mut writer = GraphWriter::new();
-    for op in &ops {
-        writer.apply(conn, op)?;
-    }
+    writer.apply_file(conn, &ops)?;
     writer.finish(conn)?;
     remove_stale(conn, rel_file, &defined)?;
     crate::search::refresh_fts(conn, rel_file)

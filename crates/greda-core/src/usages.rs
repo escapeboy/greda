@@ -91,7 +91,9 @@ pub fn callers(
 ) -> Result<Callers> {
     let symbol = trace::canonical(conn, symbol)?;
     let walk = trace::walk(conn, &symbol, Direction::Callers, depth, floor, limit)?;
-    let split = trace::calls_resolved(conn)? && symbol.contains("::");
+    let in_file = trace::in_file(conn, &symbol)?.is_some();
+    let member = symbol.contains("::") && !in_file;
+    let split = in_file || (trace::calls_resolved(conn)? && member);
     let mut files = Files::new(root);
     let mut out = Callers {
         callers: Vec::new(),
@@ -118,7 +120,7 @@ pub fn callers(
             out.possible.push(usage);
         }
     }
-    if out.symbol.contains("::")
+    if member
         && out.callers.is_empty()
         && out.possible.is_empty()
         && floor <= Provenance::Syntactic
@@ -126,12 +128,12 @@ pub fn callers(
     {
         out.unplaced = unplaced(conn, &mut files, &out.symbol)?.0;
     }
-    if split {
+    if split && member {
         out.elsewhere = elsewhere(conn, &out.symbol)?;
         out.elsewhere_total = out.elsewhere.len();
         out.elsewhere.truncate(ELSEWHERE_LISTED);
     }
-    if out.symbol.contains("::") {
+    if member {
         let templates = Templates::read(root);
         out.templates = templates.uses(trace::local_name(&out.symbol));
         out.templates.truncate(TEMPLATE_LINES);
@@ -272,6 +274,8 @@ fn naming(span: &[String], first: usize, callee: &str) -> Vec<Line> {
     patterns.push(format!(
         r#"(?:->|::|\.){name}\b|(?:^|[^\w$]){name}\s*\(|['"]{name}['"]"#
     ));
+    // PHP does not mind the case.
+    patterns.push(format!(r"(?i)(?:->|::){name}\s*\("));
     // A job is dispatched, an event fired, by its class.
     if !short.is_empty() {
         patterns.push(format!(r"\b{short}\b"));
@@ -376,7 +380,39 @@ mod tests {
         assert_eq!(found("return new Pay(1);", "J\\Pay::__construct"), [10]);
         assert_eq!(found("Pay::dispatch($o);", "J\\Pay::handle"), [10]);
         assert_eq!(found("->call('save')", "L\\Form::save"), [10]);
+        assert_eq!(found("$a = 1;\n$b->Pay();", "S::pay"), [11]);
         assert!(found("public function pay() {", "S::pay").is_empty());
+    }
+
+    #[test]
+    fn functions_of_one_name_in_several_files_are_told_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, body: &str| std::fs::write(dir.path().join(name), body).unwrap();
+        write("a.py", "def main():\n    pass\n\ndef one():\n    main()\n");
+        write("b.py", "def main():\n    pass\n\ndef two():\n    main()\n");
+        write("c.py", "from a import main\n\ndef three():\n    main()\n");
+        let mut store = crate::graph::Store::open_in_memory().unwrap();
+        crate::index::index_project(dir.path(), &mut store).unwrap();
+        let check = |store: &crate::graph::Store| {
+            let conn = store.conn();
+            let labels = trace::labels(conn, "main").unwrap();
+            let labels: Vec<_> = labels.iter().map(|(_, l)| l.as_str()).collect();
+            assert_eq!(labels, ["a.py::main", "b.py::main"]);
+            let found =
+                callers(conn, dir.path(), "a.py::main", 1, Provenance::Heuristic, 9).unwrap();
+            let names = |u: &[Usage]| {
+                u.iter()
+                    .map(|u| u.hit.hit.qname.clone())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(names(&found.callers), ["one"]);
+            assert_eq!(names(&found.possible), ["three"]);
+        };
+        check(&store);
+        for file in ["a.py", "b.py", "c.py"] {
+            crate::index::reindex_files(dir.path(), &[file.to_string()], &mut store).unwrap();
+            check(&store);
+        }
     }
 
     #[test]

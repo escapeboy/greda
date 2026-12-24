@@ -275,6 +275,33 @@ pub struct ModuleRow {
     pub order: u32,
 }
 
+/// The directory of `file`, at most `levels` deep. Empty for a file at the top.
+pub fn module_of(file: &str, levels: usize) -> String {
+    let dirs = file.rsplit_once('/').map_or("", |(dirs, _)| dirs);
+    let parts: Vec<&str> = dirs.split('/').take(levels).collect();
+    parts.join("/")
+}
+
+/// How deep to cut the directories of a project into modules: two levels
+/// (`app/Services`), or more where one directory would hold nearly everything
+/// (`src/Illuminate`).
+pub fn module_levels<'f>(files: impl Iterator<Item = &'f str> + Clone) -> usize {
+    const DEEPEST: usize = 5;
+    let total = files.clone().count();
+    (2..DEEPEST)
+        .find(|&levels| {
+            let mut sizes = std::collections::HashMap::new();
+            for file in files.clone() {
+                *sizes.entry(module_of(file, levels)).or_insert(0usize) += 1;
+            }
+            sizes
+                .values()
+                .max()
+                .is_none_or(|&largest| largest * 4 <= total * 3)
+        })
+        .unwrap_or(2)
+}
+
 /// Arrange modules in layers, so that dependencies point down. In a cycle, the
 /// weakest dependencies are the ones that point up.
 pub fn module_layers(graph: &ModuleGraph) -> Vec<ModuleRow> {
@@ -517,6 +544,26 @@ mod tests {
         });
         rows.sort_by_key(|r| r.id);
         rows.iter().map(|r| r.layer).collect()
+    }
+
+    #[test]
+    fn modules_go_deeper_where_one_directory_holds_everything() {
+        let app = [
+            "app/Models/A.php",
+            "app/Http/B.php",
+            "config/c.php",
+            "d.php",
+        ];
+        assert_eq!(module_levels(app.into_iter()), 2);
+        let library = [
+            "src/Lib/Cache/A.php",
+            "src/Lib/Http/B.php",
+            "src/Lib/Http/C.php",
+        ];
+        assert_eq!(module_levels(library.into_iter()), 3);
+        assert_eq!(module_levels(["src/Lib/A.php"].into_iter()), 2);
+        let names = ["app/Http/Api/B.php", "config/c.php", "d.php"].map(|f| module_of(f, 2));
+        assert_eq!(names, ["app/Http", "config", ""]);
     }
 
     #[test]

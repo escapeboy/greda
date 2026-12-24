@@ -596,9 +596,14 @@ fn trace_graph(o: &mut Open, a: &TraceArgs, floor: Provenance) -> Result<Value, 
             }
             match definition {
                 Some(id) => {
-                    out["definition"] =
-                        views::card(&o.store, &o.project, id, &[ReadSection::Signature], 0)
-                            .map_err(core_error)?;
+                    let card = views::card(&o.store, &o.project, id, &[ReadSection::Signature], 0)
+                        .map_err(core_error)?;
+                    let fields = ["qname", "file", "start_line", "end_line", "signature"];
+                    out["definition"] = fields
+                        .iter()
+                        .filter_map(|f| Some((f.to_string(), card.get(*f)?.clone())))
+                        .collect::<serde_json::Map<_, _>>()
+                        .into();
                 }
                 None => {
                     out["message"] = json!(format!(
@@ -668,7 +673,9 @@ impl ServerHandler for GredaServer {
                  `possible` are same-named calls on an object whose class is not fully known, so \
                  look at those lines too; \
                  `elsewhere` says where the other calls of that name went, in case one was \
-                 placed on the wrong class; `templates` are Blade lines.\n\
+                 placed on the wrong class; `templates` are Blade lines. Do not repeat it with grep, \
+                 which brings back every method of that name. In PHP it misses about 4 callers in \
+                 100, so search for the name in strings and run the tests after a rename.\n\
                  - After an edit, before you call it done: greda_trace `blast_radius`. It lists \
                  the changed symbols, the tests that cover them, and callers left on anything \
                  you removed or renamed.\n\

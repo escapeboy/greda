@@ -391,15 +391,13 @@ pub struct Candidate {
 pub fn resolve(conn: &Connection, name: &str) -> Result<Resolved> {
     let mut first = None;
     let mut candidates: Vec<Candidate> = Vec::new();
-    for id in trace::definitions(conn, name)? {
+    for (id, qname) in trace::labels(conn, name)? {
         let Some(s) = symbol(conn, id)? else { continue };
         first.get_or_insert(id);
-        if candidates.iter().all(|c| c.qname != s.qname) {
-            candidates.push(Candidate {
-                qname: s.qname,
-                file: s.file,
-            });
-        }
+        candidates.push(Candidate {
+            qname,
+            file: s.file,
+        });
     }
     Ok(match first {
         None => Resolved::Missing,
@@ -492,6 +490,23 @@ pub fn card(
 }
 
 /// `callers`, `possible` and `templates` of `symbol` ([`usages`]).
+/// `hits` without what goes without saying: `exact` when it is,
+/// and `depth` in an answer one hop deep. An agent pays for each field it reads.
+fn brief(hits: impl serde::Serialize, depth: usize) -> Value {
+    let mut hits = json!(hits);
+    for hit in hits.as_array_mut().into_iter().flatten() {
+        if let Some(hit) = hit.as_object_mut() {
+            if hit.get("exact") == Some(&json!(true)) {
+                hit.remove("exact");
+            }
+            if depth == 1 {
+                hit.remove("depth");
+            }
+        }
+    }
+    hits
+}
+
 pub fn put_callers(
     out: &mut Value,
     store: &Store,
@@ -508,12 +523,12 @@ pub fn put_callers(
         floor,
         TRACE_LIMIT,
     )?;
-    out["callers"] = json!(found.callers);
+    out["callers"] = brief(&found.callers, depth);
     out["callers_truncated"] = json!(found.truncated);
     if !found.possible.is_empty() {
-        out["possible"] = json!(found.possible);
+        out["possible"] = brief(&found.possible, depth);
         out["possible_note"] = json!(
-            "These call a method of this name on an object whose class is not declared in the code. Read the lines to tell whether they mean this one."
+            "Same name, but the class of the object is not fully known. The code of each line usually tells."
         );
     }
     if !found.unplaced.is_empty() {
@@ -523,12 +538,19 @@ pub fn put_callers(
         );
     }
     if !found.elsewhere.is_empty() {
-        out["elsewhere"] = json!(found.elsewhere);
+        let targets = found.elsewhere.iter().map(|e| {
+            let mut target = json!({ "target": e.target, "callers": e.callers });
+            if !e.defined {
+                target["defined"] = json!(false);
+            }
+            target
+        });
+        out["elsewhere"] = targets.collect();
         if found.elsewhere_total > found.elsewhere.len() {
             out["elsewhere_total"] = json!(found.elsewhere_total);
         }
         out["elsewhere_note"] = json!(
-            "Calls of the same name that were placed on another class. If one of these could be this symbol (a target with `defined: false` is the likeliest), ask for the callers of that target."
+            "Same name, placed on another class. If one could be this symbol, ask for the callers of that target."
         );
     }
     if !found.templates.is_empty() {
@@ -554,7 +576,7 @@ pub fn put_callees(
         floor,
         TRACE_LIMIT,
     )?;
-    out["callees"] = json!(walk.hits);
+    out["callees"] = brief(&walk.hits, depth);
     out["callees_truncated"] = json!(walk.truncated);
     Ok(())
 }
@@ -606,22 +628,17 @@ pub fn architecture(store: &Store, project: &Project) -> Result<Value> {
     let conn = store.conn();
     let mut languages: BTreeMap<String, usize> = BTreeMap::new();
     let mut packages: BTreeMap<String, usize> = BTreeMap::new();
-    for file in conn
+    let files: Vec<String> = conn
         .prepare("SELECT DISTINCT file FROM nodes WHERE file != ''")?
-        .query_map([], |r| r.get::<_, String>(0))?
-    {
-        let file = file?;
-        if let Some(lang) = greda_core::parse::Language::from_path(&file) {
+        .query_map([], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    let levels = greda_core::layout::module_levels(files.iter().map(String::as_str));
+    for file in &files {
+        if let Some(lang) = greda_core::parse::Language::from_path(file) {
             *languages.entry(format!("{lang:?}")).or_default() += 1;
         }
-        // Two levels: `app/Domain`, `crates/greda-core`.
-        let dirs: Vec<&str> = file.split('/').collect();
-        let package = dirs[..dirs.len() - 1]
-            .iter()
-            .take(2)
-            .copied()
-            .collect::<Vec<_>>()
-            .join("/");
+        // `app/Domain`, `crates/greda-core`.
+        let package = greda_core::layout::module_of(file, levels);
         *packages.entry(package).or_default() += 1;
     }
     let mut packages: Vec<_> = packages.into_iter().collect();
@@ -642,13 +659,13 @@ pub fn architecture(store: &Store, project: &Project) -> Result<Value> {
         .prepare(
             "SELECT dst.qname, dst.file, COUNT(DISTINCT e.src) AS callers
                FROM edges e JOIN nodes dst ON dst.id = e.dst
-              WHERE e.edge_type = 'CALLS'
+              WHERE e.edge_type = 'CALLS' AND dst.file != ''
               GROUP BY dst.id ORDER BY callers DESC, dst.qname LIMIT 12",
         )?
         .query_map([], |r| {
             Ok(json!({
                 "symbol": r.get::<_, String>(0)?,
-                "resolved": !r.get::<_, String>(1)?.is_empty(),
+                "file": r.get::<_, String>(1)?,
                 "inbound_calls": r.get::<_, i64>(2)?,
             }))
         })?

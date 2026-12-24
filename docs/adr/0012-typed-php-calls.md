@@ -68,12 +68,21 @@ Full indexing of `laravel/framework` `src` takes 1.2 to 1.6 times as long as
 The PHP edges of a refreshed graph were compared with those of a fresh index after 35
 random edits in the four applications and in 14 written cases. They were the same.
 
+What an agent has to read was measured on 240 of the methods. The answer of `greda_trace`
+is 1.7 kB on average, that of `grep -rnw` 8.8 kB. The files that `results` names are right
+in 448 of 468 cases and hold 448 of the 472 true ones; grep names 5344 files.
+
+In a small trial, agents answered the same 20 questions with and without Greda. The
+answers were equally right. The agents with Greda read more in two rounds, because they
+searched again as well, and a third as much in the other. The instructions of the server
+now say when a second search is of no use.
+
 ## Costs
 
 1. PHP and Laravel rules to maintain as both change.
 2. Classes in `vendor/` are not read. A method that returns a vendor type ends the chain
    unless a rule covers it.
-3. Known to be missed: a method called in another letter case, a trait method that a
+3. Known to be missed: a trait method that a
    subclass renames to override its parent's, `extract()`, variable variables, reflection.
    A call on a class whose parent in `vendor/` forwards it through `__call` is shown
    under that parent, in `elsewhere`.

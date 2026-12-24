@@ -65,14 +65,8 @@ fn one_symbol(store: &Store, name: &str) -> Result<String> {
     use greda_core::trace;
     let conn = store.conn();
     let symbol = trace::canonical(conn, name)?;
-    let mut candidates = Vec::new();
-    for id in trace::definitions(conn, &symbol)? {
-        let qname: String =
-            conn.query_row("SELECT qname FROM nodes WHERE id = ?1", [id], |r| r.get(0))?;
-        if !candidates.contains(&qname) {
-            candidates.push(qname);
-        }
-    }
+    let labels = trace::labels(conn, &symbol)?;
+    let mut candidates: Vec<String> = labels.into_iter().map(|(_, label)| label).collect();
     if candidates.len() > 1 {
         let more = candidates.len().saturating_sub(25);
         candidates.truncate(25);
