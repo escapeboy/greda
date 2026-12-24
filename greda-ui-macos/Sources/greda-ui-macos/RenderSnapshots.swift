@@ -8,6 +8,7 @@ import AppKit
 //                  ("syminfo" is a verification-only inspector preview, not part of "all")
 //   GREDA_OUT    = output directory
 //   GREDA_REPO   = repo root holding web/ + bench/results/ exports
+//   GREDA_SELECT = module to select in the Overview, e.g. app/Http
 //   GREDA_SCHEME = dark (default) | light — lets the light palette (Tokens.swift)
 //                  be checked headlessly; ux-design.md requires both correct.
 //
@@ -204,6 +205,9 @@ private struct WindowFrame: View {
         switch mode {
         case .overview:
             OverviewView(graph: data.moduleGraph ?? ModuleGraph(modules: [], edges: [], overflow: 0, communities: nil, community_count: nil, indexed_at: nil),
+                         selectedModuleId: data.moduleGraph?.modules.first {
+                             $0.name == ProcessInfo.processInfo.environment["GREDA_SELECT"]
+                         }?.id,
                          snapshotSize: centerSize)
         case .architecture:
             ArchitectureView(graph: data.moduleGraph)

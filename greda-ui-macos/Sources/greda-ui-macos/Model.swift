@@ -158,12 +158,9 @@ struct ModuleNode: Decodable, Identifiable {
     /// to — the *real* subsystem grouping, distinct from the directory. nil when
     /// none of the module's symbols carry CALLS edges.
     let community: Int?
-    /// Engine-computed screen position (`greda_core::layout`). Present on
-    /// fixtures written after the x,y wire-contract item landed; absent/nil on
-    /// older fixtures, in which case `ForceGraph.swift` falls back to its own
-    /// deterministic Swift layout for this graph.
-    let x: Double?
-    let y: Double?
+    /// Row in the Overview map, 0 at the bottom, and the place in that row.
+    let layer: Int?
+    let order: Int?
 
     /// The synthetic bucket for calls whose target has no indexed file —
     /// third-party or (on a syntactic-only index) unresolved. Rendered

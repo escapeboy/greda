@@ -57,7 +57,7 @@ struct ArchitectureView: View {
         return SnapshotAwareScroll {
             VStack(alignment: .leading, spacing: Spacing.sm) {
                 SectionLabel("\(g.modules.count) modules · dependency structure", systemImage: "square.stack.3d.up")
-                Text("Directory-prefix modules aggregated over the whole project, sized by symbol count. Each shows what it depends on (weighted cross-module calls). Tap a module to open its call chain.\(g.overflow > 0 ? " +\(g.overflow) smaller modules not shown." : "")")
+                Text("Directory-prefix modules aggregated over the whole project, sized by symbol count. Each shows what it uses, with the number of references. Tap a module to open its call chain.\(g.overflow > 0 ? " +\(g.overflow) smaller modules not shown." : "")")
                     .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
                 Card(padding: 0) {

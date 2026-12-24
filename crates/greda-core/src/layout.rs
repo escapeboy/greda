@@ -265,6 +265,101 @@ const FORCE_ITERATIONS: usize = 300;
 /// Layout canvas area the ideal edge length is derived from.
 const FORCE_AREA: f64 = 900.0 * 900.0;
 
+/// The row of a module in a dependency map, and its place in that row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModuleRow {
+    pub id: i64,
+    /// 0 for a module that depends on no other; otherwise one more than the
+    /// highest module it depends on.
+    pub layer: u32,
+    pub order: u32,
+}
+
+/// Arrange modules in layers, so that dependencies point down. In a cycle, the
+/// weakest dependencies are the ones that point up.
+pub fn module_layers(graph: &ModuleGraph) -> Vec<ModuleRow> {
+    let ids: BTreeSet<i64> = graph.nodes.iter().map(|n| n.id).collect();
+    let mut edges: Vec<&ModuleEdge> = graph
+        .edges
+        .iter()
+        .filter(|e| e.from != e.to && ids.contains(&e.from) && ids.contains(&e.to))
+        .collect();
+    edges.sort_by(|a, b| {
+        b.weight
+            .total_cmp(&a.weight)
+            .then((a.from, a.to).cmp(&(b.from, b.to)))
+    });
+
+    let mut uses: BTreeMap<i64, Vec<i64>> = ids.iter().map(|&id| (id, Vec::new())).collect();
+    for e in edges {
+        if !reaches(&uses, e.to, e.from) {
+            uses.get_mut(&e.from).expect("known module").push(e.to);
+        }
+    }
+
+    // `uses` has no cycles, so this settles within one pass per module.
+    let mut layer: BTreeMap<i64, u32> = ids.iter().map(|&id| (id, 0)).collect();
+    loop {
+        let mut changed = false;
+        for (id, targets) in &uses {
+            let above = targets.iter().map(|t| layer[t] + 1).max().unwrap_or(0);
+            if layer[id] != above {
+                layer.insert(*id, above);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    // Bottom up, put each module near the middle of what it uses.
+    let mut place: BTreeMap<i64, f64> = BTreeMap::new();
+    let mut out = Vec::new();
+    for row in 0..=layer.values().copied().max().unwrap_or(0) {
+        let mut members: Vec<(f64, i64)> = layer
+            .iter()
+            .filter(|&(_, &l)| l == row)
+            .map(|(&id, _)| {
+                let below = &uses[&id];
+                let sum: f64 = below.iter().map(|t| place[t]).sum();
+                (
+                    if below.is_empty() {
+                        0.5
+                    } else {
+                        sum / below.len() as f64
+                    },
+                    id,
+                )
+            })
+            .collect();
+        members.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        for (order, &(_, id)) in members.iter().enumerate() {
+            place.insert(id, (order as f64 + 0.5) / members.len() as f64);
+            out.push(ModuleRow {
+                id,
+                layer: row,
+                order: order as u32,
+            });
+        }
+    }
+    out
+}
+
+fn reaches(uses: &BTreeMap<i64, Vec<i64>>, from: i64, to: i64) -> bool {
+    let mut stack = vec![from];
+    let mut seen = BTreeSet::new();
+    while let Some(id) = stack.pop() {
+        if id == to {
+            return true;
+        }
+        if seen.insert(id) {
+            stack.extend(&uses[&id]);
+        }
+    }
+    false
+}
+
 /// Deterministic force-directed layout of a module graph: initial positions on
 /// a circle in ascending-id order (fixed, not random), then a fixed number of
 /// Fruchterman-Reingold sweeps (all-pairs repulsion + weighted edge
@@ -411,6 +506,31 @@ fn reorder_layer(layer: &mut Vec<usize>, adj: &[Vec<usize>], pos: &[usize]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn layers(edges: &[(i64, i64, f64)], n: i64) -> Vec<u32> {
+        let mut rows = module_layers(&ModuleGraph {
+            nodes: (0..n).map(|id| ModuleNode { id }).collect(),
+            edges: edges
+                .iter()
+                .map(|&(from, to, weight)| ModuleEdge { from, to, weight })
+                .collect(),
+        });
+        rows.sort_by_key(|r| r.id);
+        rows.iter().map(|r| r.layer).collect()
+    }
+
+    #[test]
+    fn modules_sit_above_everything_they_use() {
+        // routes → http → services → models, http → models; 4 stands alone.
+        let edges = [(0, 1, 9.0), (1, 2, 3.0), (2, 3, 5.0), (1, 3, 7.0)];
+        assert_eq!(layers(&edges, 5), [3, 2, 1, 0, 0]);
+    }
+
+    #[test]
+    fn a_cycle_is_cut_at_its_weakest_dependency() {
+        assert_eq!(layers(&[(0, 1, 1.0), (1, 0, 8.0)], 2), [0, 1]);
+        assert_eq!(layers(&[(0, 0, 4.0)], 1), [0]);
+    }
 
     fn node(id: i64) -> LayoutNode {
         LayoutNode {
