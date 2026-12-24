@@ -78,6 +78,17 @@ pub fn in_file<'s>(conn: &Connection, symbol: &'s str) -> Result<Option<(&'s str
     Ok(known.then_some((file, name)))
 }
 
+/// Whether `name` is `file::name`, or a name defined outside PHP.
+fn defined_per_file(conn: &Connection, name: &str) -> Result<bool> {
+    Ok(in_file(conn, name)?.is_some()
+        || conn
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM nodes
+                  WHERE qname = ?1 AND file != '' AND file NOT LIKE '%.php')",
+            )?
+            .query_row([name], |r| r.get(0))?)
+}
+
 /// The name that tells a definition from every other: `main` of two scripts is two.
 fn identity(qname: &str, file: &str) -> String {
     if file.is_empty() || !crate::graph::names_are_per_file(file) {
@@ -207,16 +218,51 @@ pub fn callees(conn: &Connection, symbol: &str) -> Result<Vec<TraceHit>> {
     callees_from(conn, definitions(conn, symbol)?)
 }
 
+/// Definitions listed for one call that can be for any of them.
+const SHARED_LISTED: i64 = 8;
+
 fn callees_from(conn: &Connection, ids: Vec<i64>) -> Result<Vec<TraceHit>> {
     let mut stmt = conn.prepare_cached(
         "SELECT DISTINCT dst.qname, dst.file, e.provenance,
-                dst.file != '' OR instr(dst.qname, '::') > 0 OR substr(dst.qname, 1, 1) = '\\'
-           FROM edges e JOIN nodes dst ON dst.id = e.dst
+                dst.file != '' OR instr(dst.qname, '::') > 0 OR substr(dst.qname, 1, 1) = '\\',
+                src.file != dst.file
+           FROM edges e JOIN nodes dst ON dst.id = e.dst JOIN nodes src ON src.id = e.src
           WHERE e.edge_type = 'CALLS' AND e.src = ?1",
+    )?;
+    let mut others = conn.prepare_cached(
+        "SELECT DISTINCT file FROM nodes
+          WHERE qname = ?1 AND file != '' AND file NOT LIKE '%.php' LIMIT ?2",
     )?;
     let mut hits = Vec::new();
     for id in ids {
-        hits.extend(collect(stmt.query_map([id], row_to_hit)?)?);
+        for row in stmt.query_map([id], |r| Ok((row_to_hit(r)?, r.get::<_, bool>(4)?)))? {
+            let (mut hit, from_another_file) = row?;
+            if hit.file.is_empty()
+                || !from_another_file
+                || !crate::graph::names_are_per_file(&hit.file)
+            {
+                hits.push(hit);
+                continue;
+            }
+            let files: Vec<String> = others
+                .query_map(rusqlite::params![hit.qname, SHARED_LISTED + 1], |r| {
+                    r.get(0)
+                })?
+                .collect::<std::result::Result<_, _>>()?;
+            hit.exact = files.len() < 2;
+            if hit.exact {
+                hits.push(hit);
+            } else if files.len() as i64 > SHARED_LISTED {
+                // Any of too many to list: the name alone.
+                hit.file.clear();
+                hits.push(hit);
+            } else {
+                hits.extend(files.into_iter().map(|file| TraceHit {
+                    file,
+                    ..hit.clone()
+                }));
+            }
+        }
     }
     hits.sort_by(|a, b| {
         let key = |h: &TraceHit| (h.file.is_empty(), h.file.clone(), h.qname.clone());
@@ -299,7 +345,7 @@ pub fn walk(
     for level in 1..=depth {
         let mut next = Vec::new();
         for (name, sure) in &frontier {
-            let scoped = in_file(conn, name)?.is_some();
+            let scoped = defined_per_file(conn, name)?;
             let found = match direction {
                 Direction::Callers if level == 1 => callers_of(conn, name)?,
                 Direction::Callees if level == 1 => callees(conn, name)?,
@@ -348,27 +394,35 @@ pub fn paths_between(
     let resolved = calls_resolved(conn)?;
     let to = canonical(conn, to)?;
     let target = local_name(&to);
+    let target_file = in_file(conn, &to)?;
     let exact_target = resolved && to.contains("::");
     let mut seen: HashSet<String> = HashSet::new();
-    let mut queue: VecDeque<Vec<String>> = VecDeque::new();
-    queue.push_back(vec![canonical(conn, from)?]);
-    // In a resolved graph two methods of one name are two steps.
+    let mut queue: VecDeque<(Vec<String>, String)> = VecDeque::new();
+    let start = canonical(conn, from)?;
+    queue.push_back((vec![start.clone()], start));
+    // In a resolved graph two methods of one name are two steps, and `file::name` always is.
+    let names_per_file = |qname: &str| qname.split_once("::").is_some_and(|(f, _)| f.contains('.'));
     let key = |qname: &str| match resolved {
         true => qname.to_string(),
+        false if names_per_file(qname) => qname.to_string(),
         false => local_name(qname).to_string(),
     };
     seen.insert(key(from));
 
-    while let Some(path) = queue.pop_front() {
+    while let Some((path, tip)) = queue.pop_front() {
         if path.len() > max_depth + 1 {
             continue;
         }
-        let tip = path.last().unwrap().clone();
         for hit in hop(conn, &tip, Direction::Callees, resolved && path.len() > 1)? {
             if !floor.admits(&hit.provenance) {
                 continue;
             }
-            let found = if exact_target && hit.exact {
+            let tip = identity(&hit.qname, &hit.file);
+            let found = if let Some((file, name)) = target_file
+                && !hit.file.is_empty()
+            {
+                hit.file == file && hit.qname == name
+            } else if exact_target && hit.exact {
                 hit.qname == to
             } else {
                 local_name(&hit.qname) == target
@@ -378,10 +432,10 @@ pub fn paths_between(
                 done.push(hit.qname);
                 return Ok(Some(done));
             }
-            if seen.insert(key(&hit.qname)) {
+            if seen.insert(key(&tip)) {
                 let mut next = path.clone();
                 next.push(hit.qname);
-                queue.push_back(next);
+                queue.push_back((next, tip));
             }
         }
     }
@@ -596,6 +650,52 @@ mod tests {
         assert_eq!(of("B::run"), ["two"]);
         assert_eq!(of("run"), ["one", "two"]);
         assert!(of("get_id").is_empty());
+    }
+
+    #[test]
+    fn a_call_of_a_shared_name_leads_to_every_definition() {
+        let dir = tempfile::tempdir().unwrap();
+        for (file, body) in [
+            (
+                "a.py",
+                "def notify():\n    pass\n\ndef process():\n    notify()\n",
+            ),
+            (
+                "b.py",
+                "def charge():\n    pass\n\ndef process():\n    charge()\n\ndef own():\n    process()\n",
+            ),
+            (
+                "v.py",
+                "from b import process\n\ndef checkout():\n    process()\n",
+            ),
+        ] {
+            std::fs::write(dir.path().join(file), body).unwrap();
+        }
+        let mut store = crate::graph::Store::open_in_memory().unwrap();
+        crate::index::index_project(dir.path(), &mut store).unwrap();
+        let conn = store.conn();
+        let any = Provenance::Heuristic;
+        let walk = walk(conn, "checkout", Direction::Callees, 2, any, 99).unwrap();
+        let hits: Vec<_> = walk
+            .hits
+            .iter()
+            .map(|h| (h.hit.file.as_str(), h.hit.qname.as_str(), h.hit.exact))
+            .collect();
+        assert_eq!(
+            hits,
+            [
+                ("a.py", "process", false),
+                ("b.py", "process", false),
+                ("a.py", "notify", false),
+                ("b.py", "charge", false),
+            ]
+        );
+        let path = |from, to| paths_between(conn, from, to, 5, any).unwrap();
+        assert_eq!(path("own", "b.py::process").unwrap(), ["own", "process"]);
+        assert!(path("own", "a.py::process").is_none());
+        assert!(path("own", "notify").is_none());
+        assert_eq!(path("b.py::process", "b.py::charge").unwrap().len(), 2);
+        assert_eq!(path("checkout", "charge").unwrap().len(), 3);
     }
 
     #[test]

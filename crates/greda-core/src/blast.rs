@@ -173,12 +173,11 @@ pub fn compute_with(
         let mut apart = resolved && qname.contains("::");
         let mut calls = inbound(store.conn(), &qname, local, "CALLS", floor)?;
         let mut tests = inbound(store.conn(), &qname, local, "TESTS", Provenance::Heuristic)?;
-        if crate::graph::names_are_per_file(&file)
-            && defined_elsewhere(store.conn(), &qname, &file)?
-        {
+        let defined_in = files_defining(store.conn(), &qname)?;
+        if crate::graph::names_are_per_file(&file) && defined_in.len() > 1 {
             apart = true;
             for c in calls.iter_mut().chain(&mut tests) {
-                c.exact = c.file == file || lines.imports(&c.file, &file);
+                c.exact = lines.means(&c.file, &qname, &file, &defined_in);
             }
         }
         let (inbound_calls, possible_calls) = count(&calls, apart);
@@ -375,13 +374,11 @@ fn local_name(qname: &str) -> &str {
         .unwrap_or(qname)
 }
 
-/// Whether another file defines `qname` too.
-fn defined_elsewhere(conn: &Connection, qname: &str, file: &str) -> Result<bool> {
-    Ok(conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM nodes WHERE qname = ?1 AND file NOT IN ('', ?2))",
-        [qname, file],
-        |r| r.get(0),
-    )?)
+fn files_defining(conn: &Connection, qname: &str) -> Result<Vec<String>> {
+    let mut stmt =
+        conn.prepare_cached("SELECT DISTINCT file FROM nodes WHERE qname = ?1 AND file != ''")?;
+    let files = stmt.query_map([qname], |r| r.get(0))?;
+    Ok(files.collect::<std::result::Result<_, _>>()?)
 }
 
 struct Inbound {
@@ -457,10 +454,14 @@ fn sentence_for(symbols: &[SymbolImpact]) -> String {
     } else {
         for s in &uncovered {
             sentence.push_str(&format!(
-                " `{}` has no coverage at all and {} inbound call site{}.",
+                " `{}` has no coverage at all and {} inbound call site{}{}.",
                 s.qname,
                 s.inbound_calls,
                 if s.inbound_calls == 1 { "" } else { "s" },
+                match s.possible_calls {
+                    0 => String::new(),
+                    n => format!(" ({n} more possible)"),
+                },
             ));
         }
     }

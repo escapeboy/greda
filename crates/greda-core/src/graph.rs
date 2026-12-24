@@ -241,7 +241,17 @@ impl GraphWriter {
             ])?;
             // A PHP class has one name in the whole project. Elsewhere `main` in another
             // file is another function.
-            if conn.changes() > 0 || !names_are_per_file(&rec.file) {
+            if conn.changes() > 0 {
+                return Ok(id);
+            }
+            if !names_are_per_file(&rec.file)
+                && let Some(id) = conn
+                    .prepare_cached(
+                        "SELECT id FROM nodes WHERE qname = ?1 AND file LIKE '%.php' LIMIT 1",
+                    )?
+                    .query_row(params![rec.qname], |r| r.get(0))
+                    .optional()?
+            {
                 return Ok(id);
             }
         }
@@ -368,24 +378,32 @@ pub fn names_are_per_file(file: &str) -> bool {
 
 /// Point every call of a name that several files define at the same one of them, unless
 /// the caller's own file is one: which came first depends on the order of the writes.
+/// A PHP caller means the PHP definition, if there is one.
 pub fn settle_shared_names(conn: &Connection) -> Result<()> {
     conn.execute_batch(
-        "CREATE TEMP TABLE shared_names AS
-           SELECT qname, min(file) AS file FROM nodes
-            WHERE file != '' AND file NOT LIKE '%.php'
-            GROUP BY qname HAVING count(DISTINCT file) > 1;
-         CREATE TEMP TABLE moved_edges AS
-           SELECT e.rowid AS edge,
-                  (SELECT t.id FROM nodes t WHERE t.qname = s.qname AND t.file = s.file
-                    ORDER BY t.start_line LIMIT 1) AS dst
-             FROM shared_names s
-             JOIN nodes d ON d.qname = s.qname AND d.file != '' AND d.file NOT LIKE '%.php'
-             JOIN edges e ON e.dst = d.id
-             JOIN nodes c ON c.id = e.src
-            WHERE c.file != d.file AND d.file != s.file;
+        "CREATE TEMP TABLE shared_names(qname TEXT PRIMARY KEY, php TEXT, other TEXT);
+         INSERT INTO shared_names
+           SELECT qname, min(CASE WHEN file LIKE '%.php' THEN file END),
+                  min(CASE WHEN file NOT LIKE '%.php' THEN file END)
+             FROM nodes WHERE file != ''
+            GROUP BY qname
+           HAVING count(DISTINCT file) > 1 AND sum(file NOT LIKE '%.php') > 0;
+         CREATE TEMP TABLE moved_edges(edge INTEGER PRIMARY KEY, dst INTEGER);
+         INSERT OR IGNORE INTO moved_edges
+           SELECT edge, (SELECT t.id FROM nodes t WHERE t.qname = m.qname AND t.file = m.target
+                          ORDER BY t.start_line LIMIT 1)
+             FROM (SELECT e.id AS edge, s.qname, d.file,
+                          CASE WHEN c.file LIKE '%.php' THEN coalesce(s.php, s.other)
+                               ELSE s.other END AS target
+                     FROM shared_names s
+                     JOIN nodes d ON d.qname = s.qname AND d.file != ''
+                     JOIN edges e ON e.dst = d.id
+                     JOIN nodes c ON c.id = e.src
+                    WHERE c.file != d.file) m
+            WHERE m.target != m.file;
          UPDATE OR REPLACE edges
-            SET dst = (SELECT m.dst FROM moved_edges m WHERE m.edge = edges.rowid)
-          WHERE rowid IN (SELECT edge FROM moved_edges);
+            SET dst = (SELECT m.dst FROM moved_edges m WHERE m.edge = edges.id)
+          WHERE id IN (SELECT edge FROM moved_edges);
          DROP TABLE moved_edges;
          DROP TABLE shared_names;",
     )?;

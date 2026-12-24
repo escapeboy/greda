@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::LazyLock;
 
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension};
@@ -261,42 +262,21 @@ impl<'a> Files<'a> {
             .any(|line| plain.is_match(&declares.replace_all(line, ""))))
     }
 
-    /// Whether a file imports from the module `target` is: `from a import main` for
-    /// `a.py`, `"x/store"` for `store/q.go`. Files of one Go package need no import.
-    pub(crate) fn imports(&mut self, file: &str, target: &str) -> bool {
-        let split = |f: &str| {
-            let (dir, name) = f.rsplit_once('/').unwrap_or(("", f));
-            (
-                dir.to_string(),
-                name.split('.').next().unwrap_or(name).to_string(),
-            )
-        };
-        let ((dir, stem), go) = (split(target), target.ends_with(".go"));
-        if go && split(file).0 == dir {
-            return true;
-        }
-        let module = if go || matches!(stem.as_str(), "index" | "__init__") {
-            dir.rsplit('/').next().unwrap_or("").to_string()
-        } else {
-            stem
-        };
-        if module.is_empty() {
-            return false;
-        }
-        let named = Regex::new(&format!(
-            r"(?:^|[^\w-]){}(?:[^\w-]|$)",
-            regex::escape(&module)
-        ))
-        .expect("escaped name");
-        self.get(file).iter().any(|line| {
-            let line = line.trim_start();
-            let import = ["import", "from", "export", "\"", "}"]
-                .iter()
-                .any(|w| line.starts_with(w))
-                || line.contains("require(")
-                || line.contains("import(");
-            import && named.is_match(line)
-        })
+    /// Whether a call of `name` in `file` is for the definition in `target`, and for none
+    /// of the other files in `defined_in`.
+    pub(crate) fn means(
+        &mut self,
+        file: &str,
+        name: &str,
+        target: &str,
+        defined_in: &[String],
+    ) -> bool {
+        let name = name.split('.').next().unwrap_or(name);
+        let imports = imports(file, &self.get(file).join("\n"));
+        let mut meant = defined_in
+            .iter()
+            .filter(|d| *d == file || imports.iter().any(|i| i.reaches(file, d, name)));
+        meant.next().is_some_and(|d| d == target) && meant.next().is_none()
     }
 
     /// The lines of `caller` that call `callee`.
@@ -330,6 +310,163 @@ impl<'a> Files<'a> {
             .unwrap_or_default();
         Ok((from.max(1), span))
     }
+}
+
+/// One module a file imports.
+#[derive(Debug)]
+struct Import {
+    /// A path: `shop/services`.
+    module: String,
+    /// `module` starts at the root of the repository.
+    whole: bool,
+    /// What is taken from it. `None`: the module itself, or all of it.
+    names: Option<Vec<String>>,
+}
+
+impl Import {
+    /// Whether it brings `name` from `target` into `file`.
+    fn reaches(&self, file: &str, target: &str, name: &str) -> bool {
+        let (dir, base) = target.rsplit_once('/').unwrap_or(("", target));
+        if file.ends_with(".go") {
+            return target.ends_with(".go")
+                && if self.whole {
+                    self.module == dir
+                } else {
+                    !dir.is_empty() && ends_in(&self.module, dir)
+                };
+        }
+        let stem = base.split('.').next().unwrap_or(base);
+        let path = match stem {
+            "index" | "__init__" => dir.to_string(),
+            _ if dir.is_empty() => stem.to_string(),
+            _ => format!("{dir}/{stem}"),
+        };
+        let found = match self.whole {
+            true => path == self.module,
+            false => !self.module.is_empty() && ends_in(&path, &self.module),
+        };
+        found
+            && self
+                .names
+                .as_ref()
+                .is_none_or(|n| n.iter().any(|n| n == name))
+    }
+}
+
+/// Whether the last directories of `path` are `end`.
+fn ends_in(path: &str, end: &str) -> bool {
+    path.strip_suffix(end)
+        .is_some_and(|head| head.is_empty() || head.ends_with('/'))
+}
+
+/// The modules `text`, the content of `file`, imports. Python, Go, JavaScript and TypeScript.
+fn imports(file: &str, text: &str) -> Vec<Import> {
+    static PY_FROM: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)^[ \t]*from[ \t]+(\.*)([\w.]*)[ \t]+import[ \t]*(\([^)]*\)|[^\n#]*)")
+            .unwrap()
+    });
+    static PY_IMPORT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?m)^[ \t]*import[ \t]+([^\n#]*)").unwrap());
+    static GO: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?m)^[ \t]*(?:import[ \t]+)?(?:[\w.]+[ \t]+)?"([^"\s]+)"[ \t]*(?://.*)?$"#)
+            .unwrap()
+    });
+    static JS_FROM: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?m)^[ \t]*(?:import|export)\s+([^'";]*?)\s*from\s*['"]([^'"]+)['"]"#)
+            .unwrap()
+    });
+    static JS_CALL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"\b(?:require|import)\(\s*['"]([^'"]+)['"]"#).unwrap());
+
+    let dir = file.rsplit_once('/').map_or("", |(dir, _)| dir);
+    // `import a as b, c` brings `a` and `c`.
+    let listed = |list: &str| -> Vec<String> {
+        list.split([',', '(', ')', '\n', '{', '}'])
+            .map(|n| n.trim().trim_start_matches("type "))
+            .filter_map(|n| n.split_whitespace().next())
+            .filter(|n| !n.starts_with('#') && *n != "\\")
+            .map(str::to_string)
+            .collect()
+    };
+    let mut out = Vec::new();
+    if file.ends_with(".py") {
+        for c in PY_FROM.captures_iter(text) {
+            let (dots, path) = (c[1].len(), c[2].replace('.', "/"));
+            let above = (1..dots).fold(dir, |d, _| d.rsplit_once('/').map_or("", |(up, _)| up));
+            let join = |a: &str, b: &str| match a.is_empty() || b.is_empty() {
+                true => format!("{a}{b}"),
+                false => format!("{a}/{b}"),
+            };
+            let module = if dots == 0 { path } else { join(above, &path) };
+            let names = listed(&c[3]);
+            for name in &names {
+                out.push(Import {
+                    module: join(&module, name),
+                    whole: dots > 0,
+                    names: None,
+                });
+            }
+            out.push(Import {
+                module,
+                whole: dots > 0,
+                names: (!names.iter().any(|n| n == "*")).then_some(names),
+            });
+        }
+        for c in PY_IMPORT.captures_iter(text) {
+            out.extend(listed(&c[1]).into_iter().map(|module| Import {
+                module: module.replace('.', "/"),
+                whole: false,
+                names: None,
+            }));
+        }
+    } else if file.ends_with(".go") {
+        // The files of its own package need no import.
+        out.push(Import {
+            module: dir.to_string(),
+            whole: true,
+            names: None,
+        });
+        out.extend(GO.captures_iter(text).map(|c| Import {
+            module: c[1].to_string(),
+            whole: false,
+            names: None,
+        }));
+    } else {
+        let mut add = |path: &str, names: Option<Vec<String>>| {
+            let whole = path.starts_with('.');
+            let mut parts: Vec<&str> = match whole {
+                true => dir.split('/').filter(|d| !d.is_empty()).collect(),
+                false => Vec::new(),
+            };
+            for part in path.trim_start_matches(['@', '~']).split('/') {
+                match part {
+                    "" | "." => {}
+                    ".." => drop(parts.pop()),
+                    _ => parts.push(part),
+                }
+            }
+            let mut module = parts.join("/");
+            for end in [".js", ".jsx", ".ts", ".tsx", ".mjs", ".vue", "/index"] {
+                if let Some(short) = module.strip_suffix(end) {
+                    module = short.to_string();
+                }
+            }
+            out.push(Import {
+                module,
+                whole,
+                names,
+            });
+        };
+        for c in JS_FROM.captures_iter(text) {
+            // `import api, { save }` can use `api.save` too.
+            let only_names = c[1].trim_start_matches("type ").starts_with('{');
+            add(&c[2], only_names.then(|| listed(&c[1])));
+        }
+        for c in JS_CALL.captures_iter(text) {
+            add(&c[1], None);
+        }
+    }
+    out
 }
 
 /// Lines of `span` (which starts at line `first`) that call `callee`.
@@ -560,6 +697,106 @@ mod tests {
         let chain = format!("{build}func Render() string {{\n\treturn q().\n\t\tBuild()\n}}\n");
         let files = [("store/q.go", build), ("app/a.go", chain.as_str())];
         assert_eq!(asked(&files, "store/q.go::Build").1, ["app/a.go::Render"]);
+    }
+
+    #[test]
+    fn an_import_says_which_file_a_name_is_from() {
+        let two = ["shop/services.py", "blog/services.py"];
+        for (file, text, meant) in [
+            ("t/a.py", "from shop.services import process", Some(0)),
+            (
+                "t/a.py",
+                "from shop.services import (\n    other,\n    process as p,\n)",
+                Some(0),
+            ),
+            ("t/a.py", "from blog import services", Some(1)),
+            ("t/a.py", "import blog.services as s", Some(1)),
+            ("blog/a.py", "from .services import *", Some(1)),
+            ("blog/t/a.py", "from ..services import process", Some(1)),
+            ("t/a.py", "from shop.services import other", None),
+            ("t/a.py", "from services import process", None),
+            (
+                "t/a.py",
+                "from shop.services import process\nimport blog.services",
+                None,
+            ),
+            ("t/a.py", "process()", None),
+        ] {
+            check_import(file, text, &two, "process", meant);
+        }
+        let two = ["web/shop/api.ts", "web/blog/api.ts"];
+        for (file, text, meant) in [
+            ("web/shop/f.ts", "import { process } from './api';", Some(0)),
+            (
+                "web/shop/f.ts",
+                "import {\n  other,\n  process,\n} from '../blog/api.js';",
+                Some(1),
+            ),
+            ("web/f.ts", "import * as api from '@/blog/api'", Some(1)),
+            ("web/f.ts", "const api = require('./shop/api')", Some(0)),
+            ("web/f.ts", "import { other } from './shop/api'", None),
+        ] {
+            check_import(file, text, &two, "process", meant);
+        }
+        let two = ["shop/store/s.go", "blog/store/s.go"];
+        for (file, text, meant) in [
+            ("m.go", "import (\n\t\"x.org/shop/store\"\n)", Some(0)),
+            ("m.go", "import b \"x.org/blog/store\"", Some(1)),
+            ("blog/store/s_test.go", "package store", Some(1)),
+            ("m.go", "import \"x.org/store\"", None),
+        ] {
+            check_import(file, text, &two, "Open", meant);
+        }
+    }
+
+    fn check_import(file: &str, text: &str, defined: &[&str], name: &str, meant: Option<usize>) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+        let defined: Vec<String> = defined.iter().map(|d| d.to_string()).collect();
+        let mut files = Files::new(dir.path());
+        for (i, target) in defined.iter().enumerate() {
+            let found = files.means(file, name, target, &defined);
+            assert_eq!(found, meant == Some(i), "{text} in {file} for {target}");
+        }
+    }
+
+    #[test]
+    fn a_name_in_two_languages_leads_to_the_same_places_in_every_run() {
+        use crate::graph::Store;
+        let dir = tempfile::tempdir().unwrap();
+        for (file, body) in [
+            (
+                "a.php",
+                "<?php function render() {} function p() { render(); }",
+            ),
+            ("b.py", "def render():\n    pass\n"),
+            ("c.py", "def render():\n    pass\n"),
+            ("d.py", "def go():\n    render()\n"),
+            ("e.php", "<?php function q() { render(); }"),
+        ] {
+            std::fs::write(dir.path().join(file), body).unwrap();
+        }
+        let calls = |store: &Store| -> Vec<(String, String)> {
+            let sql = "SELECT s.qname, d.file FROM edges e JOIN nodes s ON s.id = e.src
+                         JOIN nodes d ON d.id = e.dst
+                        WHERE e.edge_type = 'CALLS' ORDER BY 1, 2";
+            let mut stmt = store.conn().prepare(sql).unwrap();
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+            rows.map(|r| r.unwrap()).collect()
+        };
+        let expected = [("go", "b.py"), ("p", "a.php"), ("q", "a.php")]
+            .map(|(from, to)| (from.to_string(), to.to_string()));
+        for _ in 0..8 {
+            let mut store = Store::open_in_memory().unwrap();
+            crate::index::index_project(dir.path(), &mut store).unwrap();
+            assert_eq!(calls(&store), expected);
+            for file in ["a.php", "b.py", "d.py", "e.php"] {
+                crate::index::reindex_files(dir.path(), &[file.to_string()], &mut store).unwrap();
+                assert_eq!(calls(&store), expected, "after {file}");
+            }
+        }
     }
 
     #[test]
