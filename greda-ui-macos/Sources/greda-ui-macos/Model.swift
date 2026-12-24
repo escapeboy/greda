@@ -63,6 +63,18 @@ struct Subgraph: Decodable {
     let root_id: Int
     let nodes: [SubgraphNode]
     let edges: [SubgraphEdge]
+    /// Calls of the whole project. The edges here are a part of them, and many are clusters.
+    /// Absent on older fixtures.
+    let calls_by_provenance: [String: Int]?
+
+    /// The share of calls with one of these provenances.
+    func share(of provenances: Set<String>) -> Double {
+        let calls = calls_by_provenance
+            ?? Dictionary(edges.map { ($0.provenance, 1) }, uniquingKeysWith: +)
+        let total = calls.values.reduce(0, +)
+        let counted = calls.filter { provenances.contains($0.key) }.values.reduce(0, +)
+        return total == 0 ? 0 : Double(counted) / Double(total)
+    }
 }
 
 /// One `greda search` hit (`[{qname,file,score}]`).

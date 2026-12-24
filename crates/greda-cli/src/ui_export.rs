@@ -529,6 +529,12 @@ pub fn run(
     edges.retain(|e| e.src != e.dst);
     anyhow::ensure!(!edges.is_empty(), "no CALLS edges in {db} — index first");
 
+    // Of the whole project: the clusters below stand for calls of any provenance.
+    let mut calls_by_provenance: BTreeMap<&str, usize> = BTreeMap::new();
+    for e in &edges {
+        *calls_by_provenance.entry(&e.provenance).or_default() += 1;
+    }
+
     // Undirected adjacency over the CALLS subgraph (call chain = callers + callees).
     let mut adj: BTreeMap<i64, BTreeSet<i64>> = BTreeMap::new();
     for e in &edges {
@@ -655,6 +661,7 @@ pub fn run(
     let subgraph_doc = json!({
         "root": nodes.get(&root_id).map(|n| &n.qname),
         "root_id": root_id,
+        "calls_by_provenance": calls_by_provenance,
         "nodes": node_json,
         "edges": edge_json,
     });
