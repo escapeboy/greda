@@ -1369,3 +1369,26 @@ fn gate_s9() -> Vec<Check> {
 
     checks
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_fully_passed_gate_is_green() {
+        let pass = || check("measured", true, "");
+        assert_eq!(report("SX", &[pass()]), ExitCode::SUCCESS);
+        for other in [pending("unmeasured", ""), check("missed", false, "")] {
+            assert_eq!(report("SX", &[pass(), other]), ExitCode::FAILURE);
+        }
+    }
+
+    #[test]
+    fn a_missing_measurement_is_pending() {
+        assert!(
+            result::<serde_json::Value>("no-such-file.json")
+                .unwrap()
+                .is_none()
+        );
+    }
+}
