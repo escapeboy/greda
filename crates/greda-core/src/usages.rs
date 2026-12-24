@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -206,6 +207,41 @@ pub(crate) fn unplaced(
 pub(crate) struct Files<'a> {
     root: &'a Path,
     lines: HashMap<String, Vec<String>>,
+    parsed: HashMap<String, Rc<Parsed>>,
+    uses: HashMap<String, Rc<Uses>>,
+}
+
+/// A file as [`Files::written`] and [`Files::means`] need it for each test in it.
+struct Parsed {
+    imports: Vec<Import>,
+    /// See [`code_lines`]. Without the imports.
+    code: Vec<String>,
+}
+
+/// The ways a name is used in a line.
+struct Uses {
+    /// `x.name(`
+    call: Regex,
+    /// Other than `name(` and `name.`
+    other: Regex,
+    /// `name = 1` at the top level.
+    at_the_top: Regex,
+}
+
+impl Uses {
+    fn of(name: &str) -> Self {
+        let name = regex::escape(name);
+        let regex = |r: String| Regex::new(&r).expect("escaped name");
+        Self {
+            call: regex(format!(r"(?:^|[^\w.)\]])([\w.]+)\.{name}\s*\(")),
+            other: regex(format!(
+                r"(?:^|[^\w$.]){name}(?:\s*[^\w\s(.]|\s+[\w(]|\s*$)"
+            )),
+            at_the_top: regex(format!(
+                r"^(?:(?:export\s+)?(?:const|let|var)\s+)?{name}\s*(?::|=[^=])"
+            )),
+        }
+    }
 }
 
 impl<'a> Files<'a> {
@@ -213,7 +249,27 @@ impl<'a> Files<'a> {
         Self {
             root,
             lines: HashMap::new(),
+            parsed: HashMap::new(),
+            uses: HashMap::new(),
         }
+    }
+
+    fn parsed(&mut self, file: &str) -> Rc<Parsed> {
+        if let Some(parsed) = self.parsed.get(file) {
+            return parsed.clone();
+        }
+        let text = self.get(file).join("\n");
+        let parsed = Rc::new(Parsed {
+            imports: imports(file, &text),
+            code: code_lines(&without_imports(&text)).collect(),
+        });
+        self.parsed.insert(file.to_string(), parsed.clone());
+        parsed
+    }
+
+    fn uses(&mut self, name: &str) -> Rc<Uses> {
+        let uses = self.uses.entry(name.to_string());
+        uses.or_insert_with(|| Rc::new(Uses::of(name))).clone()
     }
 
     fn get(&mut self, file: &str) -> &[String] {
@@ -239,7 +295,8 @@ impl<'a> Files<'a> {
         all: &[Definition],
     ) -> bool {
         let name = target.qname.as_str();
-        let imports = imports(file, &self.get(file).join("\n"));
+        let parsed = self.parsed(file);
+        let imports = &parsed.imports;
         let mut fits: Vec<(&Definition, bool, Vec<&Import>)> = Vec::new();
         for d in all.iter().filter(|d| d.qname == name && !d.method) {
             let package = d.file.ends_with(".go") && dir_of(file) == dir_of(&d.file);
@@ -300,27 +357,24 @@ impl<'a> Files<'a> {
         plain: bool,
         qualified: bool,
     ) -> Result<Written> {
-        let receivers = match qualified {
+        let parsed = self.parsed(file);
+        let mut receivers = match qualified {
             true => self.receivers(conn, caller, file, name)?,
             false => Vec::new(),
         };
-        let whole = without_imports(&self.get(file).join("\n"));
+        // No other can lead to a definition.
+        receivers.retain(|r| parsed.imports.iter().any(|i| i.bound.as_ref() == Some(r)));
         let body = match caller == file {
-            true => whole.clone(),
+            true => String::new(),
             false => self.span(conn, caller, file)?.1.join("\n"),
         };
-        let own = |used: &str| {
-            let used = regex::escape(used.split('.').next().unwrap_or(used));
-            let other_use = Regex::new(&format!(
-                r"(?:^|[^\w$.]){used}(?:\s*[^\w\s(.]|\s+[\w(]|\s*$)"
-            ))
-            .expect("escaped name");
-            let at_the_top = Regex::new(&format!(
-                r"^(?:(?:export\s+)?(?:const|let|var)\s+)?{used}\s*(?::|=[^=])"
-            ))
-            .expect("escaped name");
-            code_lines(&body).any(|l| other_use.is_match(&l))
-                || code_lines(&whole).any(|l| at_the_top.is_match(&l))
+        let mut own = |used: &str| {
+            let used = used.split('.').next().unwrap_or(used);
+            let uses = self.uses(used);
+            let other = |l: &str| uses.other.is_match(l);
+            (caller == file && parsed.code.iter().any(|l| other(l)))
+                || (body.contains(used) && code_lines(&body).any(|l| other(&l)))
+                || parsed.code.iter().any(|l| uses.at_the_top.is_match(l))
         };
         Ok(Written {
             plain: plain && !own(name),
@@ -336,8 +390,7 @@ impl<'a> Files<'a> {
         file: &str,
         name: &str,
     ) -> Result<Vec<String>> {
-        let call = format!(r"(?:^|[^\w.)\]])([\w.]+)\.{}\s*\(", regex::escape(name));
-        let call = Regex::new(&call).expect("escaped name");
+        let uses = self.uses(name);
         // Code outside any function, and in the closures of a JavaScript test.
         let lines = match caller == file {
             true => self.get(file),
@@ -345,7 +398,7 @@ impl<'a> Files<'a> {
         };
         let mut found: Vec<String> = lines
             .iter()
-            .flat_map(|l| call.captures_iter(l).map(|c| c[1].to_string()))
+            .flat_map(|l| uses.call.captures_iter(l).map(|c| c[1].to_string()))
             .collect();
         found.sort();
         found.dedup();
@@ -475,7 +528,9 @@ impl Import {
     /// The directory from which `target` is the module, for an import in `file`. Not for Go.
     fn found_from<'t>(&self, file: &str, target: &'t str) -> Option<&'t str> {
         let (dir, base) = target.rsplit_once('/').unwrap_or(("", target));
-        let stem = base.split('.').next().unwrap_or(base);
+        // `./user.service` is `user.service.ts`, and `./api` is not `api.mock.ts`.
+        let stem = base.rsplit_once('.').map_or(base, |(stem, _)| stem);
+        let stem = stem.strip_suffix(".d").unwrap_or(stem);
         let path = match stem {
             "index" | "__init__" => dir,
             _ => &target[..target.len() - base.len() + stem.len()],
@@ -1032,6 +1087,21 @@ mod tests {
                 ("a/t/x.py", "from app.s import run", "", Some(0)),
                 ("b/t/x.py", "from app.s import run", "", Some(1)),
                 ("t/x.py", "from app.s import run", "", None),
+            ],
+        );
+        let mock = ["src/api.mock.ts", "src/user.service.ts"];
+        check(
+            mock,
+            "save",
+            &[
+                ("src/a.ts", "import { save } from './api'", "", None),
+                ("src/a.ts", "import { save } from './api.mock'", "", Some(0)),
+                (
+                    "src/a.ts",
+                    "import { save } from './user.service'",
+                    "",
+                    Some(1),
+                ),
             ],
         );
         // `@/api` is not every file whose path ends in it.

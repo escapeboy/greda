@@ -203,6 +203,10 @@ pub fn compute_with(
                 if c.exact && qname != local {
                     continue;
                 }
+                if target.method {
+                    c.exact = false;
+                    continue;
+                }
                 let call =
                     lines.written(store.conn(), &c.qname, &c.file, local, c.plain, c.qualified)?;
                 c.exact = lines.means(&c.file, &call, &target, &all);
