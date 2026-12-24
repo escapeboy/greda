@@ -1,17 +1,15 @@
 name: Release
 
-# Cuts a signed, notarised, provenance-carrying release. Triggered by a version
-# tag. The 5 REQUIRED_TARGETS (build-plan S9 / gate_s9) are built on their native
-# runners — including x86_64-pc-windows-msvc, which cannot be built on a Mac dev
-# box, so CI is the honest home for the cross-build artefact.
+# Pushing a `v*` tag builds, signs and publishes a release. Running it by hand
+# (workflow_dispatch) is a dry run: it builds and packages everything, and keeps the
+# result as workflow artifacts. Nothing is signed in a public log or published.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
 
 permissions:
-  contents: write   # create the GitHub Release
-  id-token: write   # cosign keyless (OIDC) + SLSA provenance
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -19,7 +17,10 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # 1. Cross-compile the 5 REQUIRED_TARGETS, each on its native runner.
+  # 1. Build every target on its native runner. `vector` builds link ONNX Runtime
+  #    for local semantic search. Prebuilt ONNX Runtime does not exist for musl or
+  #    Intel macOS; those builds have BM25 and graph search, and semantic search
+  #    through a remote encoder (ADR-0010).
   # ---------------------------------------------------------------------------
   build:
     name: build · ${{ matrix.target }}
@@ -28,54 +29,63 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15,      target: aarch64-apple-darwin }
-          - { os: macos-15,      target: x86_64-apple-darwin }
-          - { os: ubuntu-24.04,  target: aarch64-unknown-linux-musl }
-          - { os: ubuntu-24.04,  target: x86_64-unknown-linux-musl }
-          - { os: windows-2022,  target: x86_64-pc-windows-msvc }
+          - { os: macos-15,         target: aarch64-apple-darwin,       features: "ort,remote-encoder" }
+          - { os: macos-15,         target: x86_64-apple-darwin,        features: "remote-encoder" }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, features: "remote-encoder" }
+          - { os: ubuntu-24.04,     target: x86_64-unknown-linux-musl,  features: "remote-encoder" }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu,  features: "ort,remote-encoder" }
+          - { os: ubuntu-24.04,     target: x86_64-unknown-linux-gnu,   features: "ort,remote-encoder" }
+          - { os: windows-2022,     target: x86_64-pc-windows-msvc,     features: "ort,remote-encoder" }
+    env:
+      TARGET: ${{ matrix.target }}
+      # Read here because a step's `if` cannot see secrets or its own `env`.
+      MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Tag matches the crate version
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          test "v$version" = "$GITHUB_REF_NAME"
+
       - run: rustup target add ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
 
-      - name: Install musl cross linker
+      - name: Install musl toolchain
         if: contains(matrix.target, 'linux-musl')
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y musl-tools
-          rustup component add rust-src
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
 
-      # Ship with vector search (ort) + the opt-in remote encoder (ADR-0010). ort
-      # links onnxruntime; the `ort` crate fetches a prebuilt per target. musl
-      # onnxruntime provisioning is a known per-target follow-up — if a target
-      # can't link ort, fall back to a default (BM25-only) build for that target
-      # and note it in the release, never silently.
       - name: Build release CLI
-        run: cargo build --release --locked -p greda-cli --features ort,remote-encoder --target ${{ matrix.target }}
+        run: cargo build --release --locked -p greda-cli --features ${{ matrix.features }} --target ${{ matrix.target }}
 
-      - name: Stage artifact + checksum
+      - name: Stage binary
         shell: bash
         run: |
           mkdir -p dist
-          ext=""; [ "${{ runner.os }}" = "Windows" ] && ext=".exe"
-          src="target/${{ matrix.target }}/release/${BIN}${ext}"
-          out="dist/${BIN}-${{ matrix.target }}${ext}"
-          cp "$src" "$out"
-          shasum -a 256 "$out" > "$out.sha256"
+          ext=""; [ "$RUNNER_OS" = "Windows" ] && ext=".exe"
+          cp "target/$TARGET/release/$BIN$ext" "dist/$BIN-$TARGET$ext"
 
-      - name: Sign + notarise + staple (macOS only, secrets-gated)
-        if: runner.os == 'macOS' && env.MAC_CERT_P12 != ''
+      - name: Starts and indexes
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/repo"
+          echo '<?php function a() { b(); } function b() {}' > "$RUNNER_TEMP/repo/a.php"
+          exe="$(ls "$PWD"/dist/$BIN-*)"
+          "$exe" index "$RUNNER_TEMP/repo"
+
+      - name: Sign + notarise (macOS, needs the Apple secrets)
+        if: runner.os == 'macOS' && github.ref_type == 'tag' && env.MAC_CERT_P12 != ''
         env:
-          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
           MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
           MAC_SIGN_IDENTITY: ${{ secrets.MAC_SIGN_IDENTITY }}
           NOTARY_KEY: ${{ secrets.NOTARY_API_KEY_P8 }}
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER_ID }}
-          TARGET: ${{ matrix.target }}
-        run: bash macos/scripts/sign-notarize.sh "dist/${BIN}-${TARGET}"
+        run: bash macos/scripts/sign-notarize.sh "dist/$BIN-$TARGET"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -83,10 +93,10 @@ jobs:
           path: dist/*
 
   # ---------------------------------------------------------------------------
-  # 2. cosign keyless-sign every artifact + emit the S9 gate manifests.
+  # 2. Linux packages, Homebrew formula, checksums. After Apple signing, which
+  #    changes the bytes.
   # ---------------------------------------------------------------------------
-  provenance:
-    name: sign + manifest
+  package:
     needs: build
     runs-on: ubuntu-24.04
     outputs:
@@ -94,63 +104,94 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { path: dist, merge-multiple: true }
-      - uses: sigstore/cosign-installer@v3
+        with: { pattern: bin-*, path: dist, merge-multiple: true }
 
-      - name: cosign sign-blob (keyless / OIDC)
+      - name: Install nfpm
         run: |
-          for f in dist/${BIN}-*; do
-            case "$f" in *.sha256|*.sig|*.pem) continue;; esac
-            cosign sign-blob --yes \
-              --output-signature "$f.sig" --output-certificate "$f.pem" "$f"
-          done
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
-      - name: base64 hashes for SLSA
+      - name: .deb and .rpm
+        run: bash packaging/linux-packages.sh dist
+
+      - name: Checksums
         id: hash
         run: |
-          (cd dist && shasum -a 256 ${BIN}-* | grep -vE '\.(sha256|sig|pem)$') > all.sha256
-          echo "hashes=$(base64 -w0 dist/all.sha256)" >> "$GITHUB_OUTPUT"
+          cd dist
+          for f in *; do sha256sum "$f" > "$f.sha256"; done
+          echo "hashes=$(cat ./*.sha256 | base64 -w0)" >> "$GITHUB_OUTPUT"
 
-      - name: Emit S9 cross-build + artifacts manifests (real, from what CI built)
-        run: |
-          python3 macos/scripts/emit-s9-manifests.py dist bench/results
+      - name: Homebrew formula
+        run: python3 packaging/homebrew-formula.py dist > greda.rb
 
       - uses: actions/upload-artifact@v4
-        with: { name: s9-manifests, path: bench/results/s9-*.json }
+        with: { name: dist, path: dist/* }
       - uses: actions/upload-artifact@v4
-        with: { name: signed-dist, path: dist/* }
+        with: { name: homebrew-formula, path: greda.rb }
 
   # ---------------------------------------------------------------------------
-  # 3. SLSA L3 provenance (build-plan S9) — the generator runs in its own
-  #    trusted reusable workflow, which is what makes the attestation L3.
+  # 3. SLSA L3 provenance. The generator runs in its own trusted reusable
+  #    workflow, which is what makes the attestation L3.
   # ---------------------------------------------------------------------------
   slsa:
-    needs: provenance
+    if: github.ref_type == 'tag'
+    needs: package
     permissions:
       actions: read
       id-token: write
       contents: write
-    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.0.0
+    uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0
     with:
-      base64-subjects: ${{ needs.provenance.outputs.hashes }}
-      upload-assets: true
+      base64-subjects: ${{ needs.package.outputs.hashes }}
+      # The `publish` job attaches it, once the gate has passed.
+      upload-assets: false
 
   # ---------------------------------------------------------------------------
-  # 4. Verify the S9 gate on the real CI artefacts, then publish the release.
+  # 4. Sign, verify, run the S9 gate on the real artifacts, publish.
   # ---------------------------------------------------------------------------
-  gate:
-    needs: [provenance, slsa]
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [package, slsa]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write   # create the GitHub Release
+      id-token: write   # cosign keyless (OIDC)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { name: s9-manifests, path: bench/results }
-      - name: Gate S9 (referee, on real release artefacts)
-        run: cargo run -p greda-bench -- gate S9
+        with: { name: dist, path: dist }
       - uses: actions/download-artifact@v4
-        with: { name: signed-dist, path: dist }
+        with: { name: "${{ needs.slsa.outputs.provenance-name }}", path: dist }
+      - uses: actions/download-artifact@v4
+        with: { name: homebrew-formula, path: formula }
+
+      - uses: slsa-framework/slsa-verifier/actions/installer@v2.7.1
+      - name: Verify the provenance
+        run: |
+          cd dist
+          files="$(ls | grep -vE '\.(sha256|jsonl)$')"
+          slsa-verifier verify-artifact $files \
+            --provenance-path ./*.intoto.jsonl \
+            --source-uri "github.com/$GITHUB_REPOSITORY" \
+            --source-tag "$GITHUB_REF_NAME"
+
+      - uses: sigstore/cosign-installer@v3
+      - name: cosign sign-blob (keyless / OIDC)
+        run: |
+          cd dist
+          for f in $(ls | grep -vE '\.(sha256|jsonl)$'); do
+            cosign sign-blob --yes --output-signature "$f.sig" --output-certificate "$f.pem" "$f"
+          done
+
+      - name: S9 manifests, from what was built
+        run: python3 macos/scripts/emit-s9-manifests.py dist bench/results
+      - name: Gate S9
+        run: cargo run -p greda-bench -- gate S9
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*
+          files: |
+            dist/*
+            formula/greda.rb
           generate_release_notes: true

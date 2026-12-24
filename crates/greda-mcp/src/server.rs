@@ -442,6 +442,15 @@ impl GredaServer {
         }
     }
 
+    /// Record the calls observed in an OTLP/JSON trace export (`POST /traces`).
+    pub(crate) fn ingest_traces(&self, project: &str, body: &Value) -> Result<Value, McpError> {
+        let result = self.with(project, |o| {
+            let done = greda_core::otel::ingest(&o.store, body).map_err(core_error)?;
+            Ok(json!({ "project": o.project.name, "ingested": done }))
+        })?;
+        Ok(result.structured_content.unwrap_or_default())
+    }
+
     /// Read a `greda://` resource with no session attached.
     pub fn read_resource_stateless(&self, uri: &str) -> Result<ReadResourceResult, McpError> {
         self.resource_body(uri)

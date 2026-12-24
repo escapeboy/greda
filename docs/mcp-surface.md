@@ -1,6 +1,6 @@
 # Greda — MCP surface
 
-Upstream ships **14 tools, stdio only, tools-only**. Greda ships **6 tools + resources + prompts + sampling + elicitation + progress**, over stdio *and* Streamable HTTP. Built on `rmcp` (official Rust MCP SDK).
+Upstream ships **14 tools, stdio only, tools-only**. Greda ships **6 tools + resources + prompts + elicitation + progress**, over stdio *and* Streamable HTTP. Built on `rmcp` (official Rust MCP SDK).
 
 ## Principle: tool slots are context, and context is the product
 
@@ -40,12 +40,14 @@ Collapses `index_repository` + `list_projects` + `delete_project` + `index_statu
 { "action": "index" | "list" | "status" | "delete" | "forget",
   "path": "/abs/path",          // index
   "project": "laravel",         // status | delete | forget
-  "mode": "fast" | "full" }     // T0 only, or T0 + LSP + embeddings
+  "mode": "fast" | "full" }     // structural graph, or + framework resolution
 ```
 
-`index` returns immediately with a job id and streams `notifications/progress`. **Upstream blocks the agent for three minutes on a large repo.** Unacceptable.
+`index` runs in the background and streams `notifications/progress`. It answers when a small repository is done, or after 10 s (1 s without a session) with `status: "indexing"`; `status` then follows the run. The old graph answers until the new one is complete. Afterwards the server watches the repository and refreshes the graph on every change (`GREDA_WATCH=0` turns that off). `GREDA_ALLOWED_ROOT` limits which directories an agent may index. **Upstream blocks the agent for three minutes on a large repo.** Unacceptable.
 
-`forget` drops LSP/heuristic resolutions and embeddings but keeps the T0 graph — cheap recovery from a bad model or a broken LSP without a full reindex.
+`forget` drops LSP/framework resolutions and embeddings: recovery from a bad model or a broken LSP. It rebuilds the structural graph from source, because a resolved edge may have replaced a structural one.
+
+Embeddings and persisted LSP edges are written by the CLI (`greda index --embed`, `greda resolve`), not by this tool.
 
 ### `greda_search`
 
@@ -62,9 +64,9 @@ Collapses `search_graph` + `search_code` + `semantic_query` + BM25. **Default mo
   "limit": 20 }
 ```
 
-`auto` runs RRF over vector + BM25 + structural and returns one ranked list with a per-result `score_breakdown`. The agent sees a list; the fusion is Greda's problem.
+`auto` runs RRF over vector + BM25 + structural when the project has embeddings and an encoder is available, and BM25 otherwise. The `mode` in the answer says which one ran. The agent sees a list; the fusion is Greda's problem.
 
-Every result carries `qname`, `file`, `line`, `signature`, `provenance`, and a **`resource_uri`** — so the agent can escalate to a full read *without a second tool call*.
+Every result carries `qname`, `file`, `line`, `signature`, `degree`, and a **`resource_uri`** — so the agent can escalate to a full read *without a second tool call*.
 
 ### `greda_trace`
 
@@ -106,13 +108,13 @@ Upstream's `get_code_snippet`, extended.
 
 `types` returns the **LSP-resolved** types of parameters and return — what "Go to Definition" would show. Upstream cannot do this reliably; it is the payoff of ADR-0004.
 
-Ambiguous symbol → **MCP elicitation**, not a guess. Three functions named `handle`? Ask. Upstream returns 0 results and the README tells you to go run `search_graph` first — a wasted turn.
+Ambiguous symbol → **MCP elicitation**, not a guess. Three functions named `handle`? Ask. A client that cannot ask its user gets the list of candidates instead. Upstream returns 0 results and the README tells you to go run `search_graph` first — a wasted turn.
 
 ### `greda_architecture`
 
-Upstream's `get_architecture`, kept — it is a good tool. Languages, packages, entry points, routes, hotspots, boundaries, layers, Louvain clusters, in one call.
+Upstream's `get_architecture`, kept — it is a good tool. Languages, packages, entry points, routes, hotspots, Louvain clusters, in one call. Each cluster lists its best connected symbols.
 
-**Addition: cluster names come from MCP sampling.** Greda asks *the client's own model* to name each Louvain cluster from its top-10 symbols ("this is the billing subsystem"). No API key, no embedded LLM, no config. This is the correct use of `sampling/createMessage` and I have not seen another server do it.
+**Not built: cluster names over MCP sampling.** The design had Greda ask the client's model to name each cluster. The protocol has since deprecated sampling (SEP-2577), and the model that reads the answer can name a cluster from its symbols itself.
 
 ### `greda_query`
 
@@ -156,8 +158,8 @@ Zero-cost, discoverable, and almost nobody ships them:
 
 ## Progress & elicitation
 
-- `notifications/progress` on every index (files done / total, current pass, current file).
-- `elicitation/create` on ambiguity (multiple symbol matches, multiple projects with the same name) rather than returning an empty result and a troubleshooting-table entry.
+- `notifications/progress` on every index (files done / total).
+- `elicitation/create` on ambiguity (multiple symbol matches) rather than returning an empty result and a troubleshooting-table entry.
 
 ## Fleet integration
 

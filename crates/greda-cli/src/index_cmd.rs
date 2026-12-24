@@ -79,20 +79,23 @@ pub fn run(
     }
 
     let t = Instant::now();
-    let framework_pass = |store: &Store| {
-        let done = greda_semantics::framework::resolve_framework(&root, store)?;
-        eprintln!(
-            "greda index --framework: {} facade/eloquent CALLS edge(s) over {} file(s)",
-            done.facade_edges, done.files
-        );
+    let pass = |store: &Store| {
+        let done = greda_semantics::run_passes(&root, store, framework)?;
+        if let Some(f) = done.framework {
+            eprintln!(
+                "greda index --framework: {} facade/eloquent CALLS edge(s) over {} file(s)",
+                f.facade_edges, f.files
+            );
+        }
+        if let Some(s) = done.scip {
+            eprintln!(
+                "greda index: {} call(s) from index.scip over {} file(s), {} skipped",
+                s.edges, s.files, s.skipped
+            );
+        }
         Ok(())
     };
-    let indexed = pipeline::index_repository(
-        &root,
-        &name,
-        &|_, _| {},
-        framework.then_some(&framework_pass as pipeline::Pass),
-    )?;
+    let indexed = pipeline::index_repository(&root, &name, &|_, _| {}, Some(&pass))?;
     let (db_path, stats) = (indexed.db, indexed.stats);
     register(&root, &name, &db_path);
     // Embeddings only with --embed (may fetch the model on first use).

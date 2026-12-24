@@ -398,3 +398,29 @@ fn an_unknown_method_is_a_method_not_found_error() {
     let response = protocol::dispatch(&server, &msg).expect("response");
     assert_eq!(response["error"]["code"], json!(protocol::METHOD_NOT_FOUND));
 }
+
+// ---------------------------------------------------------------------------
+// POST /traces
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn traces_need_the_token_and_an_indexed_project() {
+    let send = |token: &'static str, uri: &'static str| async move {
+        let router = greda_mcp::transport::http_router(Arc::new(TOKEN.to_string()));
+        let request = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"resourceSpans":[]}"#))
+            .expect("request");
+        router.oneshot(request).await.expect("responds").status()
+    };
+    let unknown = "/traces?project=no-such-project-here";
+    assert_eq!(send("wrong", unknown).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(send(TOKEN, unknown).await, StatusCode::NOT_FOUND);
+    assert_eq!(
+        send(TOKEN, "/traces?project=../x").await,
+        StatusCode::BAD_REQUEST
+    );
+}

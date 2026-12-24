@@ -17,6 +17,7 @@ pub mod graph;
 pub mod index;
 pub mod layout;
 pub mod model;
+pub mod otel;
 pub mod parse;
 pub mod pipeline;
 pub mod query;

@@ -12,14 +12,15 @@ has_checksum  : a sibling `<artifact>.sha256` exists.
 has_signature : a sibling cosign `<artifact>.sig` exists (every artifact is
                 cosign-signed in the provenance job; macOS binaries additionally
                 carry an embedded Developer-ID signature).
-has_provenance: TRUE by pipeline construction — this script runs in the same
-                release whose `slsa` job feeds these exact artifact hashes to the
-                SLSA L3 generator, and the `gate` job runs only AFTER `slsa`
-                completes (needs: [provenance, slsa]). So when the referee reads
-                this manifest, the SLSA attestation for these hashes exists.
+has_provenance: the SLSA attestation in <dist-dir> (`*.intoto.jsonl`, written by the
+                `slsa` job) names this artifact with the SHA-256 it has here.
+                Whether its signature is genuine is for `slsa-verifier`, which the
+                release workflow runs first.
 
 Usage: emit-s9-manifests.py <dist-dir> <results-dir>
 """
+import base64
+import hashlib
 import json
 import re
 import sys
@@ -35,6 +36,21 @@ TARGETS = [
 ]
 
 
+def attested(dist: Path) -> set[tuple[str, str]]:
+    """(name, sha256) of every subject the attestations in `dist` cover."""
+    subjects = set()
+    for path in dist.glob("*.intoto.jsonl"):
+        for line in path.read_text().splitlines():
+            if not line.strip():
+                continue
+            doc = json.loads(line)
+            envelope = doc.get("dsseEnvelope", doc)
+            statement = json.loads(base64.b64decode(envelope["payload"]))
+            for s in statement["subject"]:
+                subjects.add((s["name"], s["digest"]["sha256"]))
+    return subjects
+
+
 def main() -> None:
     dist = Path(sys.argv[1])
     out = Path(sys.argv[2])
@@ -42,7 +58,7 @@ def main() -> None:
 
     artifacts = sorted(
         p for p in dist.iterdir()
-        if p.is_file() and not p.name.endswith((".sha256", ".sig", ".pem"))
+        if p.is_file() and not p.name.endswith((".sha256", ".sig", ".pem", ".jsonl"))
     )
 
     built = []
@@ -54,13 +70,15 @@ def main() -> None:
         json.dumps({"targets": built}, indent=2) + "\n"
     )
 
+    subjects = attested(dist)
     rows = []
     for p in artifacts:
         rows.append({
             "name": p.name,
             "has_checksum": (dist / f"{p.name}.sha256").exists(),
             "has_signature": (dist / f"{p.name}.sig").exists(),
-            "has_provenance": True,  # SLSA job attests these hashes; see module docstring
+            "has_provenance": (p.name, hashlib.sha256(p.read_bytes()).hexdigest())
+            in subjects,
         })
     (out / "s9-artifacts.json").write_text(json.dumps(rows, indent=2) + "\n")
 

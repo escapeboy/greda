@@ -226,7 +226,7 @@ fn basename(fqn: &str) -> &str {
 }
 
 /// Map short class name → FQN from a file's `use` statements (+ `use X as Y`).
-fn use_map(src: &str) -> HashMap<String, String> {
+pub(crate) fn use_map(src: &str) -> HashMap<String, String> {
     let mut m = HashMap::new();
     for line in src.lines() {
         let l = line.trim();

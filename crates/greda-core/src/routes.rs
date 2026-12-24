@@ -81,7 +81,7 @@ pub fn extract(repo: &Path) -> Result<Vec<RouteEntry>> {
 
 /// Scan one file's source for `Route::...(` calls, using balanced-paren
 /// matching (not a single-line regex) so multi-line calls parse correctly.
-fn extract_from_source(src: &str, file: &str) -> Vec<RouteEntry> {
+pub fn extract_from_source(src: &str, file: &str) -> Vec<RouteEntry> {
     let mut out = Vec::new();
     let bytes = src.as_bytes();
     let mut i = 0usize;

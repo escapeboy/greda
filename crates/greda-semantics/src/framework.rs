@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use greda_core::Result;
 use greda_core::graph::{GraphWriter, Store};
-use greda_core::model::{EdgeRecord, EdgeType, GraphOp, Provenance};
+use greda_core::model::{EdgeRecord, EdgeType, GraphOp, NodeLabel, NodeRecord, Provenance};
 use greda_core::parse::{Language, QueryExtractor};
 
 use crate::LaravelMaps;
@@ -91,6 +91,9 @@ fn resolve_files(root: &Path, store: &Store, files: &[PathBuf]) -> Result<Framew
                 facade_edges += 1;
             }
         }
+        if rel.starts_with("routes/") {
+            write_routes(&mut writer, store, &String::from_utf8_lossy(&src), &rel)?;
+        }
     }
     writer.finish(store.conn())?;
 
@@ -98,6 +101,41 @@ fn resolve_files(root: &Path, store: &Store, files: &[PathBuf]) -> Result<Framew
         facade_edges,
         files: files.len(),
     })
+}
+
+/// A `Route` node per registration in a `routes/` file, with a `HANDLES` edge to
+/// the controller method if the registration names one.
+fn write_routes(writer: &mut GraphWriter, store: &Store, src: &str, file: &str) -> Result<()> {
+    let imports = crate::laravel::use_map(src);
+    for route in greda_core::routes::extract_from_source(src, file) {
+        let qname = format!("{} /{}", route.method, route.path.trim_start_matches('/'));
+        writer.apply(
+            store.conn(),
+            &GraphOp::Node(NodeRecord {
+                qname: qname.clone(),
+                label: NodeLabel::Route,
+                file: file.to_string(),
+                start_line: route.line as u32,
+                end_line: route.line as u32,
+                content_hash: None,
+            }),
+        )?;
+        let Some((class, method)) = route.handler.split_once("::") else {
+            continue;
+        };
+        let class = imports.get(class).map_or(class, String::as_str);
+        writer.apply(
+            store.conn(),
+            &GraphOp::Edge(EdgeRecord {
+                src_qname: qname,
+                dst_qname: format!("{}::{method}", class.trim_start_matches('\\')),
+                edge_type: EdgeType::Handles,
+                provenance: Provenance::Syntactic,
+                confidence: 1.0,
+            }),
+        )?;
+    }
+    Ok(())
 }
 
 const SKIP: &[&str] = &[".git", "node_modules", "vendor", "target", ".greda"];
@@ -235,5 +273,34 @@ class PostController
         assert_eq!(facade(&store), 2);
         assert!(!refresh(dir.path(), &mut store).unwrap().is_empty());
         assert_eq!(facade(&store), 2, "a refreshed file keeps its facade edges");
+    }
+
+    #[test]
+    fn routes_become_nodes_that_point_at_their_handler() {
+        let dir = tempfile::tempdir().unwrap();
+        write_fixture(dir.path());
+        std::fs::create_dir_all(dir.path().join("routes")).unwrap();
+        std::fs::write(
+            dir.path().join("routes/web.php"),
+            "<?php\nuse App\\Http\\Controllers\\PostController;\n\
+             Route::get('posts', [PostController::class, 'index']);\n",
+        )
+        .unwrap();
+        let mut store = Store::open_in_memory().unwrap();
+        greda_core::index::index_project(dir.path(), &mut store).unwrap();
+        resolve_framework(dir.path(), &store).unwrap();
+        let (route, line, handler, file): (String, i64, String, String) = store
+            .conn()
+            .query_row(
+                "SELECT s.qname, s.start_line, d.qname, d.file FROM edges e
+                   JOIN nodes s ON s.id = e.src JOIN nodes d ON d.id = e.dst
+                  WHERE e.edge_type = 'HANDLES' AND s.label = 'Route'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!((route.as_str(), line), ("GET /posts", 3));
+        assert_eq!(handler, "App\\Http\\Controllers\\PostController::index");
+        assert_eq!(file, "app/Http/Controllers/PostController.php");
     }
 }
