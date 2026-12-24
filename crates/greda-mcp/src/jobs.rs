@@ -191,9 +191,7 @@ fn refresh(project: &Project) {
     if !project.db.exists() || latest(&project.db).is_some_and(|j| j.is_running()) {
         return;
     }
-    let changed = Store::open_existing(&project.db)
-        .and_then(|mut s| greda_semantics::framework::refresh(&project.root, &mut s));
-    match changed {
+    match catch_up(project) {
         Ok(files) if files.is_empty() => {}
         Ok(files) => {
             tracing::info!(project = project.name, files = files.len(), "graph updated");
@@ -201,6 +199,42 @@ fn refresh(project: &Project) {
         }
         Err(e) => tracing::warn!(error = %e, project = project.name, "graph update failed"),
     }
+}
+
+/// Above this many changed files (an imported artefact, another branch) a new
+/// index is faster than replacing them one by one, and it is published at once.
+const REINDEX_ABOVE: usize = 300;
+
+/// Bring the graph up to date. Returns the files that had changed.
+fn catch_up(project: &Project) -> greda_core::Result<Vec<String>> {
+    let mut store = Store::open_existing(&project.db)?;
+    let stale = greda_core::index::stale_files(&project.root, &store)?.unwrap_or_default();
+    if stale.len() <= REINDEX_ABOVE || has_added_data(&store)? {
+        return greda_semantics::framework::refresh(&project.root, &mut store);
+    }
+    let framework = greda_semantics::framework::was_run(&store)?;
+    drop(store);
+    let pass = |store: &Store| {
+        greda_semantics::framework::resolve_framework(&project.root, store).map(|_| ())
+    };
+    greda_core::pipeline::index_repository(
+        &project.root,
+        &project.name,
+        &|_, _| {},
+        framework.then_some(&pass as greda_core::pipeline::Pass),
+    )?;
+    Ok(stale)
+}
+
+/// Whether the graph holds what a new index would lose: embeddings, or edges from
+/// a language server, a SCIP index or traces.
+fn has_added_data(store: &Store) -> greda_core::Result<bool> {
+    let edges: bool = store.conn().query_row(
+        "SELECT EXISTS (SELECT 1 FROM edges WHERE provenance IN ('lsp', 'runtime'))",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(edges || greda_core::pipeline::embedding_count(store) > 0)
 }
 
 struct Subscription {

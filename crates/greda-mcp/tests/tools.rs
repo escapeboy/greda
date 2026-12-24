@@ -260,6 +260,46 @@ fn delete_removes_only_the_graph() {
     assert_eq!(list["projects"], json!([]));
 }
 
+#[test]
+fn many_changed_files_are_all_picked_up() {
+    let f = fixture();
+    let write = |i: usize, method: &str| {
+        let text = format!("<?php\nclass C{i} {{\n    public function {method}() {{}}\n}}\n");
+        std::fs::write(f.repo.join(format!("app/C{i}.php")), text).unwrap();
+    };
+    (0..320).for_each(|i| write(i, "old"));
+    let index = json!({ "action": "index", "path": f.repo, "mode": "full" });
+    let status = json!({ "action": "status", "project": "shop" });
+    let settled = |ready: &dyn Fn(&Value) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let out = f.call("greda_projects", status.clone());
+            if ready(&out) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{out}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    f.call("greda_projects", index);
+    settled(&|out| out["last_index"]["status"] == "indexed");
+
+    (0..320).for_each(|i| write(i, "fresh"));
+    let has = |symbol: &str| {
+        f.call("greda_read", json!({ "project": "shop", "symbol": symbol }))["found"] == true
+    };
+    settled(&|out| out["stale_files"] == 0 && has("C319::fresh"));
+    for i in 0..320 {
+        assert!(has(&format!("C{i}::fresh")), "C{i}::fresh");
+        assert!(!has(&format!("C{i}::old")), "C{i}::old");
+    }
+    let routes = f.call(
+        "greda_query",
+        json!({ "from": { "label": "Route" }, "return": ["qname"] }),
+    );
+    assert_eq!(routes["rows"].as_array().unwrap().len(), 1, "{routes}");
+}
+
 #[derive(Clone)]
 struct Listener(tokio::sync::mpsc::UnboundedSender<String>);
 
@@ -301,13 +341,18 @@ async fn an_edit_reaches_the_graph_and_the_subscriber() {
     while rx.try_recv().is_ok() {}
 
     edit(&f.repo.join("app/Job.php"), "never", "freshly_renamed");
-    let updated = tokio::time::timeout(Duration::from_secs(20), rx.recv())
-        .await
-        .expect("notified in time");
-    assert_eq!(updated.as_deref(), Some(uri));
     let read = |symbol: &str| f.call("greda_read", json!({ "project": "shop", "symbol": symbol }));
-    let renamed = read("Job::freshly_renamed");
-    assert_eq!(renamed["found"], true, "{renamed}");
+    // A notification may still be about the catch-up; the one for the edit follows.
+    let renamed = loop {
+        let updated = tokio::time::timeout(Duration::from_secs(20), rx.recv())
+            .await
+            .expect("notified of the edit");
+        assert_eq!(updated.as_deref(), Some(uri));
+        let renamed = read("Job::freshly_renamed");
+        if renamed["found"] == true {
+            break renamed;
+        }
+    };
     assert_eq!(renamed["start_line"], 5);
     let old = read("App\\Job::never");
     assert_eq!(old["found"], false, "{old}");

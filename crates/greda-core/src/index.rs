@@ -377,11 +377,17 @@ fn changed_ms(meta: &std::fs::Metadata) -> u128 {
         .map_or(0, |d| d.as_millis())
 }
 
+/// File times come from the kernel's tick, up to 16 ms behind the clock that
+/// `started` is read from. Without this margin, a write just after the file was
+/// read can carry a time from before `started` and never be noticed.
+const FILE_TIME_LAG: std::time::Duration = std::time::Duration::from_millis(20);
+
 /// Record that the graph reflects the source as of `started`.
 pub fn mark_indexed(conn: &rusqlite::Connection, started: std::time::SystemTime) -> Result<()> {
     let since_epoch = started
         .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .saturating_sub(FILE_TIME_LAG);
     crate::schema::set_meta(conn, "indexed_at", &since_epoch.as_secs().to_string())?;
     crate::schema::set_meta(conn, INDEXED_AT_MS, &since_epoch.as_millis().to_string())
 }

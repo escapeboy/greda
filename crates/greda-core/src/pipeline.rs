@@ -195,6 +195,7 @@ mod tests {
         std::fs::write(file("A.php"), "<?php class A2 {}").unwrap();
         std::fs::remove_file(file("B.php")).unwrap();
         std::fs::write(file("D.php"), "<?php class D {}").unwrap();
+        std::thread::sleep(Duration::from_millis(30));
         let touched = index::refresh(repo.path(), &mut store).unwrap();
         assert_eq!(touched, ["A.php", "B.php", "D.php"]);
         assert_eq!(qnames(&db), ["A2", "C", "D"]);

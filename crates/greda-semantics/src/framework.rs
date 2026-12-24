@@ -49,13 +49,18 @@ pub fn refresh(root: &Path, store: &mut Store) -> Result<Vec<String>> {
         .filter(|f| f.ends_with(".php"))
         .filter_map(|f| greda_core::registry::file_in_repo(root, f))
         .collect();
-    if !php.is_empty() && greda_core::schema::get_meta(store.conn(), META_FRAMEWORK)?.is_some() {
+    if !php.is_empty() && was_run(store)? {
         resolve_files(root, store, &php)?;
     }
     Ok(changed)
 }
 
 const META_FRAMEWORK: &str = "framework_pass";
+
+/// Whether [`resolve_framework`] ran on this graph.
+pub fn was_run(store: &Store) -> Result<bool> {
+    Ok(greda_core::schema::get_meta(store.conn(), META_FRAMEWORK)?.is_some())
+}
 
 fn resolve_files(root: &Path, store: &Store, files: &[PathBuf]) -> Result<FrameworkResolve> {
     let maps = LaravelMaps::build(root);
