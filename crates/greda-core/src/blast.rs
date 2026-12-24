@@ -43,25 +43,14 @@ fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
-/// Callers listed per removed definition: a name like `get` has thousands.
-pub const CALLERS_LISTED: usize = 50;
-
-/// A symbol and the lines in it that make the call.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Caller {
-    pub qname: String,
-    pub file: String,
-    pub calls: Vec<crate::usages::Line>,
-}
-
 /// A definition the change took away, and what may still call it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Removed {
     pub qname: String,
     pub file: String,
     /// Calls of this name that reach nothing the repository defines; at most
-    /// [`CALLERS_LISTED`].
-    pub still_called_from: Vec<Caller>,
+    /// [`crate::usages::UNPLACED_LISTED`].
+    pub still_called_from: Vec<crate::usages::Caller>,
     pub callers_total: usize,
     #[serde(skip_serializing_if = "is_zero")]
     pub template_uses: u64,
@@ -200,20 +189,8 @@ pub fn compute_with(
         if located(store.conn(), &qname)? {
             continue;
         }
-        let mut callers = unplaced_callers(store.conn(), &qname)?;
-        let callers_total = callers.len();
-        callers.truncate(CALLERS_LISTED);
-        let still_called_from = callers
-            .into_iter()
-            .map(|(caller, file)| {
-                let calls = lines.calls(store.conn(), &caller, &file, &qname)?;
-                Ok(Caller {
-                    qname: caller,
-                    file,
-                    calls,
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let (still_called_from, callers_total) =
+            crate::usages::unplaced(store.conn(), &mut lines, &qname)?;
         let template_uses = template_uses(&templates, &qname);
         if !still_called_from.is_empty() || template_uses > 0 {
             removed.push(Removed {
@@ -258,23 +235,6 @@ fn template_uses(templates: &crate::usages::Templates, qname: &str) -> u64 {
         Some((_, method)) => templates.uses(method).len() as u64,
         None => 0,
     }
-}
-
-/// `(qname, file)` of the symbols that call something named like `gone` which the
-/// repository does not define. With the method gone, such a call may have been placed
-/// on a library class its own class extends.
-fn unplaced_callers(conn: &Connection, gone: &str) -> Result<Vec<(String, String)>> {
-    let local = local_name(gone);
-    let mut stmt = conn.prepare_cached(
-        "SELECT DISTINCT src.qname, src.file FROM nodes dst
-           JOIN edges e ON e.dst = dst.id AND e.edge_type = 'CALLS'
-           JOIN nodes src ON src.id = e.src
-          WHERE dst.file = '' AND (dst.qname = ?1 OR substr(dst.qname, -length(?2)) = ?2)
-          ORDER BY src.file, src.qname",
-    )?;
-    let member = format!("::{local}");
-    let rows = stmt.query_map([local, member.as_str()], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    Ok(rows.collect::<std::result::Result<_, _>>()?)
 }
 
 fn located(conn: &Connection, qname: &str) -> Result<bool> {

@@ -516,6 +516,12 @@ pub fn put_callers(
             "These call a method of this name on an object whose class is not declared in the code. Read the lines to tell whether they mean this one."
         );
     }
+    if !found.unplaced.is_empty() {
+        out["possible"] = json!(found.unplaced);
+        out["possible_note"] = json!(
+            "The symbol is not defined, but these call a method of this name that the code does not define either. After a rename or removal they are the calls left to change."
+        );
+    }
     if !found.templates.is_empty() {
         out["templates"] = json!(found.templates);
         out["templates_note"] =

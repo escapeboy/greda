@@ -40,12 +40,23 @@ pub struct TemplateLine {
     pub line: Line,
 }
 
+/// A symbol and the lines in it that make the call.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Caller {
+    pub qname: String,
+    pub file: String,
+    pub calls: Vec<Line>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Callers {
     /// The full name the question resolved to.
     pub symbol: String,
     pub callers: Vec<Usage>,
     pub possible: Vec<Usage>,
+    /// Where the repository does not define `symbol` and nothing calls it by its full
+    /// name: calls of a method so named that reach nothing the repository defines.
+    pub unplaced: Vec<Caller>,
     pub templates: Vec<TemplateLine>,
     pub truncated: bool,
 }
@@ -72,6 +83,7 @@ pub fn callers(
     let mut out = Callers {
         callers: Vec::new(),
         possible: Vec::new(),
+        unplaced: Vec::new(),
         templates: Vec::new(),
         truncated: walk.truncated,
         symbol,
@@ -91,12 +103,55 @@ pub fn callers(
             out.possible.push(usage);
         }
     }
+    if out.symbol.contains("::")
+        && out.callers.is_empty()
+        && out.possible.is_empty()
+        && floor <= Provenance::Syntactic
+        && trace::definitions(conn, &out.symbol)?.is_empty()
+    {
+        out.unplaced = unplaced(conn, &mut files, &out.symbol)?.0;
+    }
     if out.symbol.contains("::") {
         let templates = Templates::read(root);
         out.templates = templates.uses(trace::local_name(&out.symbol));
         out.templates.truncate(TEMPLATE_LINES);
     }
     Ok(out)
+}
+
+/// Callers listed for a name that is not defined: one like `get` has thousands.
+pub const UNPLACED_LISTED: usize = 50;
+
+/// The symbols that call something named like `gone` which the repository does not
+/// define, and how many there are. Once a method is gone, a call to it may have been
+/// placed on a library class its own class extends.
+pub(crate) fn unplaced(
+    conn: &Connection,
+    files: &mut Files<'_>,
+    gone: &str,
+) -> Result<(Vec<Caller>, usize)> {
+    let local = trace::local_name(gone);
+    let member = format!("::{local}");
+    let mut callers: Vec<(String, String)> = conn
+        .prepare_cached(
+            "SELECT DISTINCT src.qname, src.file FROM nodes dst
+               JOIN edges e ON e.dst = dst.id AND e.edge_type = 'CALLS'
+               JOIN nodes src ON src.id = e.src
+              WHERE dst.file = '' AND (dst.qname = ?1 OR substr(dst.qname, -length(?2)) = ?2)
+              ORDER BY src.file, src.qname",
+        )?
+        .query_map([local, member.as_str()], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    let total = callers.len();
+    callers.truncate(UNPLACED_LISTED);
+    let listed = callers
+        .into_iter()
+        .map(|(qname, file)| {
+            let calls = files.calls(conn, &qname, &file, gone)?;
+            Ok(Caller { qname, file, calls })
+        })
+        .collect::<Result<_>>()?;
+    Ok((listed, total))
 }
 
 /// Source files read for one answer.
