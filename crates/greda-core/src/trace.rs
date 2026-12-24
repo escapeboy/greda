@@ -255,6 +255,7 @@ fn callees_from(conn: &Connection, ids: Vec<i64>) -> Result<Vec<TraceHit>> {
                 hits.push(hit.clone());
             }
             hit.exact = files.len() < 2;
+            let too_many = files.len() as i64 > SHARED_LISTED;
             let its_own = std::mem::take(&mut hit.file);
             let files = files.into_iter().filter(|f| !own || *f != its_own);
             let files: Vec<String> = files.collect();
@@ -264,7 +265,7 @@ fn callees_from(conn: &Connection, ids: Vec<i64>) -> Result<Vec<TraceHit>> {
             if hit.exact {
                 hit.file = its_own;
                 hits.push(hit);
-            } else if files.len() as i64 > SHARED_LISTED {
+            } else if too_many {
                 // Any of too many to list: the name alone.
                 hits.push(hit);
             } else {
@@ -786,6 +787,33 @@ mod tests {
         }
         let path = paths_between(conn, "main", "load", 5, Provenance::Heuristic).unwrap();
         assert_eq!(path.unwrap(), ["main", "setup", "load"]);
+    }
+
+    #[test]
+    fn a_name_too_many_files_define_is_listed_once() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..12 {
+            let mut body = format!("def leaf{i}():\n    pass\n\ndef setup():\n    leaf{i}()\n");
+            if i == 0 {
+                body.push_str("\ndef main(m):\n    setup()\n    m.setup()\n");
+            }
+            std::fs::write(dir.path().join(format!("f{i:02}.py")), body).unwrap();
+        }
+        let mut store = crate::graph::Store::open_in_memory().unwrap();
+        crate::index::index_project(dir.path(), &mut store).unwrap();
+        let conn = store.conn();
+        let hits = callees(conn, "main").unwrap();
+        let hits: Vec<_> = hits.iter().map(|h| (h.file.as_str(), h.exact)).collect();
+        assert_eq!(hits, [("f00.py", true), ("", false)]);
+        let any = Provenance::Heuristic;
+        let walk = walk(conn, "main", Direction::Callees, 2, any, 99).unwrap();
+        assert_eq!(
+            walk.hits
+                .iter()
+                .filter(|h| h.hit.qname.starts_with("leaf"))
+                .count(),
+            12
+        );
     }
 
     #[test]

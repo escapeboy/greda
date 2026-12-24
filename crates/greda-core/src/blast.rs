@@ -12,7 +12,7 @@
 //! *"3 symbols changed. 2 are covered by 6 tests. `X` has no coverage at all
 //! and 14 inbound call sites."*
 
-use crate::usages::{Definition, Written};
+use crate::usages::Definition;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -184,10 +184,14 @@ pub fn compute_with(
             if by_name.is_empty() {
                 by_name = definitions_by_name(store.conn())?;
             }
-            let all = by_name.get(local).map_or(&[][..], Vec::as_slice);
+            let mut all = by_name.get(local).cloned().unwrap_or_default();
+            for d in &mut all {
+                d.method |= lines.is_go_method(&d.file, local);
+            }
             let target = Definition {
                 file: file.clone(),
                 qname: qname.clone(),
+                method: qname != local || lines.is_go_method(&file, local),
             };
             apart = all.len() > 1;
             tests_apart = true;
@@ -199,15 +203,9 @@ pub fn compute_with(
                 if c.exact && qname != local {
                     continue;
                 }
-                let receivers = match c.qualified {
-                    true => lines.receivers(store.conn(), &c.qname, &c.file, local)?,
-                    false => Vec::new(),
-                };
-                let call = Written {
-                    plain: c.plain,
-                    receivers,
-                };
-                c.exact = lines.means(&c.file, &call, &target, all);
+                let call =
+                    lines.written(store.conn(), &c.qname, &c.file, local, c.plain, c.qualified)?;
+                c.exact = lines.means(&c.file, &call, &target, &all);
             }
         }
         let (inbound_calls, possible_calls) = count(&calls, apart);
@@ -416,9 +414,13 @@ fn definitions_by_name(conn: &Connection) -> Result<HashMap<String, Vec<Definiti
     for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))? {
         let (qname, file) = row?;
         let name = local_name(&qname).to_string();
-        out.entry(name)
-            .or_default()
-            .push(Definition { file, qname });
+        let method = qname.contains('.');
+        let definition = Definition {
+            file,
+            qname,
+            method,
+        };
+        out.entry(name).or_default().push(definition);
     }
     Ok(out)
 }

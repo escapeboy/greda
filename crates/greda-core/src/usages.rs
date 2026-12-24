@@ -240,24 +240,28 @@ impl<'a> Files<'a> {
     ) -> bool {
         let name = target.qname.as_str();
         let imports = imports(file, &self.get(file).join("\n"));
-        let candidates: Vec<(&Definition, Option<String>)> = all
-            .iter()
-            .filter(|d| d.qname == name && !name.contains('.'))
-            .map(|d| (d, self.go_package(&d.file)))
-            .collect();
-        let only = |used: &dyn Fn(&Import) -> bool, own: bool| {
-            let mut meant = candidates.iter().filter(|(d, go)| {
-                let package = d.file.ends_with(".go") && dir_of(file) == dir_of(&d.file);
-                (own && (d.file == file || package))
-                    || imports.iter().any(|i| {
-                        used(i)
-                            && match go {
-                                Some(path) => i.module == *path,
-                                None => i.leads_to(file, &d.file),
-                            }
+        let mut fits: Vec<(&Definition, bool, Vec<&Import>)> = Vec::new();
+        for d in all.iter().filter(|d| d.qname == name && !d.method) {
+            let package = d.file.ends_with(".go") && dir_of(file) == dir_of(&d.file);
+            let from = match self.go_package(&d.file) {
+                Some(path) => imports.iter().filter(|i| i.module == path).collect(),
+                None => imports
+                    .iter()
+                    .filter(|i| {
+                        i.found_from(file, &d.file).is_some_and(|start| {
+                            // Inside a package `import redis` is not the file next to it.
+                            i.from == Root::Repository || !self.is_python_package(start)
+                        })
                     })
-            });
-            meant.next().is_some_and(|(d, _)| *d == target) && meant.next().is_none()
+                    .collect(),
+            };
+            fits.push((d, d.file == file || package, from));
+        }
+        let only = |used: &dyn Fn(&Import) -> bool, plain: bool| {
+            let mut meant = fits
+                .iter()
+                .filter(|(_, own, from)| (plain && *own) || from.iter().any(|i| used(i)));
+            meant.next().is_some_and(|(d, ..)| *d == target) && meant.next().is_none()
         };
         (call.plain && only(&|i| i.brings(name), true))
             || call
@@ -266,8 +270,66 @@ impl<'a> Files<'a> {
                 .any(|r| only(&|i| i.bound.as_ref() == Some(r), false))
     }
 
+    /// Whether `file` has a method `name`: `func (s *Server) check()`.
+    pub(crate) fn is_go_method(&mut self, file: &str, name: &str) -> bool {
+        file.ends_with(".go")
+            && self.get(file).iter().any(|l| {
+                l.strip_prefix("func (")
+                    .and_then(|l| l.split_once(')'))
+                    .and_then(|(_, l)| l.trim_start().strip_prefix(name))
+                    .is_some_and(|l| l.starts_with(['(', '[']))
+            })
+    }
+
+    fn is_python_package(&self, dir: &str) -> bool {
+        let init = match dir {
+            "" => "__init__.py".to_string(),
+            _ => format!("{dir}/__init__.py"),
+        };
+        crate::registry::file_in_repo(self.root, &init).is_some_and(|p| p.is_file())
+    }
+
+    /// How `caller` writes its calls of `name`, without those where the name before the
+    /// bracket or the dot can be a variable, a parameter or a function of its own.
+    pub(crate) fn written(
+        &mut self,
+        conn: &Connection,
+        caller: &str,
+        file: &str,
+        name: &str,
+        plain: bool,
+        qualified: bool,
+    ) -> Result<Written> {
+        let receivers = match qualified {
+            true => self.receivers(conn, caller, file, name)?,
+            false => Vec::new(),
+        };
+        let whole = without_imports(&self.get(file).join("\n"));
+        let body = match caller == file {
+            true => whole.clone(),
+            false => self.span(conn, caller, file)?.1.join("\n"),
+        };
+        let own = |used: &str| {
+            let used = regex::escape(used.split('.').next().unwrap_or(used));
+            let other_use = Regex::new(&format!(
+                r"(?:^|[^\w$.]){used}(?:\s*[^\w\s(.]|\s+[\w(]|\s*$)"
+            ))
+            .expect("escaped name");
+            let at_the_top = Regex::new(&format!(
+                r"^(?:(?:export\s+)?(?:const|let|var)\s+)?{used}\s*(?::|=[^=])"
+            ))
+            .expect("escaped name");
+            code_lines(&body).any(|l| other_use.is_match(&l))
+                || code_lines(&whole).any(|l| at_the_top.is_match(&l))
+        };
+        Ok(Written {
+            plain: plain && !own(name),
+            receivers: receivers.into_iter().filter(|r| !own(r)).collect(),
+        })
+    }
+
     /// What stands before `.name(` in `caller`: `api` for `api.save()`.
-    pub(crate) fn receivers(
+    fn receivers(
         &mut self,
         conn: &Connection,
         caller: &str,
@@ -364,6 +426,8 @@ impl<'a> Files<'a> {
 pub(crate) struct Definition {
     pub file: String,
     pub qname: String,
+    /// It is called on an object. A Go method has a bare name.
+    pub method: bool,
 }
 
 /// How a caller writes a call.
@@ -396,7 +460,7 @@ struct Import {
 enum Root {
     /// The root of the repository.
     Repository,
-    /// Some directory of the repository: `@/shop/api`.
+    /// The directory with the sources: `@/shop/api`.
     Inside,
     /// Not known. It can be a package from elsewhere: `json`.
     Unknown,
@@ -408,43 +472,58 @@ impl Import {
         self.bound.as_deref() == Some(name) || self.names.iter().any(|n| n == name || n == "*")
     }
 
-    /// Whether `target` is the module, seen from `file`. Not for Go.
-    fn leads_to(&self, file: &str, target: &str) -> bool {
+    /// The directory from which `target` is the module, for an import in `file`. Not for Go.
+    fn found_from<'t>(&self, file: &str, target: &'t str) -> Option<&'t str> {
         let (dir, base) = target.rsplit_once('/').unwrap_or(("", target));
         let stem = base.split('.').next().unwrap_or(base);
         let path = match stem {
-            "index" | "__init__" => dir.to_string(),
-            _ if dir.is_empty() => stem.to_string(),
-            _ => format!("{dir}/{stem}"),
+            "index" | "__init__" => dir,
+            _ => &target[..target.len() - base.len() + stem.len()],
         };
-        !self.module.is_empty()
-            && match self.from {
-                Root::Repository => path == self.module,
-                Root::Inside => ends_in(&path, &self.module),
-                // `json` is the library, not `app/json.py`.
-                Root::Unknown if file.ends_with(".py") && is_python_library(&self.module) => false,
-                Root::Unknown if !self.module.contains('/') => {
-                    file.ends_with(".py")
-                        && (path == self.module
-                            || (dir == dir_of(file) && ends_in(&path, &self.module)))
-                }
-                // Found from the directory of the file or one above it, or from `src` there:
-                // two services of one repository often have the same paths inside.
-                Root::Unknown => path
-                    .strip_suffix(self.module.as_str())
-                    .is_some_and(|start| {
-                        let start = start.trim_end_matches('/');
-                        let start = match start.rsplit_once('/') {
-                            Some((above, "src")) => above,
-                            None if start == "src" => "",
-                            _ => start,
-                        };
-                        start.is_empty()
-                            || dir_of(file) == start
-                            || file.starts_with(&format!("{start}/"))
-                    }),
+        let start = path.strip_suffix(self.module.as_str())?;
+        if self.module.is_empty() || !(start.is_empty() || start.ends_with('/')) {
+            return None;
+        }
+        let start = start.trim_end_matches('/');
+        let python = file.ends_with(".py");
+        let found = match self.from {
+            Root::Repository => start.is_empty(),
+            // `json` is the library, not `app/json.py`.
+            Root::Unknown if python && is_python_library(&self.module) => false,
+            Root::Unknown if !self.module.contains('/') => {
+                python && (start.is_empty() || start == dir_of(file))
             }
+            // Found from the directory of the file or one above it, or from `src` there:
+            // two services of one repository often have the same paths inside.
+            Root::Inside | Root::Unknown => {
+                let start = match start.rsplit_once('/') {
+                    Some((above, "src")) => above,
+                    None if start == "src" => "",
+                    _ => start,
+                };
+                start.is_empty() || dir_of(file) == start || file.starts_with(&format!("{start}/"))
+            }
+        };
+        found.then_some(start)
     }
+}
+
+/// `text` with its import statements blanked out, for [`Files::written`].
+fn without_imports(text: &str) -> String {
+    [&PY_FROM, &PY_IMPORT, &JS_FROM, &JS_CALL]
+        .iter()
+        .fold(text.to_string(), |text, import| {
+            import.replace_all(&text, "").into_owned()
+        })
+}
+
+/// The lines of `text` without strings and comments.
+fn code_lines(text: &str) -> impl Iterator<Item = String> {
+    static NOT_CODE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`|//.*$|#.*$"#).unwrap()
+    });
+    text.lines()
+        .map(|l| NOT_CODE.replace_all(l, "\"\"").into_owned())
 }
 
 fn is_python_library(module: &str) -> bool {
@@ -455,35 +534,27 @@ fn is_python_library(module: &str) -> bool {
 /// `sys.stdlib_module_names` of Python 3.11.
 const PYTHON_LIBRARY: &str = "abc aifc antigravity argparse array ast asynchat asyncio asyncore atexit audioop base64 bdb binascii bisect builtins bz2 cProfile calendar cgi cgitb chunk cmath cmd code codecs codeop collections colorsys compileall concurrent configparser contextlib contextvars copy copyreg crypt csv ctypes curses dataclasses datetime dbm decimal difflib dis distutils doctest email encodings ensurepip enum errno faulthandler fcntl filecmp fileinput fnmatch fractions ftplib functools gc genericpath getopt getpass gettext glob graphlib grp gzip hashlib heapq hmac html http idlelib imaplib imghdr imp importlib inspect io ipaddress itertools json keyword lib2to3 linecache locale logging lzma mailbox mailcap marshal math mimetypes mmap modulefinder msilib msvcrt multiprocessing netrc nis nntplib nt ntpath nturl2path numbers opcode operator optparse os ossaudiodev pathlib pdb pickle pickletools pipes pkgutil platform plistlib poplib posix posixpath pprint profile pstats pty pwd py_compile pyclbr pydoc pydoc_data pyexpat queue quopri random re readline reprlib resource rlcompleter runpy sched secrets select selectors shelve shlex shutil signal site smtpd smtplib sndhdr socket socketserver spwd sqlite3 sre_compile sre_constants sre_parse ssl stat statistics string stringprep struct subprocess sunau symtable sys sysconfig syslog tabnanny tarfile telnetlib tempfile termios textwrap this threading time timeit tkinter token tokenize tomllib trace traceback tracemalloc tty turtle turtledemo types typing unicodedata unittest urllib uu uuid venv warnings wave weakref webbrowser winreg winsound wsgiref xdrlib xml xmlrpc zipapp zipfile zipimport zlib zoneinfo";
 
-/// Whether the last directories of `path` are `end`.
-fn ends_in(path: &str, end: &str) -> bool {
-    path.strip_suffix(end)
-        .is_some_and(|head| head.is_empty() || head.ends_with('/'))
-}
-
-/// The modules `text`, the content of `file`, imports. Python, Go, JavaScript and TypeScript.
-fn imports(file: &str, text: &str) -> Vec<Import> {
-    static PY_FROM: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?m)^[ \t]*from[ \t]+(\.*)([\w.]*)[ \t]+import[ \t]*(\([^)]*\)|[^\n#]*)")
-            .unwrap()
-    });
-    static PY_IMPORT: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?m)^[ \t]*import[ \t]+([^\n#]*)").unwrap());
-    static GO: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?m)^[ \t]*(?:import[ \t]+)?(?:([\w.]+)[ \t]+)?"([^"\s]+)"[ \t]*(?://.*)?$"#)
-            .unwrap()
-    });
-    static JS_FROM: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?m)^[ \t]*(?:import|export)\s+([^'";]*?)\s*from\s*['"]([^'"]+)['"]"#)
-            .unwrap()
-    });
-    static JS_CALL: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
+static PY_FROM: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^[ \t]*from[ \t]+(\.*)([\w.]*)[ \t]+import[ \t]*(\([^)]*\)|[^\n#]*)").unwrap()
+});
+static PY_IMPORT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^[ \t]*import[ \t]+([^\n#]*)").unwrap());
+static GO: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?m)^[ \t]*(?:import[ \t]+)?(?:([\w.]+)[ \t]+)?"([^"\s]+)"[ \t]*(?://.*)?$"#)
+        .unwrap()
+});
+static JS_FROM: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?m)^[ \t]*(?:import|export)\s+([^'";]*?)\s*from\s*['"]([^'"]+)['"]"#).unwrap()
+});
+static JS_CALL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
             r#"\b(?:const|let|var)\s+(\{[^}]*\}|[\w$]+)\s*=\s*(?:await\s+)?(?:require|import)\(\s*['"]([^'"]+)['"]"#,
         )
         .unwrap()
-    });
+});
 
+/// The modules `text`, the content of `file`, imports. Python, Go, JavaScript and TypeScript.
+fn imports(file: &str, text: &str) -> Vec<Import> {
     let dir = dir_of(file);
     // `a as b, c` is `a` under the name `b`, and `c`.
     let listed = |list: &str| -> Vec<(String, String)> {
@@ -855,6 +926,7 @@ mod tests {
                     let defined = defined.map(|file| Definition {
                         file: file.to_string(),
                         qname: name.to_string(),
+                        method: name.contains('.'),
                     });
                     let call = Written {
                         plain: call.is_empty(),
@@ -961,6 +1033,19 @@ mod tests {
                 ("b/t/x.py", "from app.s import run", "", Some(1)),
                 ("t/x.py", "from app.s import run", "", None),
             ],
+        );
+        // `@/api` is not every file whose path ends in it.
+        let api = ["src/user/api.ts", "src/shop/api.ts"];
+        check(
+            api,
+            "save",
+            &[("t/a.ts", "import { save } from '@/api'", "", None)],
+        );
+        let api = ["src/api.ts", "src/shop/api.ts"];
+        check(
+            api,
+            "save",
+            &[("t/a.ts", "import { save } from '@/api'", "", Some(0))],
         );
         // A package from elsewhere, and a method.
         let json = ["app/json.py", "app/serial.py"];

@@ -351,3 +351,66 @@ fn a_test_covers_only_what_its_imports_lead_to() {
     .map(|(f, q, n, t)| (f.to_string(), q.to_string(), n, t.to_string()));
     assert_eq!(found, expected);
 }
+
+/// The tests named as covering `symbol` in `file`, and the possible ones, after a change to it.
+fn tests_of(files: &[(&str, &str)], file: &str, symbol: &str) -> (Vec<String>, Vec<String>) {
+    let repo = tempfile::tempdir().unwrap();
+    for (name, body) in files {
+        let path = repo.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    }
+    git(repo.path(), &["init", "-q"]);
+    git(repo.path(), &["add", "."]);
+    git(repo.path(), &["commit", "-qm", "first"]);
+    let path = repo.path().join(file);
+    let body = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(path, body.replace("return 1", "return 2")).unwrap();
+    let mut store = Store::open_in_memory().unwrap();
+    crate::index::index_project(repo.path(), &mut store).unwrap();
+    let report = compute(repo.path(), &mut store).unwrap();
+    let mut changed = report.changed_symbols.into_iter();
+    let found = changed.find(|s| s.qname == symbol).unwrap();
+    (found.covering_tests, found.possible_tests)
+}
+
+#[test]
+fn a_name_the_test_defines_itself_proves_nothing() {
+    let module = ("go.mod", "module x.org\n");
+    let server = "package server\nfunc New() int { return 1 }\ntype S struct{}\nfunc (s *S) check() int { return 1 }\nfunc run() int { return 1 }\nfunc (s *S) Close() int { return 1 }\n";
+    let own = "package server\nfunc TestOwn(t *T) {\n\tcheck := func() int { return 3 }\n\trun := func() int { return 3 }\n\tcheck()\n\trun()\n}\nfunc TestRun(t *T) {\n\trun()\n}\n";
+    let api = "package api\nimport (\n\t\"net/http/httptest\"\n\t\"x.org/server\"\n)\nfunc TestNew(t *T) { server.New() }\nfunc TestProxy(t *T) {\n\tserver := httptest.NewServer(nil)\n\tdefer server.Close()\n}\n";
+    let files = [
+        module,
+        ("server/s.go", server),
+        ("server/s_test.go", own),
+        ("api/a_test.go", api),
+    ];
+    let of = |symbol| tests_of(&files, "server/s.go", symbol);
+    let names = |n: &[&str]| n.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    assert_eq!(of("check"), (names(&[]), names(&["TestOwn"])));
+    assert_eq!(of("run"), (names(&["TestRun"]), names(&["TestOwn"])));
+    assert_eq!(of("Close"), (names(&[]), names(&["TestProxy"])));
+    assert_eq!(of("New"), (names(&["TestNew"]), names(&[])));
+
+    let fixture = [
+        ("app/client.py", "def get(p):\n    return 1\n"),
+        (
+            "tests/test_a.py",
+            "from app import client\n\ndef test_page(client):\n    client.get('/')\n\ndef test_get():\n    # client\n    assert client.get('client') == 1\n",
+        ),
+    ];
+    let found = tests_of(&fixture, "app/client.py", "get");
+    assert_eq!(found, (names(&["test_get"]), names(&["test_page"])));
+
+    let package = [
+        ("app/__init__.py", ""),
+        ("app/redis.py", "def from_url(u):\n    return 1\n"),
+        (
+            "app/test_r.py",
+            "import redis\n\ndef test_r():\n    redis.from_url('x')\n",
+        ),
+    ];
+    let found = tests_of(&package, "app/redis.py", "from_url");
+    assert_eq!(found, (names(&[]), names(&["test_r"])));
+}
