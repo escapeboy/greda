@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use greda_core::graph::Store;
 use greda_core::model::Provenance;
 use greda_core::registry::{self, Project};
-use greda_core::trace::{self, Direction};
+use greda_core::trace;
 
 use crate::inputs::{
     ArchitectureArgs, ProjectsAction, ProjectsArgs, ProjectsMode, ReadArgs, ReadSection,
@@ -238,14 +238,14 @@ impl GredaServer {
                 let path = required(&args.path, "`path`")?;
                 let project = jobs::plan(&self.data_root, path, args.project.as_deref())
                     .map_err(core_error)?;
-                (project, args.mode == Some(ProjectsMode::Full))
+                (project, args.mode != Some(ProjectsMode::Fast))
             }
-            // The structural graph is rebuilt from source: resolved edges replaced
-            // some of the original ones, so deleting them would leave holes.
+            // Rebuilt from source: resolved edges replaced some of the original ones,
+            // so deleting them would leave holes.
             ProjectsAction::Forget => {
                 let name = required(&args.project, "`project`")?;
                 match self.find(name)? {
-                    Some(project) => (project, false),
+                    Some(project) => (project, true),
                     None => {
                         return Err(McpError::invalid_params(
                             format!("no project `{name}`"),
@@ -555,49 +555,56 @@ fn resolve_live(o: &mut Open, a: &TraceArgs) -> Result<Value, McpError> {
 }
 
 fn trace_graph(o: &mut Open, a: &TraceArgs, floor: Provenance) -> Result<Value, McpError> {
-    let walk = |symbol: &str, direction| {
-        let depth = a.depth.unwrap_or(1).clamp(1, 20) as usize;
-        trace::walk(
-            o.store.conn(),
-            symbol,
-            direction,
-            depth,
-            floor,
-            views::TRACE_LIMIT,
-        )
-        .map_err(core_error)
-    };
     Ok(match a.mode {
-        TraceMode::Callers | TraceMode::Callees => {
+        TraceMode::Callers | TraceMode::Callees | TraceMode::Both | TraceMode::Explain => {
             let symbol = required(&a.symbol, "`symbol`")?;
-            let (mode, direction) = match a.mode {
-                TraceMode::Callers => ("callers", Direction::Callers),
-                _ => ("callees", Direction::Callees),
+            let definition = match views::resolve(o.store.conn(), symbol).map_err(core_error)? {
+                Resolved::Ambiguous(candidates) => {
+                    return Ok(views::ambiguous(&o.project, symbol, &candidates));
+                }
+                Resolved::One(id) => Some(id),
+                // Declared outside the repository, or misspelt: the answer shows which.
+                Resolved::Missing => None,
             };
-            let found = walk(symbol, direction)?;
-            json!({
-                "symbol": symbol, "mode": mode,
-                "results": found.hits, "truncated": found.truncated,
-            })
-        }
-        TraceMode::Both | TraceMode::Explain => {
-            let symbol = required(&a.symbol, "`symbol`")?;
-            let callers = walk(symbol, Direction::Callers)?;
-            let callees = walk(symbol, Direction::Callees)?;
-            let mut out = json!({
-                "symbol": symbol,
-                "mode": if a.mode == TraceMode::Both { "both" } else { "explain" },
-                "callers": callers.hits, "callers_truncated": callers.truncated,
-                "callees": callees.hits, "callees_truncated": callees.truncated,
-            });
-            if a.mode == TraceMode::Explain {
-                out["degree"] = json!(callers.hits.len() + callees.hits.len());
-                if let Resolved::One(id) =
-                    views::resolve(o.store.conn(), symbol).map_err(core_error)?
-                {
+            let mode = match a.mode {
+                TraceMode::Callers => "callers",
+                TraceMode::Callees => "callees",
+                TraceMode::Both => "both",
+                _ => "explain",
+            };
+            let depth = a.depth.unwrap_or(1).clamp(1, 20) as usize;
+            let mut out = json!({ "symbol": symbol, "mode": mode });
+            if a.mode != TraceMode::Callees {
+                views::put_callers(&mut out, &o.store, &o.project, symbol, depth, floor)
+                    .map_err(core_error)?;
+            }
+            if a.mode != TraceMode::Callers {
+                views::put_callees(&mut out, &o.store, symbol, depth, floor).map_err(core_error)?;
+            }
+            // One direction keeps its list under `results`.
+            if matches!(a.mode, TraceMode::Callers | TraceMode::Callees)
+                && let Some(fields) = out.as_object_mut()
+            {
+                for (from, to) in [
+                    (mode.to_string(), "results"),
+                    (format!("{mode}_truncated"), "truncated"),
+                ] {
+                    if let Some(value) = fields.remove(&from) {
+                        fields.insert(to.to_string(), value);
+                    }
+                }
+            }
+            match definition {
+                Some(id) => {
                     out["definition"] =
                         views::card(&o.store, &o.project, id, &[ReadSection::Signature], 0)
                             .map_err(core_error)?;
+                }
+                None => {
+                    out["message"] = json!(format!(
+                        "`{symbol}` is not defined in `{}`. Check the spelling with greda_search; calls to library code are listed if there are any.",
+                        o.project.name
+                    ));
                 }
             }
             out
@@ -612,9 +619,13 @@ fn trace_graph(o: &mut Open, a: &TraceArgs, floor: Provenance) -> Result<Value, 
         }
         TraceMode::BlastRadius => {
             let since = a.since.as_deref().filter(|s| *s != "working");
-            let report =
-                greda_core::blast::compute_since(&o.project.root, &mut o.store, since, floor)
-                    .map_err(core_error)?;
+            let report = greda_semantics::framework::blast_radius(
+                &o.project.root,
+                &mut o.store,
+                since,
+                floor,
+            )
+            .map_err(core_error)?;
             json!(report)
         }
         TraceMode::Orphans => {
@@ -648,9 +659,19 @@ impl ServerHandler for GredaServer {
             .with_protocol_version(ProtocolVersion::default())
             .with_server_info(server_info)
             .with_instructions(
-                "Six tools share one pattern grammar. Start with the `onboard-repo` prompt or \
-                 `greda_architecture`. Search results embed a `resource_uri` you can read \
-                 directly — no second tool call.",
+                "A graph of the code in each indexed project: who calls what, where things are \
+                 defined, what a change reaches. It follows edits on its own.\n\
+                 - Find a symbol: greda_search (`mode: structural` for a name, `code` for text).\n\
+                 - Read it without opening the file: greda_read.\n\
+                 - Before you change or rename something: greda_trace `callers`. It gives file, \
+                 line and code of every caller, so there is no need to grep. `results` are \
+                 certain; `possible` are same-named calls on an object of unknown class, so look \
+                 at those lines; `templates` are Blade lines.\n\
+                 - After an edit, before you call it done: greda_trace `blast_radius`. It lists \
+                 the changed symbols, the tests that cover them, and callers left on anything \
+                 you removed or renamed.\n\
+                 - New to a project: greda_architecture. Not indexed yet: greda_projects `index`.\n\
+                 Names: `App\\Services\\Pay::charge`, or `Pay::charge` if that is unique.",
             )
     }
 

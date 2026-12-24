@@ -245,3 +245,21 @@ fn language_detection() {
     assert_eq!(Language::from_path("a/x.go"), Some(Language::Go));
     assert_eq!(Language::from_path("a/x.md"), None);
 }
+
+#[test]
+fn methods_of_an_anonymous_class_belong_to_their_file() {
+    let src = "<?php\nreturn new class extends Migration {\n  public function up(): void { $a?->b(); }\n};\n";
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&Language::Php.grammar()).unwrap();
+    let tree = parser.parse(src, None).unwrap();
+    let extractor = QueryExtractor::new(Language::Php);
+    let ops = extractor.extract(&tree, src.as_bytes(), "m/one.php");
+    let named = |q: &str| {
+        ops.iter()
+            .any(|op| matches!(op, GraphOp::Node(n) if n.qname == q))
+    };
+    assert!(named("m/one.php::up") && !named("up"));
+    let sites = extractor.call_sites(&tree, src.as_bytes(), "m/one.php");
+    assert_eq!(sites[0].enclosing_qname, "m/one.php::up");
+    assert_eq!(sites[0].name, "b");
+}

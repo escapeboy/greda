@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use greda_core::blast;
 use greda_core::graph::Store;
+use greda_core::model::Provenance;
 use greda_core::registry;
+use greda_semantics::framework;
 use serde_json::json;
 
 /// `greda blast-radius <repo> [--project name] [--json]` — git diff (working
@@ -26,7 +28,7 @@ pub fn run(repo: &str, project: Option<String>, json_out: bool) -> Result<()> {
     }
 
     let mut store = Store::open(&db_path)?;
-    let report = blast::compute(&root, &mut store)?;
+    let report = framework::blast_radius(&root, &mut store, None, Provenance::Heuristic)?;
 
     if json_out {
         println!("{}", serde_json::to_string_pretty(&contract_json(&report))?);
@@ -41,8 +43,11 @@ pub fn run(repo: &str, project: Option<String>, json_out: bool) -> Result<()> {
             "qname": s.qname,
             "file": s.file,
             "inbound_calls": s.inbound_calls,
+            "possible_calls": s.possible_calls,
+            "template_uses": s.template_uses,
             "covering_tests": s.covering_tests,
         })).collect::<Vec<_>>(),
+        "removed": report.removed,
         "sentence": report.sentence,
     });
     println!("{}", serde_json::to_string_pretty(&record)?);
@@ -97,14 +102,17 @@ mod tests {
                     file: "app/Foo.php".into(),
                     inbound_calls: 6,
                     covering_tests: vec!["Tests\\FooTest::test_it".into()],
+                    ..Default::default()
                 },
                 SymbolImpact {
                     qname: "App\\Foo::uncovered".into(),
                     file: "app/Foo.php".into(),
                     inbound_calls: 14,
                     covering_tests: vec![],
+                    ..Default::default()
                 },
             ],
+            removed: vec![],
             sentence: "irrelevant for this test".into(),
         };
         let out = contract_json(&report);

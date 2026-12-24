@@ -25,6 +25,9 @@ pub enum Provenance {
     /// Framework-aware static rewrite (Laravel facade/container/Eloquent maps) —
     /// more trustworthy than a bare-name guess, less than a real language server.
     Facade,
+    /// The receiver's type is declared in the source: a typed property or parameter,
+    /// `new X`, a return type, an Eloquent relation.
+    Typed,
     /// A real language server, resolved lazily and cached by content hash.
     Lsp,
     /// OTel trace ingestion. Optional, highest confidence.
@@ -38,6 +41,7 @@ impl Provenance {
             Provenance::Heuristic => "heuristic",
             Provenance::Syntactic => "syntactic",
             Provenance::Facade => "facade",
+            Provenance::Typed => "typed",
             Provenance::Lsp => "lsp",
             Provenance::Runtime => "runtime",
         }
@@ -49,6 +53,7 @@ impl Provenance {
             "heuristic" => Provenance::Heuristic,
             "syntactic" => Provenance::Syntactic,
             "facade" => Provenance::Facade,
+            "typed" => Provenance::Typed,
             "lsp" => Provenance::Lsp,
             "runtime" => Provenance::Runtime,
             _ => return None,

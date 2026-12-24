@@ -1,0 +1,302 @@
+//! `usages` — who calls a symbol, with the lines that do it.
+//!
+//! The answer keeps two things apart. `callers` are calls whose target is known.
+//! `possible` are calls to a method of the same name on something whose class is not
+//! written down; the reader has to look at those. `templates` are lines in Blade views,
+//! which the graph does not parse.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use regex::Regex;
+use rusqlite::{Connection, OptionalExtension};
+use serde::Serialize;
+
+use crate::error::Result;
+use crate::model::Provenance;
+use crate::trace::{self, Direction, WalkHit};
+
+/// A line of source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Line {
+    pub line: usize,
+    pub code: String,
+}
+
+/// A related symbol and where in it the call is.
+#[derive(Debug, Clone, Serialize)]
+pub struct Usage {
+    #[serde(flatten)]
+    pub hit: WalkHit,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub calls: Vec<Line>,
+}
+
+/// A line of a template that names the symbol.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TemplateLine {
+    pub file: String,
+    #[serde(flatten)]
+    pub line: Line,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Callers {
+    /// The full name the question resolved to.
+    pub symbol: String,
+    pub callers: Vec<Usage>,
+    pub possible: Vec<Usage>,
+    pub templates: Vec<TemplateLine>,
+    pub truncated: bool,
+}
+
+/// Lines shown per caller.
+const LINES: usize = 5;
+/// Template lines shown.
+const TEMPLATE_LINES: usize = 50;
+const MAX_CODE: usize = 200;
+
+/// Callers of `symbol`, up to `depth` hops away.
+pub fn callers(
+    conn: &Connection,
+    root: &Path,
+    symbol: &str,
+    depth: usize,
+    floor: Provenance,
+    limit: usize,
+) -> Result<Callers> {
+    let symbol = trace::canonical(conn, symbol)?;
+    let walk = trace::walk(conn, &symbol, Direction::Callers, depth, floor, limit)?;
+    let split = trace::calls_resolved(conn)? && symbol.contains("::");
+    let mut files = Files::new(root);
+    let mut out = Callers {
+        callers: Vec::new(),
+        possible: Vec::new(),
+        templates: Vec::new(),
+        truncated: walk.truncated,
+        symbol,
+    };
+    for hit in walk.hits {
+        // Only the first hop is a call to `symbol` itself.
+        let calls = if hit.depth == 1 {
+            files.calls(conn, &hit.hit.qname, &hit.hit.file, &out.symbol)?
+        } else {
+            Vec::new()
+        };
+        let certain = hit.hit.exact || !split;
+        let usage = Usage { hit, calls };
+        if certain {
+            out.callers.push(usage);
+        } else {
+            out.possible.push(usage);
+        }
+    }
+    if out.symbol.contains("::") {
+        let templates = Templates::read(root);
+        out.templates = templates.uses(trace::local_name(&out.symbol));
+        out.templates.truncate(TEMPLATE_LINES);
+    }
+    Ok(out)
+}
+
+/// Source files read for one answer.
+pub(crate) struct Files<'a> {
+    root: &'a Path,
+    lines: HashMap<String, Vec<String>>,
+}
+
+impl<'a> Files<'a> {
+    pub(crate) fn new(root: &'a Path) -> Self {
+        Self {
+            root,
+            lines: HashMap::new(),
+        }
+    }
+
+    fn get(&mut self, file: &str) -> &[String] {
+        let root = self.root;
+        self.lines.entry(file.to_string()).or_insert_with(|| {
+            crate::registry::file_in_repo(root, file)
+                .and_then(|p| std::fs::read(p).ok())
+                .map(|b| String::from_utf8_lossy(&b).into_owned())
+                .filter(|text| !crate::iac::is_withheld(text, file))
+                .map(|text| text.lines().map(str::to_string).collect())
+                .unwrap_or_default()
+        })
+    }
+
+    /// The lines of `caller` that call `callee`.
+    pub(crate) fn calls(
+        &mut self,
+        conn: &Connection,
+        caller: &str,
+        file: &str,
+        callee: &str,
+    ) -> Result<Vec<Line>> {
+        let span: Option<(usize, usize)> = conn
+            .prepare_cached(
+                "SELECT start_line, end_line FROM nodes WHERE qname = ?1 AND file = ?2",
+            )?
+            .query_row([caller, file], |r| {
+                Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as usize))
+            })
+            .optional()?;
+        let Some((from, to)) = span else {
+            return Ok(Vec::new());
+        };
+        let lines = self.get(file);
+        let span = lines
+            .get(from.saturating_sub(1)..to.min(lines.len()))
+            .unwrap_or_default();
+        Ok(naming(span, from.max(1), callee))
+    }
+}
+
+/// Lines of `span` (which starts at line `first`) that call `callee`.
+fn naming(span: &[String], first: usize, callee: &str) -> Vec<Line> {
+    let method = trace::local_name(callee);
+    let class = callee.rsplit_once("::").map_or("", |(class, _)| class);
+    let short = regex::escape(class.rsplit('\\').next().unwrap_or(class));
+    let name = regex::escape(method);
+    // `scopeActive` is called as `active`.
+    let scope = method.strip_prefix("scope").and_then(|rest| {
+        let mut chars = rest.chars();
+        let first = chars.next().filter(|c| c.is_uppercase())?;
+        Some(first.to_lowercase().chain(chars).collect::<String>())
+    });
+    let name = match scope {
+        Some(scope) => format!("(?:{name}|{})", regex::escape(&scope)),
+        None => name,
+    };
+    let mut patterns = Vec::new();
+    if method == "__construct" {
+        patterns.push(format!(r"\bnew\s+\\?(?:\w+\\)*{short}\b"));
+    }
+    patterns.push(format!(
+        r#"(?:->|::|\.){name}\b|(?:^|[^\w$]){name}\s*\(|['"]{name}['"]"#
+    ));
+    // A job is dispatched, an event fired, by its class.
+    if !short.is_empty() {
+        patterns.push(format!(r"\b{short}\b"));
+    }
+    let declares = Regex::new(&format!(r"\bfunction\s+&?{name}\s*\(")).expect("escaped name");
+    for pattern in patterns {
+        let pattern = Regex::new(&pattern).expect("escaped name");
+        let found: Vec<Line> = span
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| pattern.is_match(l) && !declares.is_match(l))
+            .take(LINES)
+            .map(|(i, l)| line(first + i, l))
+            .collect();
+        if !found.is_empty() {
+            return found;
+        }
+    }
+    Vec::new()
+}
+
+fn line(number: usize, text: &str) -> Line {
+    Line {
+        line: number,
+        code: text.trim().chars().take(MAX_CODE).collect(),
+    }
+}
+
+/// The Blade views of a repository. The graph does not parse what is written in
+/// `{{ }}`, directives and `wire:` attributes.
+pub struct Templates(Vec<(String, String)>);
+
+impl Templates {
+    pub fn read(root: &Path) -> Self {
+        let mut views: Vec<_> = crate::index::php_files(root, SKIP)
+            .into_iter()
+            .filter(|p| p.to_string_lossy().ends_with(".blade.php"))
+            .filter_map(|p| {
+                let text = std::fs::read(&p).ok()?;
+                let text = String::from_utf8_lossy(&text).into_owned();
+                Some((crate::index::rel_path(root, &p), text))
+            })
+            .collect();
+        views.sort();
+        Self(views)
+    }
+
+    /// Lines that call, read or wire up a member named `name`.
+    pub fn uses(&self, name: &str) -> Vec<TemplateLine> {
+        let name = regex::escape(name);
+        let pattern = Regex::new(&format!(
+            r#"(?:->|::|\$wire\.){name}\b|\b(?:wire|x-on):?[\w.:\-]*\s*=\s*["']\s*(?:\$wire\.)?{name}\b"#
+        ))
+        .expect("escaped name");
+        let mut out = Vec::new();
+        for (file, text) in &self.0 {
+            if !pattern.is_match(text) {
+                continue;
+            }
+            for (i, l) in text.lines().enumerate() {
+                if pattern.is_match(l) {
+                    out.push(TemplateLine {
+                        file: file.clone(),
+                        line: line(i + 1, l),
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    /// Every identifier written in a view.
+    pub fn words(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().flat_map(|(_, text)| {
+            text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .filter(|w| !w.is_empty())
+        })
+    }
+}
+
+const SKIP: &[&str] = &[".git", "node_modules", "vendor", "storage", ".greda"];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn found(source: &str, callee: &str) -> Vec<usize> {
+        let lines: Vec<String> = source.lines().map(str::to_string).collect();
+        naming(&lines, 10, callee).iter().map(|l| l.line).collect()
+    }
+
+    #[test]
+    fn call_lines_are_found_however_the_call_is_written() {
+        assert_eq!(
+            found("$a = 1;\n$this->svc?->pay($a);\n$b->payment();", "S::pay"),
+            [11]
+        );
+        assert_eq!(
+            found("Order::active()->get();", "M\\Order::scopeActive"),
+            [10]
+        );
+        assert_eq!(found("return new Pay(1);", "J\\Pay::__construct"), [10]);
+        assert_eq!(found("Pay::dispatch($o);", "J\\Pay::handle"), [10]);
+        assert_eq!(found("->call('save')", "L\\Form::save"), [10]);
+        assert!(found("public function pay() {", "S::pay").is_empty());
+    }
+
+    #[test]
+    fn templates_name_methods_in_echoes_and_wire_attributes() {
+        let views = Templates(vec![(
+            "resources/views/a.blade.php".into(),
+            "{{ $order->total() }}\n<button wire:click=\"approve(1)\">\n<p>approve</p>".into(),
+        )]);
+        let at = |name| {
+            views
+                .uses(name)
+                .iter()
+                .map(|l| l.line.line)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(at("total"), [1]);
+        assert_eq!(at("approve"), [2]);
+        assert!(at("tot").is_empty());
+    }
+}

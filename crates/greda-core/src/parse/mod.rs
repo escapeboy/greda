@@ -143,6 +143,9 @@ enum DefRole {
     Trait,
     Type,
     Callable,
+    /// A callable that exists only inside a type. When that type has no name it is
+    /// told apart by its file, or every `up` of every migration would be one symbol.
+    Member,
 }
 
 impl DefRole {
@@ -161,6 +164,7 @@ fn role_of(capture_name: &str) -> Option<Role> {
         "interface" => Role::Def(DefRole::Interface),
         "enum" => Role::Def(DefRole::Enum),
         "trait" => Role::Def(DefRole::Trait),
+        "member" => Role::Def(DefRole::Member),
         "type" => Role::Def(DefRole::Type),
         "function" | "method" => Role::Def(DefRole::Callable),
         "namespace" => Role::Namespace,
@@ -272,7 +276,7 @@ impl QueryExtractor {
 
         defs.sort_by_key(|d| d.decl_start);
         namespaces.sort_by_key(|&(start, _)| start);
-        let qnames = self.resolve_qnames(&defs, &namespaces, &spec);
+        let qnames = self.resolve_qnames(&defs, &namespaces, &spec, file);
 
         calls
             .into_iter()
@@ -391,19 +395,20 @@ impl Extractor for QueryExtractor {
             content_hash: None,
         }));
 
-        let qnames = self.resolve_qnames(&defs, &namespaces, &spec);
+        let qnames = self.resolve_qnames(&defs, &namespaces, &spec, file);
 
         // Definition nodes + their DEFINES / DEFINES_METHOD edges.
         for (i, d) in defs.iter().enumerate() {
             let parent = innermost_class_like(&defs, i);
-            let is_method = d.role == DefRole::Callable && parent.is_some();
+            let is_method =
+                d.role == DefRole::Member || d.role == DefRole::Callable && parent.is_some();
             let label = match d.role {
                 DefRole::Class | DefRole::Trait => NodeLabel::Class,
                 DefRole::Interface => NodeLabel::Interface,
                 DefRole::Enum => NodeLabel::Enum,
                 DefRole::Type => NodeLabel::Type,
-                DefRole::Callable if is_method => NodeLabel::Method,
-                DefRole::Callable => NodeLabel::Function,
+                DefRole::Callable | DefRole::Member if is_method => NodeLabel::Method,
+                DefRole::Callable | DefRole::Member => NodeLabel::Function,
             };
             ops.push(GraphOp::Node(NodeRecord {
                 qname: qnames[i].clone(),
@@ -462,12 +467,16 @@ impl QueryExtractor {
         defs: &[RawDef],
         namespaces: &[(usize, String)],
         spec: &LangSpec,
+        file: &str,
     ) -> Vec<String> {
         let mut qnames = vec![String::new(); defs.len()];
         for i in 0..defs.len() {
             let d = &defs[i];
             qnames[i] = match innermost_class_like(defs, i) {
                 Some(j) => format!("{}{}{}", qnames[j], spec.member_sep, d.name),
+                None if d.role == DefRole::Member => {
+                    format!("{file}{}{}", spec.member_sep, d.name)
+                }
                 None => {
                     let ns = namespace_for(namespaces, d.decl_start);
                     if ns.is_empty() {

@@ -40,7 +40,7 @@ pub enum ProjectsAction {
     Status,
     /// Delete a project's graph. **Destructive.** The repository is not touched.
     Delete,
-    /// Drop resolved edges and embeddings: rebuild the plain structural graph.
+    /// Drop language-server edges and embeddings: rebuild the graph from source.
     Forget,
 }
 
@@ -48,9 +48,9 @@ pub enum ProjectsAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ProjectsMode {
-    /// Structural graph only — queryable in seconds.
+    /// Calls by method name only. Rarely what you want.
     Fast,
-    /// Structural graph + framework resolution (no language server needed).
+    /// Also works out which class each PHP call reaches (the default).
     Full,
 }
 
@@ -75,7 +75,7 @@ pub struct SearchArgs {
     /// Minimum graph degree a result node must have.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_degree: Option<u32>,
-    /// Minimum provenance tier (heuristic | syntactic | facade | lsp | runtime)
+    /// Minimum provenance tier (heuristic | syntactic | facade | typed | lsp | runtime)
     /// for the edges counted in `degree` and `min_degree`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_provenance: Option<String>,
@@ -119,9 +119,8 @@ pub struct TraceArgs {
     /// Maximum traversal depth. Default 1, or 6 for `paths_between`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub depth: Option<u32>,
-    /// Minimum provenance tier an edge must carry to be traversed — the
-    /// differentiator: `lsp` excludes textually-guessed edges from impact
-    /// analysis.
+    /// Minimum provenance tier an edge must carry to be traversed. `facade` leaves out
+    /// calls known only by the method's name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_provenance: Option<String>,
     /// On-demand LSP resolution (docs/ux-design.md). When true, drive the
@@ -141,7 +140,7 @@ pub struct TraceArgs {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TraceMode {
-    /// Who calls `symbol`.
+    /// Who calls `symbol`, with the line and code of each call.
     Callers,
     /// What `symbol` calls.
     Callees,
@@ -152,7 +151,8 @@ pub enum TraceMode {
     Explain,
     /// The shortest path from `symbol` to `to`.
     PathsBetween,
-    /// Changed symbols since `since`, intersected with `TESTS` coverage.
+    /// What changed since `since`: symbols, their callers and covering tests, and
+    /// callers left on anything removed or renamed.
     BlastRadius,
     /// Unreferenced symbols (dead code), entry points excluded.
     Orphans,

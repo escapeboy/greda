@@ -149,10 +149,18 @@ fn index_then_every_tool_answers() {
         "greda_trace",
         json!({ "project": "shop", "mode": "callers", "symbol": "App\\OrderController::render_total", "depth": 2 }),
     );
+    assert_eq!(qnames(&trace["results"]), ["App\\OrderController::show"]);
     assert_eq!(
-        qnames(&trace["results"]),
-        ["App\\OrderController::show", "App\\Job::handle"]
+        trace["results"][0]["calls"],
+        json!([{ "line": 11, "code": "return $this->render_total($id);" }])
     );
+    // `$c` in the job has no declared class.
+    let trace = f.call(
+        "greda_trace",
+        json!({ "project": "shop", "mode": "callers", "symbol": "OrderController::show" }),
+    );
+    assert!(qnames(&trace["results"]).is_empty());
+    assert_eq!(qnames(&trace["possible"]), ["App\\Job::handle"]);
     let strict = f.call(
         "greda_trace",
         json!({ "project": "shop", "mode": "callers", "symbol": "render_total", "min_provenance": "lsp" }),
@@ -172,7 +180,10 @@ fn index_then_every_tool_answers() {
     assert!(!arch["clusters"].as_array().unwrap().is_empty());
     let route = f.resource(arch["routes"][0]["resource_uri"].as_str().unwrap());
     assert_eq!(route["found"], true, "{route}");
-    assert_eq!(route["call_chain"][0]["qname"], "render_total");
+    assert_eq!(
+        route["call_chain"][0]["qname"],
+        "App\\OrderController::render_total"
+    );
 
     let rows = f.call(
         "greda_query",

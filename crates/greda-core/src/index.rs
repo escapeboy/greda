@@ -402,7 +402,7 @@ pub fn refresh(root: &Path, store: &mut Store) -> Result<Vec<String>> {
 pub fn refresh_with(
     root: &Path,
     store: &mut Store,
-    pass: impl FnOnce(&Store, &[String]) -> Result<()>,
+    pass: impl FnOnce(&mut Store, &[String]) -> Result<()>,
 ) -> Result<Vec<String>> {
     let started = std::time::SystemTime::now();
     let stale = stale_files(root, store)?.unwrap_or_default();
@@ -433,6 +433,27 @@ fn parse_one(root: &Path, rel_file: &str) -> Option<Vec<GraphOp>> {
         .expect("grammar loads for a supported language");
     let tree = parser.parse(src, None)?;
     Some(QueryExtractor::new(lang).extract(&tree, src, rel_file))
+}
+
+/// Qualified names defined by `src`, as the file `rel_file`.
+pub fn defined_in(src: &str, rel_file: &str) -> HashSet<String> {
+    let Some(lang) = Language::from_path(rel_file) else {
+        return HashSet::new();
+    };
+    let mut parser = Parser::new();
+    parser
+        .set_language(&lang.grammar())
+        .expect("grammar loads for a supported language");
+    let ops = parser
+        .parse(src, None)
+        .map(|tree| QueryExtractor::new(lang).extract(&tree, src.as_bytes(), rel_file))
+        .unwrap_or_default();
+    ops.into_iter()
+        .filter_map(|op| match op {
+            GraphOp::Node(n) if n.label != crate::model::NodeLabel::File => Some(n.qname),
+            _ => None,
+        })
+        .collect()
 }
 
 fn extract_iac(path: &Path, rel: &str) -> Option<Vec<GraphOp>> {

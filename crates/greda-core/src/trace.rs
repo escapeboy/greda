@@ -4,13 +4,11 @@
 //! outbound `CALLS`), the two primitives the `greda trace` CLI command and the
 //! `greda_trace` MCP tool expose.
 //!
-//! Edge keying (same as [`crate::blast`]): the syntactic extractor keys a call
-//! edge's target by the invoked method's **local name** (the part after the last
-//! `::`), because a bare `->save()` call site names no class. So callers of `X`
-//! are looked up by `X`'s local name; a query for a full qname resolves to its
-//! local name first. When LSP resolution has promoted an edge (`provenance='lsp'`)
-//! the target is class-qualified and matches exactly — the `provenance` field on
-//! every hit tells the caller which tier answered.
+//! Edge keying (same as [`crate::blast`]): the syntactic extractor keys a call edge's
+//! target by the invoked method's **local name**, because a bare `->save()` call site
+//! names no class. Where a later pass learned the class, the edge goes to the full name
+//! instead ([`CALLS_RESOLVED`]). Both count as callers; [`TraceHit::exact`] tells them
+//! apart.
 
 use rusqlite::Connection;
 use serde::Serialize;
@@ -25,8 +23,11 @@ pub struct TraceHit {
     pub qname: String,
     /// Repo-relative file the symbol is defined in (empty for an unresolved stub).
     pub file: String,
-    /// Edge provenance: `heuristic` / `syntactic` / `lsp` / `runtime`.
+    /// How the edge is known: `heuristic` / `syntactic` / `facade` / `typed` / `lsp` /
+    /// `runtime`.
     pub provenance: String,
+    /// Whether the call is known to reach this very symbol, not just its name.
+    pub exact: bool,
 }
 
 /// The local name of a qname: the segment after the last `::` (then after any
@@ -39,21 +40,45 @@ pub fn local_name(qname: &str) -> &str {
         .unwrap_or(qname)
 }
 
-/// Callers of `symbol` — distinct sources of an inbound `CALLS` edge whose target
-/// matches `symbol` (by local name, or exactly when the edge is LSP-resolved).
-/// Ordered by (file, qname) for a stable result.
+/// Set once the calls of a graph were matched to the classes they reach. From then on
+/// an edge to a bare method name means "the class could not be told".
+pub const CALLS_RESOLVED: &str = "framework_pass";
+
+pub fn calls_resolved(conn: &Connection) -> Result<bool> {
+    Ok(crate::schema::get_meta(conn, CALLS_RESOLVED)?.is_some())
+}
+
+/// The full name of `symbol` when it names exactly one, else `symbol` itself.
+pub fn canonical(conn: &Connection, symbol: &str) -> Result<String> {
+    let mut stmt = conn.prepare_cached("SELECT qname FROM nodes WHERE id = ?1")?;
+    let mut names = definitions(conn, symbol)?
+        .into_iter()
+        .map(|id| stmt.query_row([id], |r| r.get::<_, String>(0)))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    names.dedup();
+    Ok(match names.as_mut_slice() {
+        [only] => std::mem::take(only),
+        _ => symbol.to_string(),
+    })
+}
+
+/// Callers of `symbol` — distinct sources of an inbound `CALLS` edge to it, or to its
+/// bare name. Ordered by (file, qname), exact ones first within a caller.
 pub fn callers(conn: &Connection, symbol: &str) -> Result<Vec<TraceHit>> {
-    let local = local_name(symbol);
-    let mut stmt = conn.prepare(
-        "SELECT DISTINCT src.qname, src.file, e.provenance
+    callers_of(conn, &canonical(conn, symbol)?)
+}
+
+fn callers_of(conn: &Connection, qname: &str) -> Result<Vec<TraceHit>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT DISTINCT src.qname, src.file, e.provenance, dst.qname = ?1
            FROM edges e
            JOIN nodes dst ON dst.id = e.dst
            JOIN nodes src ON src.id = e.src
           WHERE e.edge_type = 'CALLS'
             AND (dst.qname = ?1 OR dst.qname = ?2)
-          ORDER BY src.file, src.qname",
+          ORDER BY src.file, src.qname, dst.qname = ?1 DESC",
     )?;
-    collect(stmt.query_map(rusqlite::params![symbol, local], row_to_hit)?)
+    collect(stmt.query_map([qname, local_name(qname)], row_to_hit)?)
 }
 
 /// The located definitions `symbol` names: the exact qname; else, for a partly
@@ -100,21 +125,51 @@ fn ids(conn: &Connection, condition: &str, value: &str) -> Result<Vec<i64>> {
 }
 
 /// Callees of `symbol` — distinct targets of an outbound `CALLS` edge from its
-/// [`definitions`]. Ordered by (file, qname).
+/// [`definitions`]. Those defined in the repository come first, then by (file, qname).
 pub fn callees(conn: &Connection, symbol: &str) -> Result<Vec<TraceHit>> {
+    callees_from(conn, definitions(conn, symbol)?)
+}
+
+fn callees_from(conn: &Connection, ids: Vec<i64>) -> Result<Vec<TraceHit>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT DISTINCT dst.qname, dst.file, e.provenance
+        "SELECT DISTINCT dst.qname, dst.file, e.provenance,
+                dst.file != '' OR instr(dst.qname, '::') > 0 OR substr(dst.qname, 1, 1) = '\\'
            FROM edges e JOIN nodes dst ON dst.id = e.dst
           WHERE e.edge_type = 'CALLS' AND e.src = ?1",
     )?;
     let mut hits = Vec::new();
-    for id in definitions(conn, symbol)? {
+    for id in ids {
         hits.extend(collect(stmt.query_map([id], row_to_hit)?)?);
     }
     hits.sort_by(|a, b| {
-        (&a.file, &a.qname, &a.provenance).cmp(&(&b.file, &b.qname, &b.provenance))
+        let key = |h: &TraceHit| (h.file.is_empty(), h.file.clone(), h.qname.clone());
+        key(a)
+            .cmp(&key(b))
+            .then_with(|| a.provenance.cmp(&b.provenance))
     });
     hits.dedup();
+    Ok(hits)
+}
+
+/// The next hop of a longer walk. In a resolved graph a bare name reaches every
+/// method called that, so only edges to `qname` itself are followed.
+pub(crate) fn hop(
+    conn: &Connection,
+    qname: &str,
+    direction: Direction,
+    resolved: bool,
+) -> Result<Vec<TraceHit>> {
+    if !(resolved && (qname.contains("::") || qname.starts_with('\\'))) {
+        return match direction {
+            Direction::Callers => callers_of(conn, qname),
+            Direction::Callees => callees(conn, qname),
+        };
+    }
+    let mut hits = match direction {
+        Direction::Callers => callers_of(conn, qname)?,
+        Direction::Callees => callees_from(conn, ids(conn, "qname = ?1", qname)?)?,
+    };
+    hits.retain(|h| h.exact);
     Ok(hits)
 }
 
@@ -152,15 +207,18 @@ pub fn walk(
     floor: Provenance,
     limit: usize,
 ) -> Result<Walk> {
-    let mut seen = std::collections::HashSet::from([symbol.to_string()]);
-    let mut frontier = vec![symbol.to_string()];
+    let resolved = calls_resolved(conn)?;
+    let symbol = canonical(conn, symbol)?;
+    let mut seen = std::collections::HashSet::from([symbol.clone()]);
+    let mut frontier = vec![symbol];
     let mut hits = Vec::new();
     for level in 1..=depth {
         let mut next = Vec::new();
         for name in &frontier {
             let found = match direction {
-                Direction::Callers => callers(conn, name)?,
-                Direction::Callees => callees(conn, name)?,
+                Direction::Callers if level == 1 => callers_of(conn, name)?,
+                Direction::Callees if level == 1 => callees(conn, name)?,
+                _ => hop(conn, name, direction, resolved)?,
             };
             for hit in found {
                 if !floor.admits(&hit.provenance) || !seen.insert(hit.qname.clone()) {
@@ -172,7 +230,9 @@ pub fn walk(
                         truncated: true,
                     });
                 }
-                next.push(hit.qname.clone());
+                if hit.exact || !resolved {
+                    next.push(hit.qname.clone());
+                }
                 hits.push(WalkHit { hit, depth: level });
             }
         }
@@ -198,28 +258,40 @@ pub fn paths_between(
     floor: Provenance,
 ) -> Result<Option<Vec<String>>> {
     use std::collections::{HashSet, VecDeque};
-    let target = local_name(to);
+    let resolved = calls_resolved(conn)?;
+    let to = canonical(conn, to)?;
+    let target = local_name(&to);
+    let exact_target = resolved && to.contains("::");
     let mut seen: HashSet<String> = HashSet::new();
     let mut queue: VecDeque<Vec<String>> = VecDeque::new();
-    queue.push_back(vec![from.to_string()]);
-    seen.insert(local_name(from).to_string());
+    queue.push_back(vec![canonical(conn, from)?]);
+    // In a resolved graph two methods of one name are two steps.
+    let key = |qname: &str| match resolved {
+        true => qname.to_string(),
+        false => local_name(qname).to_string(),
+    };
+    seen.insert(key(from));
 
     while let Some(path) = queue.pop_front() {
         if path.len() > max_depth + 1 {
             continue;
         }
         let tip = path.last().unwrap().clone();
-        for hit in callees(conn, &tip)? {
+        for hit in hop(conn, &tip, Direction::Callees, resolved && path.len() > 1)? {
             if !floor.admits(&hit.provenance) {
                 continue;
             }
-            let ln = local_name(&hit.qname).to_string();
-            if ln == target {
+            let found = if exact_target && hit.exact {
+                hit.qname == to
+            } else {
+                local_name(&hit.qname) == target
+            };
+            if found {
                 let mut done = path.clone();
                 done.push(hit.qname);
                 return Ok(Some(done));
             }
-            if seen.insert(ln) {
+            if seen.insert(key(&hit.qname)) {
                 let mut next = path.clone();
                 next.push(hit.qname);
                 queue.push_back(next);
@@ -272,8 +344,8 @@ pub struct Orphan {
 ///
 /// A call site that names no class counts for every definition with that name, so
 /// this errs towards leaving a dead method out. Tests, magic methods, program
-/// entry points and `entry_points` (e.g. route handlers, by qname or
-/// `Class::method`) are left out too.
+/// entry points and `entry_points` (e.g. route handlers, by qname, `Class::method` or
+/// bare name) are left out too.
 pub fn orphans(
     conn: &Connection,
     entry_points: &std::collections::HashSet<String>,
@@ -305,6 +377,7 @@ pub fn orphans(
             || matches!(local, "main" | "init")
             || entry_points.contains(&o.qname)
             || entry_points.contains(short)
+            || entry_points.contains(local)
             || crate::routes::looks_like_test_path(&o.file);
         if !is_entry && !called.contains(&o.qname) && !called.contains(local) {
             out.push(o);
@@ -318,6 +391,7 @@ fn row_to_hit(r: &rusqlite::Row) -> rusqlite::Result<TraceHit> {
         qname: r.get(0)?,
         file: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
         provenance: r.get(2)?,
+        exact: r.get(3)?,
     })
 }
 

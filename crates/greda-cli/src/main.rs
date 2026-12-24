@@ -33,7 +33,8 @@ enum Cmd {
     Index {
         /// Path to the repository root.
         path: String,
-        /// Pass depth: `full` (default, whole parse+extract pipeline) or `fast`.
+        /// `full` (default) also works out which class each PHP call reaches; `fast`
+        /// records calls by method name only.
         #[arg(long, default_value = "full")]
         mode: String,
         /// Project name (default: the repo directory name).
@@ -56,10 +57,8 @@ enum Cmd {
         /// trace/blast-radius). Opt-in + slow — one LSP request per call site.
         #[arg(long)]
         resolve: bool,
-        /// After indexing, resolve Laravel facade/Eloquent call sites from source
-        /// alone (no language server) — cheap, framework-aware `CALLS` edges at
-        /// `Provenance::Facade` (ADR-0009).
-        #[arg(long)]
+        /// Kept for old scripts: `--mode full` does this now.
+        #[arg(long, hide = true)]
         framework: bool,
         /// Add the calls from a SCIP index of this repository (`scip-php`,
         /// `scip-typescript`, …) as `lsp` edges. They are trusted as type-exact, so
@@ -332,8 +331,8 @@ fn main() -> anyhow::Result<()> {
             scip,
         } => {
             let mode = index_cmd::Mode::parse(&mode)?;
-            if (framework || scip.is_some()) && incremental.is_some() {
-                anyhow::bail!("--framework and --scip need a full index, not --incremental");
+            if scip.is_some() && incremental.is_some() {
+                anyhow::bail!("--scip needs a full index, not --incremental");
             }
             let db = index_cmd::run(
                 &path,
@@ -384,8 +383,9 @@ fn main() -> anyhow::Result<()> {
             repo,
             db,
         } => {
+            let root = repo.clone();
             let db = retrieval::db_path(db, project, repo)?;
-            retrieval::run_trace(&db, &symbol, &mode)
+            retrieval::run_trace(&db, root.as_deref(), &symbol, &mode)
         }
         Cmd::Explain {
             symbol,
@@ -394,8 +394,9 @@ fn main() -> anyhow::Result<()> {
             db,
             json,
         } => {
+            let root = repo.clone();
             let db = retrieval::db_path(db, project, repo)?;
-            retrieval::run_explain(&db, &symbol, json)
+            retrieval::run_explain(&db, root.as_deref(), &symbol, json)
         }
         Cmd::Resolve {
             symbol,

@@ -82,11 +82,11 @@ pub fn run(
 
     let t = Instant::now();
     let pass = |store: &Store| {
-        if framework {
+        if framework || matches!(mode, Mode::Full) {
             let f = greda_semantics::framework::resolve_framework(&root, store)?;
             eprintln!(
-                "greda index --framework: {} facade/eloquent CALLS edge(s) over {} file(s)",
-                f.facade_edges, f.files
+                "greda index: {} call(s) resolved by declared type, {} by Laravel facade or model, over {} PHP file(s)",
+                f.typed_edges, f.facade_edges, f.files
             );
         }
         if let Some(path) = &scip {
@@ -170,6 +170,7 @@ fn run_incremental(
     let t = Instant::now();
     let mut store = Store::open(db_path)?;
     let stats = index::reindex_file(root, &rel, &mut store)?;
+    greda_semantics::framework::after_change(root, &mut store, std::slice::from_ref(&rel))?;
     // `indexed_at` only: other files may still be out of date, and
     // `index::stale_files` must keep finding them.
     let now = std::time::UNIX_EPOCH

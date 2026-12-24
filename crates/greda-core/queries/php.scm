@@ -19,7 +19,8 @@
 (enum_declaration      name: (name) @enum.name)
 (trait_declaration     name: (name) @trait.name)
 (function_definition   name: (name) @function.name)
-(method_declaration    name: (name) @method.name)
+; `member`: without a named class around it, the class is anonymous.
+(method_declaration    name: (name) @member.name)
 
 ; --- namespace (file/region scope) -----------------------------------------
 (namespace_definition (namespace_name) @namespace.name)
@@ -35,4 +36,5 @@
 ; --- call sites ------------------------------------------------------------
 (function_call_expression function: (name) @call.name)
 (member_call_expression   name: (name) @call.name)
+(nullsafe_member_call_expression name: (name) @call.name)
 (scoped_call_expression   name: (name) @call.name)

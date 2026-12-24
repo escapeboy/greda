@@ -205,6 +205,16 @@ impl LaravelMaps {
         None
     }
 
+    /// The concrete class behind a facade class.
+    pub fn facade(&self, class: &str) -> Option<&str> {
+        self.facade.get(class).map(String::as_str)
+    }
+
+    /// The concrete class the container makes for an interface.
+    pub fn bound(&self, class: &str) -> Option<&str> {
+        self.container.get(class).map(String::as_str)
+    }
+
     /// Counts, for diagnostics / the S4 report.
     pub fn stats(&self) -> (usize, usize, usize) {
         (self.container.len(), self.facade.len(), self.models.len())

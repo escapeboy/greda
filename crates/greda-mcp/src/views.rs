@@ -11,7 +11,7 @@ use greda_core::graph::Store;
 use greda_core::model::Provenance;
 use greda_core::registry::{Project, file_in_repo};
 use greda_core::trace::{self, Direction};
-use greda_core::{Error, Result, community, index, routes, schema};
+use greda_core::{Error, Result, community, index, routes, schema, usages};
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value, json};
@@ -32,7 +32,7 @@ pub fn parse_floor(value: Option<&str>) -> Result<Provenance> {
     };
     Provenance::parse(value).ok_or_else(|| {
         invalid(format!(
-            "unknown min_provenance `{value}` (heuristic | syntactic | facade | lsp | runtime)"
+            "unknown min_provenance `{value}` (heuristic | syntactic | facade | typed | lsp | runtime)"
         ))
     })
 }
@@ -472,10 +472,10 @@ pub fn card(
         out["source"] = json!(lines.get(from - 1..to).map(|l| l.join("\n")));
     }
     if wants(ReadSection::Callers) {
-        put_walk(&mut out, "callers", conn, &s.qname, Direction::Callers)?;
+        put_callers(&mut out, store, project, &s.qname, 1, Provenance::Heuristic)?;
     }
     if wants(ReadSection::Callees) {
-        put_walk(&mut out, "callees", conn, &s.qname, Direction::Callees)?;
+        put_callees(&mut out, store, &s.qname, 1, Provenance::Heuristic)?;
     }
     if wants(ReadSection::Types) {
         let name = trace::local_name(&s.qname);
@@ -491,25 +491,56 @@ pub fn card(
     Ok(out)
 }
 
-fn put_walk(
+/// `callers`, `possible` and `templates` of `symbol` ([`usages`]).
+pub fn put_callers(
     out: &mut Value,
-    key: &str,
-    conn: &Connection,
-    qname: &str,
-    direction: Direction,
+    store: &Store,
+    project: &Project,
+    symbol: &str,
+    depth: usize,
+    floor: Provenance,
 ) -> Result<()> {
-    let walk = trace::walk(
-        conn,
-        qname,
-        direction,
-        1,
-        Provenance::Heuristic,
+    let found = usages::callers(
+        store.conn(),
+        &project.root,
+        symbol,
+        depth,
+        floor,
         TRACE_LIMIT,
     )?;
-    out[key] = json!(walk.hits);
-    if walk.truncated {
-        out[format!("{key}_truncated")] = json!(true);
+    out["callers"] = json!(found.callers);
+    out["callers_truncated"] = json!(found.truncated);
+    if !found.possible.is_empty() {
+        out["possible"] = json!(found.possible);
+        out["possible_note"] = json!(
+            "These call a method of this name on an object whose class is not declared in the code. Read the lines to tell whether they mean this one."
+        );
     }
+    if !found.templates.is_empty() {
+        out["templates"] = json!(found.templates);
+        out["templates_note"] =
+            json!("Blade lines that name it, matched by text: the object can be another class.");
+    }
+    Ok(())
+}
+
+pub fn put_callees(
+    out: &mut Value,
+    store: &Store,
+    symbol: &str,
+    depth: usize,
+    floor: Provenance,
+) -> Result<()> {
+    let walk = trace::walk(
+        store.conn(),
+        symbol,
+        Direction::Callees,
+        depth,
+        floor,
+        TRACE_LIMIT,
+    )?;
+    out["callees"] = json!(walk.hits);
+    out["callees_truncated"] = json!(walk.truncated);
     Ok(())
 }
 
@@ -703,10 +734,13 @@ pub fn clusters_json(clusters: &[Cluster]) -> Value {
 
 /// Every handler a route names, as `Class::method`.
 pub fn route_handlers(root: &Path) -> Result<HashSet<String>> {
-    Ok(routes::extract(root)?
+    let mut used: HashSet<String> = routes::extract(root)?
         .into_iter()
         .map(|r| r.handler)
-        .collect())
+        .collect();
+    // The graph does not see `wire:click="approve"` or `{{ $order->total() }}`.
+    used.extend(usages::Templates::read(root).words().map(str::to_string));
+    Ok(used)
 }
 
 /// A route, its handler, and what the handler calls.

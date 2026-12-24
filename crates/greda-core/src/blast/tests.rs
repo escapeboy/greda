@@ -115,7 +115,8 @@ fn covered_symbol_reports_inbound_calls_and_covering_tests() {
     assert_eq!(reach("CALLS", Provenance::Heuristic).len(), 2);
     assert!(reach("CALLS", Provenance::Lsp).is_empty());
     let tests = reach("TESTS", Provenance::Heuristic);
-    assert_eq!(tests, vec!["Tests\\SvcTest::testTarget".to_string()]);
+    let tests: Vec<_> = tests.into_iter().map(|t| t.qname).collect();
+    assert_eq!(tests, ["Tests\\SvcTest::testTarget"]);
 }
 
 #[test]
@@ -125,6 +126,7 @@ fn sentence_matches_the_build_plan_shape_for_one_uncovered_symbol() {
         file: "f.php".to_string(),
         inbound_calls: 14,
         covering_tests: vec![],
+        ..Default::default()
     }];
     let sentence = sentence_for(&symbols);
     assert_eq!(
@@ -141,18 +143,21 @@ fn sentence_reports_covered_and_uncovered_together() {
             file: "f.php".to_string(),
             inbound_calls: 3,
             covering_tests: vec!["T1".to_string(), "T2".to_string()],
+            ..Default::default()
         },
         SymbolImpact {
             qname: "B".to_string(),
             file: "f.php".to_string(),
             inbound_calls: 5,
             covering_tests: vec!["T3".to_string()],
+            ..Default::default()
         },
         SymbolImpact {
             qname: "X".to_string(),
             file: "f.php".to_string(),
             inbound_calls: 14,
             covering_tests: vec![],
+            ..Default::default()
         },
     ];
     let sentence = sentence_for(&symbols);
@@ -162,19 +167,58 @@ fn sentence_reports_covered_and_uncovered_together() {
     );
 }
 
+fn git(repo: &Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .current_dir(repo)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
+#[test]
+fn an_edit_reports_every_method_it_touches_and_what_it_removed() {
+    let repo = tempfile::tempdir().unwrap();
+    let write = |file: &str, body: &str| std::fs::write(repo.path().join(file), body).unwrap();
+    write(
+        "a.php",
+        "<?php\nclass A {\n    function one() {\n        $x = 1;\n        return 1;\n    }\n    function two() { return 1; }\n    function gone() {}\n}\n",
+    );
+    write(
+        "b.php",
+        "<?php\nfunction b($a) {\n    return $a->gone();\n}\n",
+    );
+    write("v.blade.php", "{{ $a->gone() }}\n");
+    git(repo.path(), &["init", "-q"]);
+    git(repo.path(), &["add", "."]);
+    git(repo.path(), &["commit", "-qm", "first"]);
+    // `one` only loses a line; the change is staged.
+    write(
+        "a.php",
+        "<?php\nclass A {\n    function one() {\n        return 1;\n    }\n    function two() { return 2; }\n    function kept() {}\n}\n",
+    );
+    git(repo.path(), &["add", "."]);
+
+    let mut store = Store::open_in_memory().unwrap();
+    crate::index::index_project(repo.path(), &mut store).unwrap();
+    let report = compute(repo.path(), &mut store).unwrap();
+    let changed: Vec<_> = report.changed_symbols.iter().map(|s| &s.qname).collect();
+    assert_eq!(changed, ["A::kept", "A::one", "A::two"]);
+    let [gone] = report.removed.as_slice() else {
+        panic!("{:?}", report.removed);
+    };
+    assert_eq!((gone.qname.as_str(), gone.template_uses), ("A::gone", 1));
+    assert_eq!(gone.still_called_from[0].qname, "b");
+    assert_eq!(gone.still_called_from[0].calls[0].line, 3);
+    assert!(report.sentence.contains("`A::gone` is gone"));
+}
+
 #[test]
 fn since_covers_committed_changes_and_ignores_unindexed_files() {
     let repo = tempfile::tempdir().unwrap();
-    let git = |args: &[&str]| {
-        let out = std::process::Command::new("git")
-            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
-            .args(["-c", "commit.gpgsign=false"])
-            .args(args)
-            .current_dir(repo.path())
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-    };
+    let git = |args: &[&str]| git(repo.path(), args);
     let write = |body: &str| std::fs::write(repo.path().join("a.php"), body).unwrap();
     git(&["init", "-q"]);
     write("<?php\nclass A {\n    function one() { return 1; }\n}\n");
