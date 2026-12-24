@@ -866,17 +866,23 @@ fn line(number: usize, text: &str) -> Line {
 }
 
 /// The Blade views of a repository. The graph does not parse what is written in
-/// `{{ }}`, directives and `wire:` attributes.
+/// `{{ }}`, directives and `wire:` attributes, nor the code a `Blade::directive` returns
+/// as a string.
 pub struct Templates(Vec<(String, String)>);
 
 impl Templates {
     pub fn read(root: &Path) -> Self {
         let mut views: Vec<_> = crate::index::php_files(root, SKIP)
             .into_iter()
-            .filter(|p| p.to_string_lossy().ends_with(".blade.php"))
             .filter_map(|p| {
                 let text = std::fs::read(&p).ok()?;
-                let text = String::from_utf8_lossy(&text).into_owned();
+                let mut text = String::from_utf8_lossy(&text).into_owned();
+                if !p.to_string_lossy().ends_with(".blade.php") {
+                    if !text.contains("directive(") {
+                        return None;
+                    }
+                    text = generated_code(&text);
+                }
                 Some((crate::index::rel_path(root, &p), text))
             })
             .collect();
@@ -917,6 +923,13 @@ impl Templates {
     }
 }
 
+/// `text` with only the lines that have PHP code in a string.
+fn generated_code(text: &str) -> String {
+    static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"["'].*<\?(?:php|=)"#).unwrap());
+    let lines = text.lines().map(|l| if CODE.is_match(l) { l } else { "" });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
 const SKIP: &[&str] = &[".git", "node_modules", "vendor", "storage", ".greda"];
 
 #[cfg(test)]
@@ -943,6 +956,20 @@ mod tests {
         assert_eq!(found("->call('save')", "L\\Form::save"), [10]);
         assert_eq!(found("$a = 1;\n$b->Pay();", "S::pay"), [11]);
         assert!(found("public function pay() {", "S::pay").is_empty());
+    }
+
+    #[test]
+    fn code_a_blade_directive_returns_is_a_template_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let provider = "<?php\nBlade::directive('money', function ($e) {\n    Log::format($e);\n    return \"<?php echo Money::format($e); ?>\";\n});\n";
+        std::fs::write(dir.path().join("P.php"), provider).unwrap();
+        std::fs::write(dir.path().join("Q.php"), "<?php\nMoney::format(1);\n").unwrap();
+        let uses = Templates::read(dir.path()).uses("format");
+        let uses: Vec<_> = uses
+            .iter()
+            .map(|u| (u.file.as_str(), u.line.line))
+            .collect();
+        assert_eq!(uses, [("P.php", 4)]);
     }
 
     #[test]
