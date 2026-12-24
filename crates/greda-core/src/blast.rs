@@ -12,6 +12,8 @@
 //! *"3 symbols changed. 2 are covered by 6 tests. `X` has no coverage at all
 //! and 14 inbound call sites."*
 
+use crate::usages::Definition;
+use std::collections::HashMap;
 use std::path::Path;
 
 use rusqlite::Connection;
@@ -164,6 +166,7 @@ pub fn compute_with(
     let resolved = crate::trace::calls_resolved(store.conn())?;
     let templates = crate::usages::Templates::read(root);
     let mut lines = crate::usages::Files::new(root);
+    let mut by_name = HashMap::new();
     let mut changed_symbols = Vec::with_capacity(symbols.len());
     for (qname, file) in symbols {
         // A call that names no class is keyed by the bare method name. In a resolved
@@ -173,11 +176,22 @@ pub fn compute_with(
         let mut apart = resolved && qname.contains("::");
         let mut calls = inbound(store.conn(), &qname, local, "CALLS", floor)?;
         let mut tests = inbound(store.conn(), &qname, local, "TESTS", Provenance::Heuristic)?;
-        let defined_in = files_defining(store.conn(), &qname)?;
-        if crate::graph::names_are_per_file(&file) && defined_in.len() > 1 {
-            apart = true;
-            for c in calls.iter_mut().chain(&mut tests) {
-                c.exact = lines.means(&c.file, &qname, &file, &defined_in);
+        if crate::graph::names_are_per_file(&file) {
+            if by_name.is_empty() {
+                by_name = definitions_by_name(store.conn())?;
+            }
+            let all = by_name.get(local).map_or(&[][..], Vec::as_slice);
+            if all.len() > 1 {
+                apart = true;
+                let target = Definition {
+                    file: file.clone(),
+                    qname: qname.clone(),
+                };
+                for c in calls.iter_mut().chain(&mut tests) {
+                    // An edge to `Order.total` itself comes from a language server.
+                    c.exact =
+                        (c.exact && qname != local) || lines.means(&c.file, c.plain, &target, all);
+                }
             }
         }
         let (inbound_calls, possible_calls) = count(&calls, apart);
@@ -374,11 +388,21 @@ fn local_name(qname: &str) -> &str {
         .unwrap_or(qname)
 }
 
-fn files_defining(conn: &Connection, qname: &str) -> Result<Vec<String>> {
-    let mut stmt =
-        conn.prepare_cached("SELECT DISTINCT file FROM nodes WHERE qname = ?1 AND file != ''")?;
-    let files = stmt.query_map([qname], |r| r.get(0))?;
-    Ok(files.collect::<std::result::Result<_, _>>()?)
+/// The definitions outside PHP, by the bare name a call says.
+fn definitions_by_name(conn: &Connection) -> Result<HashMap<String, Vec<Definition>>> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT qname, file FROM nodes
+          WHERE file NOT IN ('', qname) AND file NOT LIKE '%.php' ORDER BY file, qname",
+    )?;
+    let mut out: HashMap<String, Vec<Definition>> = HashMap::new();
+    for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))? {
+        let (qname, file) = row?;
+        let name = local_name(&qname).to_string();
+        out.entry(name)
+            .or_default()
+            .push(Definition { file, qname });
+    }
+    Ok(out)
 }
 
 struct Inbound {
@@ -386,6 +410,8 @@ struct Inbound {
     file: String,
     /// The edge goes to the full name, not to the bare one.
     exact: bool,
+    /// Written `name()`, not `other.name()`.
+    plain: bool,
 }
 
 /// The distinct symbols reaching `qname` (or its bare `local` name) via an inbound edge
@@ -398,7 +424,8 @@ fn inbound(
     floor: Provenance,
 ) -> Result<Vec<Inbound>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT DISTINCT e.src, src.qname, e.provenance, dst.qname = ?1, src.file FROM edges e
+        "SELECT DISTINCT e.src, src.qname, e.provenance, dst.qname = ?1, src.file,
+                e.confidence = 1 FROM edges e
          JOIN nodes dst ON dst.id = e.dst
          JOIN nodes src ON src.id = e.src
          WHERE dst.qname IN (?1, ?2) AND e.edge_type = ?3",
@@ -411,6 +438,7 @@ fn inbound(
                 qname: r.get(1)?,
                 exact: r.get(3)?,
                 file: r.get(4)?,
+                plain: r.get(5)?,
             },
         ))
     })?;
@@ -418,8 +446,10 @@ fn inbound(
     for row in rows {
         let (id, provenance, caller) = row?;
         if floor.admits(&provenance) {
-            let exact = caller.exact;
-            seen.entry(id).or_insert(caller).exact |= exact;
+            let (exact, plain) = (caller.exact, caller.plain);
+            let known = seen.entry(id).or_insert(caller);
+            known.exact |= exact;
+            known.plain |= plain;
         }
     }
     Ok(seen.into_values().collect())

@@ -209,10 +209,12 @@ const REINDEX_ABOVE: usize = 300;
 fn catch_up(project: &Project) -> greda_core::Result<Vec<String>> {
     let mut store = Store::open_existing(&project.db)?;
     let stale = greda_core::index::stale_files(&project.root, &store)?.unwrap_or_default();
-    if stale.len() <= REINDEX_ABOVE || has_added_data(&store)? {
+    let outdated = greda_core::index::is_outdated(store.conn())?;
+    if (stale.len() <= REINDEX_ABOVE && !outdated) || has_added_data(&store)? {
         return greda_semantics::framework::refresh(&project.root, &mut store);
     }
-    let framework = greda_semantics::framework::was_run(&store)?;
+    // Before the typed calls there was no choice to respect.
+    let framework = outdated || greda_semantics::framework::was_run(&store)?;
     drop(store);
     let pass = |store: &Store| {
         greda_semantics::framework::resolve_framework(&project.root, store).map(|_| ())

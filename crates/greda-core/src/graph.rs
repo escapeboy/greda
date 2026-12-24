@@ -166,8 +166,10 @@ impl GraphWriter {
                 let src = self.resolve_or_stub(conn, &rec.src_qname, NodeLabel::Function)?;
                 let dst = self.resolve_or_stub(conn, &rec.dst_qname, stub_label(rec.edge_type))?;
                 let mut st = conn.prepare_cached(
-                    "INSERT OR IGNORE INTO edges(src, dst, edge_type, provenance, confidence)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    "INSERT INTO edges(src, dst, edge_type, provenance, confidence)
+                     VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT(src, dst, edge_type, provenance)
+                     DO UPDATE SET confidence = max(confidence, excluded.confidence)",
                 )?;
                 st.execute(params![
                     src,
@@ -346,7 +348,10 @@ impl GraphWriter {
         // symbol's inbound edges across two rows. Checking the DB first keeps
         // node identity stable across writer instances, not just within one.
         if let Some(id) = conn
-            .prepare_cached("SELECT id FROM nodes WHERE qname = ?1 AND file != '' LIMIT 1")?
+            .prepare_cached(
+                "SELECT id FROM nodes WHERE qname = ?1 AND file != ''
+                  ORDER BY file LIKE '%.php' DESC, file LIMIT 1",
+            )?
             .query_row(params![qname], |r| r.get(0))
             .optional()?
         {
@@ -433,6 +438,9 @@ pub fn derive_test_edges(conn: &Connection) -> Result<usize> {
              OR n.file LIKE 'test/%' OR n.file LIKE '%/test/%'
              OR n.file LIKE 'Tests/%' OR n.file LIKE '%/Tests/%'
              OR n.qname LIKE '%Test::%' OR n.qname LIKE '%Test.%'
+             OR n.file GLOB '*_test.go' OR n.file GLOB '*_test.py'
+             OR n.file GLOB 'test_*.py' OR n.file GLOB '*/test_*.py'
+             OR n.file GLOB '*.test.[jt]s*' OR n.file GLOB '*.spec.[jt]s*'
            )",
         [],
     )?;

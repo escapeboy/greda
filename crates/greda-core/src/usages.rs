@@ -92,16 +92,7 @@ pub fn callers(
 ) -> Result<Callers> {
     let symbol = trace::canonical(conn, symbol)?;
     let walk = trace::walk(conn, &symbol, Direction::Callers, depth, floor, limit)?;
-    let scope = trace::in_file(conn, &symbol)?.map(|(f, n)| (f.to_string(), n.to_string()));
-    let in_file = scope.is_some();
-    // A function that other files define too: how a call is written tells which it means.
-    let shared: Vec<String> = match &scope {
-        Some((_, name)) if !name.contains('.') => conn
-            .prepare_cached("SELECT DISTINCT file FROM nodes WHERE qname = ?1 AND file != ''")?
-            .query_map([name], |r| r.get(0))?
-            .collect::<std::result::Result<_, _>>()?,
-        _ => Vec::new(),
-    };
+    let in_file = trace::in_file(conn, &symbol)?.is_some();
     let member = symbol.contains("::") && !in_file;
     let split = in_file || (trace::calls_resolved(conn)? && member);
     let mut files = Files::new(root);
@@ -125,15 +116,7 @@ pub fn callers(
         // Outside PHP a longer walk goes from name to name, so only a call to the very
         // name is sure.
         let by_name = hit.depth > 1 && crate::graph::names_are_per_file(&hit.hit.file);
-        let mut certain = hit.hit.exact || !(split || by_name);
-        if let Some((file, name)) = &scope
-            && hit.depth == 1
-            && shared.len() > 1
-            && shared.contains(&hit.hit.file)
-        {
-            // Its own `save()`, unless it is written `api.save()`.
-            certain = hit.hit.file == *file && files.calls_plainly(conn, &hit.hit, name)?;
-        }
+        let certain = hit.hit.exact || !(split || by_name);
         let usage = Usage { hit, calls };
         if certain {
             out.callers.push(usage);
@@ -245,38 +228,69 @@ impl<'a> Files<'a> {
         })
     }
 
-    /// Whether `caller` calls `name` as `name()`, not only as `other.name()`.
-    fn calls_plainly(
-        &mut self,
-        conn: &Connection,
-        caller: &trace::TraceHit,
-        name: &str,
-    ) -> Result<bool> {
-        let name = regex::escape(name);
-        let regex = |pattern: String| Regex::new(&pattern).expect("escaped name");
-        let declares = regex(format!(r"\b(?:def|function\*?|func|fn)\s+{name}\b"));
-        let plain = regex(format!(r"(?:^|[^\w$.>:]){name}\s*[(<\[]"));
-        let (_, lines) = self.span(conn, &caller.qname, &caller.file)?;
-        Ok(lines
-            .iter()
-            .any(|line| plain.is_match(&declares.replace_all(line, ""))))
-    }
-
-    /// Whether a call of `name` in `file` is for the definition in `target`, and for none
-    /// of the other files in `defined_in`.
+    /// Whether a call in `file` is for `target`, and for none of the other definitions of
+    /// that name in `all`. `plain`: it is written `name()`, not `other.name()`.
     pub(crate) fn means(
         &mut self,
         file: &str,
-        name: &str,
-        target: &str,
-        defined_in: &[String],
+        plain: bool,
+        target: &Definition,
+        all: &[Definition],
     ) -> bool {
-        let name = name.split('.').next().unwrap_or(name);
         let imports = imports(file, &self.get(file).join("\n"));
-        let mut meant = defined_in
-            .iter()
-            .filter(|d| *d == file || imports.iter().any(|i| i.reaches(file, d, name)));
-        meant.next().is_some_and(|d| d == target) && meant.next().is_none()
+        let mut meant = Vec::new();
+        for d in all {
+            let method = d.qname.contains('.');
+            let reached = if plain && method {
+                false
+            } else if d.file == file {
+                plain || method
+            } else if d.file.ends_with(".go") {
+                let package = self.go_package(&d.file);
+                let same = file.ends_with(".go") && dir_of(file) == dir_of(&d.file);
+                (plain && same) || package.is_some_and(|p| imports.iter().any(|i| i.module == p))
+            } else {
+                let name = d.qname.split('.').next().unwrap_or(&d.qname);
+                imports.iter().any(|i| i.reaches(file, &d.file, name))
+            };
+            if reached {
+                meant.push(d);
+            }
+        }
+        meant == [target]
+    }
+
+    /// The path other packages import the package of `file` by, from its `go.mod`.
+    fn go_package(&mut self, file: &str) -> Option<String> {
+        let package = dir_of(file);
+        let mut root = package;
+        loop {
+            let go_mod = match root {
+                "" => "go.mod".to_string(),
+                _ => format!("{root}/go.mod"),
+            };
+            let module = self.get(&go_mod).iter().find_map(|line| {
+                let name = line.trim().strip_prefix("module ")?;
+                Some(
+                    name.split("//")
+                        .next()?
+                        .trim()
+                        .trim_matches('"')
+                        .to_string(),
+                )
+            });
+            if let Some(module) = module {
+                let below = package[root.len()..].trim_start_matches('/');
+                return Some(match below {
+                    "" => module,
+                    _ => format!("{module}/{below}"),
+                });
+            }
+            if root.is_empty() {
+                return None;
+            }
+            root = dir_of(root);
+        }
     }
 
     /// The lines of `caller` that call `callee`.
@@ -312,39 +326,74 @@ impl<'a> Files<'a> {
     }
 }
 
+/// Where a name is defined.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Definition {
+    pub file: String,
+    pub qname: String,
+}
+
+fn dir_of(file: &str) -> &str {
+    file.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
 /// One module a file imports.
 #[derive(Debug)]
 struct Import {
     /// A path: `shop/services`.
     module: String,
-    /// `module` starts at the root of the repository.
-    whole: bool,
+    from: Root,
     /// What is taken from it. `None`: the module itself, or all of it.
     names: Option<Vec<String>>,
 }
 
+/// Where the path of an [`Import`] starts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Root {
+    /// The root of the repository.
+    Repository,
+    /// Some directory of the repository: `@/shop/api`.
+    Inside,
+    /// Not known. It can be a package from elsewhere: `json`.
+    Unknown,
+}
+
 impl Import {
-    /// Whether it brings `name` from `target` into `file`.
+    /// Whether it brings `name` from `target` into `file`. Not for Go.
     fn reaches(&self, file: &str, target: &str, name: &str) -> bool {
         let (dir, base) = target.rsplit_once('/').unwrap_or(("", target));
-        if file.ends_with(".go") {
-            return target.ends_with(".go")
-                && if self.whole {
-                    self.module == dir
-                } else {
-                    !dir.is_empty() && ends_in(&self.module, dir)
-                };
-        }
         let stem = base.split('.').next().unwrap_or(base);
         let path = match stem {
             "index" | "__init__" => dir.to_string(),
             _ if dir.is_empty() => stem.to_string(),
             _ => format!("{dir}/{stem}"),
         };
-        let found = match self.whole {
-            true => path == self.module,
-            false => !self.module.is_empty() && ends_in(&path, &self.module),
-        };
+        let found = !self.module.is_empty()
+            && match self.from {
+                Root::Repository => path == self.module,
+                Root::Inside => ends_in(&path, &self.module),
+                // `json` is rather the library than `app/json.py`.
+                Root::Unknown if !self.module.contains('/') => {
+                    file.ends_with(".py")
+                        && (path == self.module
+                            || (dir == dir_of(file) && ends_in(&path, &self.module)))
+                }
+                // Found from the directory of the file or one above it, or from `src` there:
+                // two services of one repository often have the same paths inside.
+                Root::Unknown => path
+                    .strip_suffix(self.module.as_str())
+                    .is_some_and(|start| {
+                        let start = start.trim_end_matches('/');
+                        let start = match start.rsplit_once('/') {
+                            Some((above, "src")) => above,
+                            None if start == "src" => "",
+                            _ => start,
+                        };
+                        start.is_empty()
+                            || dir_of(file) == start
+                            || file.starts_with(&format!("{start}/"))
+                    }),
+            };
         found
             && self
                 .names
@@ -378,7 +427,7 @@ fn imports(file: &str, text: &str) -> Vec<Import> {
     static JS_CALL: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r#"\b(?:require|import)\(\s*['"]([^'"]+)['"]"#).unwrap());
 
-    let dir = file.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let dir = dir_of(file);
     // `import a as b, c` brings `a` and `c`.
     let listed = |list: &str| -> Vec<String> {
         list.split([',', '(', ')', '\n', '{', '}'])
@@ -399,46 +448,53 @@ fn imports(file: &str, text: &str) -> Vec<Import> {
             };
             let module = if dots == 0 { path } else { join(above, &path) };
             let names = listed(&c[3]);
+            let from = if dots > 0 {
+                Root::Repository
+            } else {
+                Root::Unknown
+            };
             for name in &names {
                 out.push(Import {
                     module: join(&module, name),
-                    whole: dots > 0,
+                    from,
                     names: None,
                 });
             }
             out.push(Import {
                 module,
-                whole: dots > 0,
+                from,
                 names: (!names.iter().any(|n| n == "*")).then_some(names),
             });
         }
         for c in PY_IMPORT.captures_iter(text) {
             out.extend(listed(&c[1]).into_iter().map(|module| Import {
                 module: module.replace('.', "/"),
-                whole: false,
+                from: Root::Unknown,
                 names: None,
             }));
         }
     } else if file.ends_with(".go") {
-        // The files of its own package need no import.
-        out.push(Import {
-            module: dir.to_string(),
-            whole: true,
-            names: None,
-        });
         out.extend(GO.captures_iter(text).map(|c| Import {
             module: c[1].to_string(),
-            whole: false,
+            from: Root::Unknown,
             names: None,
         }));
     } else {
         let mut add = |path: &str, names: Option<Vec<String>>| {
-            let whole = path.starts_with('.');
-            let mut parts: Vec<&str> = match whole {
-                true => dir.split('/').filter(|d| !d.is_empty()).collect(),
-                false => Vec::new(),
+            let from = match path {
+                _ if path.starts_with('.') => Root::Repository,
+                _ if path.starts_with("@/") || path.starts_with("~/") => Root::Inside,
+                _ => Root::Unknown,
             };
-            for part in path.trim_start_matches(['@', '~']).split('/') {
+            let mut parts: Vec<&str> = match from {
+                Root::Repository => dir.split('/').filter(|d| !d.is_empty()).collect(),
+                _ => Vec::new(),
+            };
+            for part in path
+                .trim_start_matches("@/")
+                .trim_start_matches("~/")
+                .split('/')
+            {
                 match part {
                     "" | "." => {}
                     ".." => drop(parts.pop()),
@@ -453,7 +509,7 @@ fn imports(file: &str, text: &str) -> Vec<Import> {
             }
             out.push(Import {
                 module,
-                whole,
+                from,
                 names,
             });
         };
@@ -721,6 +777,8 @@ mod tests {
                 None,
             ),
             ("t/a.py", "process()", None),
+            ("shop/a.py", "from services import process", Some(0)),
+            ("blog/t/a.py", "from myshop.services import process", None),
         ] {
             check_import(file, text, &two, "process", meant);
         }
@@ -747,6 +805,27 @@ mod tests {
         ] {
             check_import(file, text, &two, "Open", meant);
         }
+        let two = ["a/app/s.py", "b/src/app/s.py"];
+        for (file, meant) in [
+            ("a/t/x.py", Some(0)),
+            ("b/t/x.py", Some(1)),
+            ("t/x.py", None),
+        ] {
+            check_import(file, "from app.s import run", &two, "run", meant);
+        }
+        // A package from elsewhere, and the class next to the one that is called.
+        let json = ["app/json.py", "app/serial.py"];
+        check_import("t/a.py", "import json", &json, "dumps", None);
+        let path = ["src/path.ts", "src/url.ts"];
+        check_import(
+            "src/a.ts",
+            "import { join } from 'path'",
+            &path,
+            "join",
+            None,
+        );
+        let http = ["http/a.go", "web/a.go"];
+        check_import("m.go", "import \"net/http\"", &http, "Get", None);
     }
 
     fn check_import(file: &str, text: &str, defined: &[&str], name: &str, meant: Option<usize>) {
@@ -754,11 +833,18 @@ mod tests {
         let path = dir.path().join(file);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
-        let defined: Vec<String> = defined.iter().map(|d| d.to_string()).collect();
+        std::fs::write(dir.path().join("go.mod"), "module x.org\n").unwrap();
+        let defined: Vec<Definition> = defined
+            .iter()
+            .map(|d| Definition {
+                file: d.to_string(),
+                qname: name.to_string(),
+            })
+            .collect();
         let mut files = Files::new(dir.path());
         for (i, target) in defined.iter().enumerate() {
-            let found = files.means(file, name, target, &defined);
-            assert_eq!(found, meant == Some(i), "{text} in {file} for {target}");
+            let found = files.means(file, true, target, &defined);
+            assert_eq!(found, meant == Some(i), "{text} in {file} for {target:?}");
         }
     }
 

@@ -370,7 +370,7 @@ fn drop_answered(store: &Store, by_name: &BTreeMap<(String, String), bool>) -> R
     let mut drop = conn.prepare(
         "DELETE FROM edges
           WHERE edge_type IN ('CALLS', 'TESTS') AND provenance = 'syntactic'
-            AND src IN (SELECT id FROM nodes WHERE qname = ?1)
+            AND src IN (SELECT id FROM nodes WHERE qname = ?1 AND file LIKE '%.php')
             AND dst IN (SELECT id FROM nodes WHERE qname = ?2)",
     )?;
     for ((src, name), answered) in by_name {

@@ -194,10 +194,14 @@ pub struct EdgeRecord {
     pub dst_qname: String,
     pub edge_type: EdgeType,
     pub provenance: Provenance,
-    /// Match confidence in `[0.0, 1.0]`. Cross-service `HTTP_CALLS` is
+    /// Match confidence in `[0.0, 1.0]`. A call outside PHP that is written `other.name()`
+    /// has [`QUALIFIED_CALL`], one written `name()` has 1. Cross-service `HTTP_CALLS` is
     /// probabilistic; the number is exposed, not hidden.
     pub confidence: f32,
 }
+
+/// See [`EdgeRecord::confidence`].
+pub const QUALIFIED_CALL: f32 = 0.5;
 
 /// The unit written to the streaming graph writer over the bounded channel.
 /// Never accumulate these in memory — batch-insert and drop. (Architecture:

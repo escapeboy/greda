@@ -135,11 +135,11 @@ pub fn callers(conn: &Connection, symbol: &str) -> Result<Vec<TraceHit>> {
 
 fn callers_of(conn: &Connection, qname: &str) -> Result<Vec<TraceHit>> {
     if let Some((file, name)) = in_file(conn, qname)? {
-        // A call says the name only. Where other files define it too, one from this file
-        // is for this definition; one from elsewhere can be for any of them.
+        // A call says the name only. Where other files define it too, `save()` in this file
+        // is for this definition; `api.save()`, or one from elsewhere, can be for any.
         let mut stmt = conn.prepare_cached(
             "SELECT DISTINCT src.qname, src.file, e.provenance, dst.qname = ?2
-                    AND (src.file = ?1 OR NOT EXISTS(
+                    AND ((src.file = ?1 AND e.confidence = 1) OR NOT EXISTS(
                          SELECT 1 FROM nodes o WHERE o.qname = ?2 AND o.file NOT IN ('', ?1)))
                FROM edges e
                JOIN nodes dst ON dst.id = e.dst
@@ -225,7 +225,7 @@ fn callees_from(conn: &Connection, ids: Vec<i64>) -> Result<Vec<TraceHit>> {
     let mut stmt = conn.prepare_cached(
         "SELECT DISTINCT dst.qname, dst.file, e.provenance,
                 dst.file != '' OR instr(dst.qname, '::') > 0 OR substr(dst.qname, 1, 1) = '\\',
-                src.file != dst.file
+                src.file != dst.file OR e.confidence < 1
            FROM edges e JOIN nodes dst ON dst.id = e.dst JOIN nodes src ON src.id = e.src
           WHERE e.edge_type = 'CALLS' AND e.src = ?1",
     )?;
@@ -236,11 +236,8 @@ fn callees_from(conn: &Connection, ids: Vec<i64>) -> Result<Vec<TraceHit>> {
     let mut hits = Vec::new();
     for id in ids {
         for row in stmt.query_map([id], |r| Ok((row_to_hit(r)?, r.get::<_, bool>(4)?)))? {
-            let (mut hit, from_another_file) = row?;
-            if hit.file.is_empty()
-                || !from_another_file
-                || !crate::graph::names_are_per_file(&hit.file)
-            {
+            let (mut hit, unsure) = row?;
+            if hit.file.is_empty() || !unsure || !crate::graph::names_are_per_file(&hit.file) {
                 hits.push(hit);
                 continue;
             }
@@ -696,6 +693,51 @@ mod tests {
         assert!(path("own", "notify").is_none());
         assert_eq!(path("b.py::process", "b.py::charge").unwrap().len(), 2);
         assert_eq!(path("checkout", "charge").unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_qualified_call_is_followed_out_of_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        for (file, body) in [
+            (
+                "api.ts",
+                "export function post() {}\nexport function save() { post(); }\n",
+            ),
+            (
+                "form.ts",
+                "import * as api from './api';\nexport function check() {}\nexport function save() { check(); }\nexport function submit() { api.save(); }\nexport function own() { save(); }\n",
+            ),
+        ] {
+            std::fs::write(dir.path().join(file), body).unwrap();
+        }
+        let mut store = crate::graph::Store::open_in_memory().unwrap();
+        crate::index::index_project(dir.path(), &mut store).unwrap();
+        let conn = store.conn();
+        let any = Provenance::Heuristic;
+        let hits = |from| -> Vec<(String, bool)> {
+            let walk = walk(conn, from, Direction::Callees, 2, any, 99).unwrap();
+            let name = |h: &WalkHit| format!("{}::{}", h.hit.file, h.hit.qname);
+            walk.hits.iter().map(|h| (name(h), h.hit.exact)).collect()
+        };
+        let all = [
+            "api.ts::save",
+            "form.ts::save",
+            "api.ts::post",
+            "form.ts::check",
+        ];
+        assert_eq!(hits("submit"), all.map(|n| (n.to_string(), false)));
+        let own = ["form.ts::save", "form.ts::check"];
+        assert_eq!(hits("own"), own.map(|n| (n.to_string(), true)));
+        assert!(
+            paths_between(conn, "submit", "post", 5, any)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            paths_between(conn, "own", "post", 5, any)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

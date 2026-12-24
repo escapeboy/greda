@@ -152,6 +152,25 @@ mod tests {
     }
 
     #[test]
+    fn a_graph_of_an_earlier_version_is_read_anew_once() {
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::write(repo.path().join("a.py"), "def a():\n    b()\n").unwrap();
+        let mut store = Store::open_in_memory().unwrap();
+        index::index_project(repo.path(), &mut store).unwrap();
+        index::mark_indexed(store.conn(), SystemTime::now()).unwrap();
+        let stale = |store: &Store| index::stale_files(repo.path(), store).unwrap().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        index::mark_indexed(store.conn(), SystemTime::now()).unwrap();
+        assert!(stale(&store).is_empty());
+        let edges = store.edge_count().unwrap();
+        let sql = "DELETE FROM greda_meta WHERE key = 'graph_format'; DELETE FROM edges;";
+        store.conn().execute_batch(sql).unwrap();
+        assert_eq!(index::refresh(repo.path(), &mut store).unwrap(), ["a.py"]);
+        assert_eq!(store.edge_count().unwrap(), edges);
+        assert!(stale(&store).is_empty());
+    }
+
+    #[test]
     fn a_second_index_replaces_the_first() {
         let repo = tempfile::tempdir().unwrap();
         let file = |n: &str| repo.path().join(n);

@@ -331,6 +331,7 @@ pub fn stale_files(root: &Path, store: &Store) -> Result<Option<Vec<String>>> {
     else {
         return Ok(None);
     };
+    let outdated = is_outdated(store.conn())?;
     let known: HashSet<String> = store
         .conn()
         .prepare("SELECT DISTINCT file FROM nodes WHERE file != ''")?
@@ -351,7 +352,10 @@ pub fn stale_files(root: &Path, store: &Store) -> Result<Option<Vec<String>>> {
         // An unknown file older than the index was seen and yielded nothing
         // (empty or oversized); only a newer one is news. A file moved into place
         // keeps its old mtime, so its change time counts too where there is one.
-        if modified > indexed_at || (!known.contains(&rel) && changed_ms(&meta) > indexed_at) {
+        if outdated
+            || modified > indexed_at
+            || (!known.contains(&rel) && changed_ms(&meta) > indexed_at)
+        {
             stale.push(rel.clone());
         }
         present.insert(rel);
@@ -380,12 +384,33 @@ fn changed_ms(meta: &std::fs::Metadata) -> u128 {
 /// read can carry a time from before `started` and never be noticed.
 const FILE_TIME_LAG: std::time::Duration = std::time::Duration::from_millis(20);
 
+/// What the extraction writes. Raise it when a graph of an earlier version would answer
+/// differently from a new one: such a graph is then brought up to date whole.
+const GRAPH_FORMAT: &str = "2";
+const GRAPH_FORMAT_KEY: &str = "graph_format";
+
+/// Whether an earlier version of Greda wrote this graph. Not for one with edges from a
+/// language server or traces, which reading the source again would lose.
+pub fn is_outdated(conn: &rusqlite::Connection) -> Result<bool> {
+    if crate::schema::get_meta(conn, GRAPH_FORMAT_KEY)?.as_deref() == Some(GRAPH_FORMAT) {
+        return Ok(false);
+    }
+    Ok(conn.query_row(
+        "SELECT NOT EXISTS (SELECT 1 FROM edges WHERE provenance IN ('lsp', 'runtime'))",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 /// Record that the graph reflects the source as of `started`.
 pub fn mark_indexed(conn: &rusqlite::Connection, started: std::time::SystemTime) -> Result<()> {
     let since_epoch = started
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .saturating_sub(FILE_TIME_LAG);
+    if is_outdated(conn)? {
+        crate::schema::set_meta(conn, GRAPH_FORMAT_KEY, GRAPH_FORMAT)?;
+    }
     crate::schema::set_meta(conn, "indexed_at", &since_epoch.as_secs().to_string())?;
     crate::schema::set_meta(conn, INDEXED_AT_MS, &since_epoch.as_millis().to_string())
 }

@@ -283,3 +283,71 @@ fn a_file_renamed_in_git_still_shows_the_method_it_lost() {
     let gone = gone.unwrap_or_else(|| panic!("{:?}", report.removed));
     assert_eq!(gone.still_called_from[0].qname, "b");
 }
+
+#[test]
+fn a_test_covers_only_what_its_imports_lead_to() {
+    let repo = tempfile::tempdir().unwrap();
+    let write = |file: &str, body: &str| {
+        let path = repo.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    };
+    let class = |name: &str, n: u8| {
+        format!(
+            "class {name}:\n    def total(self):\n        return {n}\n\ndef process():\n    return {n}\n"
+        )
+    };
+    write("shop/models.py", &class("Order", 1));
+    write("blog/models.py", &class("Order", 1));
+    write(
+        "shop/cart.py",
+        "class Cart:\n    def total(self):\n        return 1\n",
+    );
+    write(
+        "tests/test_shop.py",
+        "from shop.models import Order, process\nfrom shop.cart import Cart\n\ndef test_process():\n    process()\n\ndef test_cart():\n    Cart(Order()).total()\n",
+    );
+    write("go.mod", "module x.org\n");
+    write(
+        "store/a.go",
+        "package store\nfunc Open() int { return 1 }\n",
+    );
+    write("disk/a.go", "package disk\nfunc Open() int { return 1 }\n");
+    write(
+        "store/a_test.go",
+        "package store\nfunc TestOpen() { Open() }\n",
+    );
+    git(repo.path(), &["init", "-q"]);
+    git(repo.path(), &["add", "."]);
+    git(repo.path(), &["commit", "-qm", "first"]);
+    write("shop/models.py", &class("Order", 2));
+    write("blog/models.py", &class("Order", 2));
+    write(
+        "store/a.go",
+        "package store\nfunc Open() int { return 2 }\n",
+    );
+    write("disk/a.go", "package disk\nfunc Open() int { return 2 }\n");
+
+    let mut store = Store::open_in_memory().unwrap();
+    crate::index::index_project(repo.path(), &mut store).unwrap();
+    let mut found: Vec<_> = compute(repo.path(), &mut store)
+        .unwrap()
+        .changed_symbols
+        .into_iter()
+        .map(|s| {
+            let calls = (s.inbound_calls, s.possible_calls);
+            (s.file, s.qname, calls, s.covering_tests.join(","))
+        })
+        .collect();
+    found.sort();
+    let expected = [
+        ("blog/models.py", "Order.total", (0, 1), ""),
+        ("blog/models.py", "process", (0, 1), ""),
+        ("disk/a.go", "Open", (0, 1), ""),
+        ("shop/models.py", "Order.total", (0, 1), ""),
+        ("shop/models.py", "process", (1, 0), "test_process"),
+        ("store/a.go", "Open", (1, 0), "TestOpen"),
+    ]
+    .map(|(f, q, n, t)| (f.to_string(), q.to_string(), n, t.to_string()));
+    assert_eq!(found, expected);
+}

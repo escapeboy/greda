@@ -14,7 +14,9 @@
 use streaming_iterator::StreamingIterator;
 use tree_sitter::{Query, QueryCursor};
 
-use crate::model::{EdgeRecord, EdgeType, GraphOp, NodeLabel, NodeRecord, Provenance};
+use crate::model::{
+    EdgeRecord, EdgeType, GraphOp, NodeLabel, NodeRecord, Provenance, QUALIFIED_CALL,
+};
 
 /// Turns a parsed tree + source bytes into graph operations.
 pub trait Extractor {
@@ -342,7 +344,7 @@ impl Extractor for QueryExtractor {
         let mut extends: Vec<(usize, String)> = Vec::new();
         let mut implements: Vec<(usize, String)> = Vec::new();
         let mut imports: Vec<String> = Vec::new();
-        let mut calls: Vec<(usize, String)> = Vec::new();
+        let mut calls: Vec<(usize, String, bool)> = Vec::new();
 
         let mut cursor = QueryCursor::new();
         let mut matches = cursor.matches(&self.query, tree.root_node(), src);
@@ -374,7 +376,15 @@ impl Extractor for QueryExtractor {
                     Role::Extends => extends.push((node.start_byte(), text.to_owned())),
                     Role::Implements => implements.push((node.start_byte(), text.to_owned())),
                     Role::Import => imports.push(strip_quotes(text).to_owned()),
-                    Role::Call => calls.push((node.start_byte(), text.to_owned())),
+                    Role::Call => {
+                        let qualified = node.parent().is_some_and(|p| {
+                            matches!(
+                                p.kind(),
+                                "attribute" | "selector_expression" | "member_expression"
+                            )
+                        });
+                        calls.push((node.start_byte(), text.to_owned(), qualified));
+                    }
                 }
             }
         }
@@ -445,11 +455,15 @@ impl Extractor for QueryExtractor {
         // Call edges, sourced from the innermost enclosing definition (or the
         // file for top-level script calls). The callee is a bare, unresolved
         // name at the syntactic tier; the LSP lane resolves it later.
-        for (pos, name) in calls {
+        for (pos, name, qualified) in calls {
             let src_qname = enclosing(&defs, pos, |_| true)
                 .map(|j| qnames[j].clone())
                 .unwrap_or_else(|| file.to_owned());
-            ops.push(syntactic_edge(src_qname, name, EdgeType::Calls));
+            let mut call = syntactic_edge(src_qname, name, EdgeType::Calls);
+            if let (true, GraphOp::Edge(edge)) = (qualified, &mut call) {
+                edge.confidence = QUALIFIED_CALL;
+            }
+            ops.push(call);
         }
 
         // Import edges from the file.
