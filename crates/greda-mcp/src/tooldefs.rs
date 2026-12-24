@@ -49,8 +49,10 @@ fn projects_tool() -> Tool {
         .idempotent(true);
     Tool::new(
         tools::PROJECTS,
-        "Index, list, inspect, delete, or forget a project graph. \
-         `index` streams progress and returns a job id; `delete` is destructive.",
+        "Index, list, inspect, delete, or forget a project graph. `index` runs in \
+         the background and streams progress; `status` follows it and reports \
+         freshness. The graph then follows file changes on its own. `delete` is \
+         destructive.",
         schema_for::<ProjectsArgs>().input_schema,
     )
     .annotate(annotations)
@@ -59,9 +61,9 @@ fn projects_tool() -> Tool {
 fn search_tool() -> Tool {
     Tool::new(
         tools::SEARCH,
-        "Fusion retrieval over structural + lexical + semantic signals. \
-         `auto` runs RRF and returns one ranked list; every result carries a \
-         resource_uri for a zero-extra-call escalation to a full read.",
+        "Find symbols by meaning, name or code. `auto` picks the best ranking the \
+         index supports and returns one list; every result carries file, line, \
+         signature and a resource_uri for the full symbol card.",
         schema_for::<SearchArgs>().input_schema,
     )
     .annotate(read_only())
@@ -82,8 +84,8 @@ fn read_tool() -> Tool {
     Tool::new(
         tools::READ,
         "The symbol card: signature, body, docblock, callers, callees, and \
-         LSP-resolved types. An ambiguous symbol triggers elicitation rather \
-         than a guess.",
+         LSP-resolved types. An ambiguous name triggers elicitation, or returns \
+         the candidates, rather than a guess.",
         schema_for::<ReadArgs>().input_schema,
     )
     .annotate(read_only())
@@ -93,8 +95,8 @@ fn architecture_tool() -> Tool {
     Tool::new(
         tools::ARCHITECTURE,
         "One-call project overview: languages, packages, entry points, routes, \
-         hotspots, boundaries, layers, and Louvain clusters (optionally named \
-         via client sampling).",
+         most-called symbols, and Louvain clusters of the call graph, each with its \
+         best connected symbols.",
         schema_for::<ArchitectureArgs>().input_schema,
     )
     .annotate(read_only())

@@ -47,7 +47,7 @@ pub fn refresh(root: &Path, store: &mut Store) -> Result<Vec<String>> {
     let php: Vec<PathBuf> = changed
         .iter()
         .filter(|f| f.ends_with(".php"))
-        .map(|f| root.join(f))
+        .filter_map(|f| greda_core::registry::file_in_repo(root, f))
         .collect();
     if !php.is_empty() && greda_core::schema::get_meta(store.conn(), META_FRAMEWORK)?.is_some() {
         resolve_files(root, store, &php)?;
@@ -63,8 +63,12 @@ fn resolve_files(root: &Path, store: &Store, files: &[PathBuf]) -> Result<Framew
     let extractor = QueryExtractor::new(Language::Php);
     let mut writer = GraphWriter::default();
     let mut facade_edges = 0usize;
+    let real_root = root.canonicalize()?;
     for file in files {
-        let rel = greda_core::index::rel_path(root, file);
+        let rel = match file.strip_prefix(root) {
+            Ok(_) => greda_core::index::rel_path(root, file),
+            Err(_) => greda_core::index::rel_path(&real_root, file),
+        };
         let Ok(src) = std::fs::read(file) else {
             continue;
         };

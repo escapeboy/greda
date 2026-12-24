@@ -121,5 +121,5 @@ pub fn open(db: &Path) -> Result<Store> {
     if !db.exists() {
         anyhow::bail!("{} does not exist; run `greda index` first", db.display());
     }
-    Store::open(db).with_context(|| format!("open {}", db.display()))
+    Store::open_existing(db).with_context(|| format!("open {}", db.display()))
 }

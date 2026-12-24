@@ -128,8 +128,9 @@ pub fn embed_symbols(
 fn summary_of(repo_root: &Path, file: &str, start: u32, end: u32) -> String {
     const MAX_LINES: usize = 24;
     const MAX_BYTES: usize = 2048;
-    let path = repo_root.join(file);
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    let Some(text) = crate::registry::file_in_repo(repo_root, file)
+        .and_then(|path| std::fs::read_to_string(path).ok())
+    else {
         return String::new();
     };
     let s = start.saturating_sub(1) as usize;

@@ -8,6 +8,7 @@
 //! from the OS keystore (ADR-0006).
 
 pub mod inputs;
+mod jobs;
 pub mod keystore;
 pub mod prompts;
 pub mod protocol;
@@ -16,6 +17,7 @@ pub mod resources;
 pub mod server;
 pub mod tooldefs;
 pub mod transport;
+mod views;
 
 pub use server::GredaServer;
 

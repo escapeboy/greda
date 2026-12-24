@@ -58,26 +58,34 @@ pub fn callers(conn: &Connection, symbol: &str) -> Result<Vec<TraceHit>> {
 
 /// The located definitions `symbol` names: the exact qname; else, for a partly
 /// qualified name (`Ctrl::show`), the qnames ending in it; else every definition
-/// with that local name.
+/// with that local name. Ordered by (qname, file, line): row ids differ from one
+/// index run to the next.
 pub fn definitions(conn: &Connection, symbol: &str) -> Result<Vec<i64>> {
     let exact = ids(conn, "qname = ?1", symbol)?;
     if !exact.is_empty() {
         return Ok(exact);
     }
-    if symbol.contains("::") {
-        let partial = ids(conn, ENDS_WITH, &format!("\\{symbol}"))?;
-        if !partial.is_empty() {
-            return Ok(partial);
+    for (qualified, separator) in [("::", '\\'), (".", '.')] {
+        if symbol.contains(qualified) {
+            let partial = ids(conn, ENDS_WITH, &format!("{separator}{symbol}"))?;
+            if !partial.is_empty() {
+                return Ok(partial);
+            }
         }
     }
     let local = local_name(symbol);
-    let mut all = ids(conn, "qname = ?1", local)?;
-    all.extend(ids(conn, ENDS_WITH, &format!("::{local}"))?);
-    all.extend(ids(conn, ENDS_WITH, &format!(".{local}"))?);
-    all.extend(ids(conn, ENDS_WITH, &format!("\\{local}"))?);
-    all.sort_unstable();
-    all.dedup();
-    Ok(all)
+    let suffixes = ["::", ".", "\\"].map(|separator| format!("{separator}{local}"));
+    let mut stmt = conn.prepare_cached(
+        "SELECT id FROM nodes
+          WHERE file != '' AND (qname = ?1
+             OR substr(qname, -length(?2)) = ?2
+             OR substr(qname, -length(?3)) = ?3
+             OR substr(qname, -length(?4)) = ?4)
+          ORDER BY qname, file, start_line",
+    )?;
+    let [member, dotted, namespaced] = &suffixes;
+    let rows = stmt.query_map([local, member, dotted, namespaced], |r| r.get(0))?;
+    Ok(rows.collect::<std::result::Result<_, _>>()?)
 }
 
 // Not LIKE: `_` is a wildcard there, and common in symbol names.
@@ -85,7 +93,7 @@ const ENDS_WITH: &str = "substr(qname, -length(?1)) = ?1";
 
 fn ids(conn: &Connection, condition: &str, value: &str) -> Result<Vec<i64>> {
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT id FROM nodes WHERE file != '' AND {condition} ORDER BY id"
+        "SELECT id FROM nodes WHERE file != '' AND {condition} ORDER BY qname, file, start_line"
     ))?;
     let rows = stmt.query_map([value], |r| r.get(0))?;
     Ok(rows.collect::<std::result::Result<_, _>>()?)

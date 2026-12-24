@@ -33,6 +33,14 @@ impl Store {
         Ok(Self { conn })
     }
 
+    /// [`Store::open`], but fail if there is no database at `path`.
+    pub fn open_existing(path: &Path) -> Result<Self> {
+        crate::embed::vec_store::register_vec0();
+        let conn = schema::open_existing(path)?;
+        crate::embed::vec_store::ensure_vec_table(&conn)?;
+        Ok(Self { conn })
+    }
+
     /// Open an in-memory project database — tests and gates.
     pub fn open_in_memory() -> Result<Self> {
         crate::embed::vec_store::register_vec0();

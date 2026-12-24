@@ -168,7 +168,9 @@ fn changed_line_ranges(
     base: Option<&gix::Tree<'_>>,
     rel_file: &str,
 ) -> Result<Vec<(u32, u32)>> {
-    let after = std::fs::read_to_string(root.join(rel_file)).unwrap_or_default();
+    let after = crate::registry::file_in_repo(root, rel_file)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .unwrap_or_default();
     let before = blob_text(base, rel_file)?.unwrap_or_default();
 
     let input = gix::diff::blob::InternedInput::new(before.as_str(), after.as_str());

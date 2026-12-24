@@ -32,9 +32,9 @@ tempfile = "3.27.0"
 # and `greda search --mode vector|rrf` can produce/query embeddings. Off by default
 # (keeps the default build free of the ONNX Runtime link); the S5 harness builds
 # `--features ort`.
-ort = ["greda-core/ort"]
+ort = ["greda-core/ort", "greda-mcp/ort"]
 # Remote encoder over an OpenAI-compatible endpoint (ADR-0010): GREDA_EMBED_ENDPOINT.
-remote-encoder = ["greda-core/remote-encoder"]
+remote-encoder = ["greda-core/remote-encoder", "greda-mcp/remote-encoder"]
 
 [lints]
 workspace = true

@@ -113,7 +113,7 @@ async fn stateless_tools_list_serves_the_six_tools_without_a_handshake() {
 
 #[tokio::test]
 async fn stateless_tools_call_reaches_the_engine() {
-    // An unindexed project yields the structured `pending` result rather than an
+    // An unindexed project yields a structured `not_indexed` result rather than an
     // error, which makes this assertion independent of any on-disk index.
     let body = stateless_request(
         3,
@@ -132,7 +132,7 @@ async fn stateless_tools_call_reaches_the_engine() {
     assert_eq!(result["resultType"], json!("complete"));
     assert_eq!(
         result["structuredContent"]["status"],
-        json!("pending"),
+        json!("not_indexed"),
         "{result}"
     );
 }

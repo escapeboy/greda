@@ -81,6 +81,16 @@ pub fn open(path: &std::path::Path) -> Result<Connection> {
     Ok(conn)
 }
 
+/// [`open`], but fail if there is no database at `path` instead of creating one.
+pub fn open_existing(path: &std::path::Path) -> Result<Connection> {
+    use rusqlite::OpenFlags;
+    let flags = OpenFlags::default() & !OpenFlags::SQLITE_OPEN_CREATE;
+    let conn = Connection::open_with_flags(path, flags)?;
+    configure(&conn)?;
+    migrate(&conn)?;
+    Ok(conn)
+}
+
 /// Open an in-memory database with the current schema — used by tests and gates.
 pub fn open_in_memory() -> Result<Connection> {
     let conn = Connection::open_in_memory()?;
@@ -161,6 +171,13 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             supported: SCHEMA_VERSION,
         });
     }
+    if version as usize == MIGRATIONS.len() {
+        return Ok(());
+    }
+    // Two processes may open a new database at once: take the write lock, then
+    // look again at what is left to do.
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    version = user_version(conn)?;
     while (version as usize) < MIGRATIONS.len() {
         let sql = MIGRATIONS[version as usize];
         conn.execute_batch(sql)?;
@@ -168,6 +185,7 @@ pub fn migrate(conn: &Connection) -> Result<()> {
         // PRAGMA user_version does not accept bind parameters.
         conn.execute_batch(&format!("PRAGMA user_version = {version};"))?;
     }
+    tx.commit()?;
     Ok(())
 }
 

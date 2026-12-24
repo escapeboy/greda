@@ -93,6 +93,11 @@ impl ScopedResolution {
     }
 }
 
+/// Graph paths are untrusted: never read outside `root`.
+fn read_in_repo(root: &Path, file: &str) -> Option<Vec<u8>> {
+    std::fs::read(greda_core::registry::file_in_repo(root, file)?).ok()
+}
+
 /// Resolve `symbol`'s neighbourhood via the language server, **read-only** on
 /// `conn` (no writes). `root` is the absolute repo root the resolver reads PHP
 /// from. `max_callers` caps the caller fan-out (a hub has hundreds; the rest stay
@@ -116,7 +121,7 @@ pub fn resolve_scoped(
     // resolving framework internals nobody asked about). ---
     if symbol.contains("::") {
         for file in symbol_files(conn, symbol, &local)? {
-            let Ok(src) = std::fs::read(root.join(&file)) else {
+            let Some(src) = read_in_repo(root, &file) else {
                 continue;
             };
             for cs in extractor.call_sites_in(&src, &file) {
@@ -148,7 +153,7 @@ pub fn resolve_scoped(
 
     let mut prunable_callers = Vec::new();
     for h in examined {
-        let Ok(src) = std::fs::read(root.join(&h.file)) else {
+        let Some(src) = read_in_repo(root, &h.file) else {
             continue;
         };
         let caller_local = trace::local_name(&h.qname).to_string();

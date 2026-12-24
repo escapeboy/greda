@@ -44,15 +44,15 @@ pub fn index_repository(
     // committed.
     // `create_new` neither overwrites a file nor follows a link.
     match std::fs::File::create_new(dir.join(".gitignore")) {
-        Ok(mut f) => f.write_all(b"*.db\n*.db-*\n*.db.build-*\n")?,
+        Ok(mut f) => f.write_all(b"*.db\n*.db-*\nbuild-*/\n")?,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(e.into()),
     }
     remove_abandoned_scratch(dir);
 
     let started = SystemTime::now();
-    let scratch = Scratch::new(dir, name);
-    let mut store = Store::open(&scratch.0)?;
+    let scratch = Scratch::new(dir)?;
+    let mut store = Store::open(&scratch.0.join("graph.db"))?;
     let mut stats = index::index_project_with(root, &mut store, progress)?;
     if let Some(pass) = pass {
         pass(&store)?;
@@ -86,38 +86,51 @@ pub fn embedding_count(store: &Store) -> i64 {
         .unwrap_or(0)
 }
 
-/// A scratch database, removed when dropped.
+/// A directory for the database being built, removed when dropped.
 struct Scratch(PathBuf);
 
 impl Scratch {
-    fn new(dir: &Path, name: &str) -> Self {
-        use std::sync::atomic::{AtomicU32, Ordering};
-        static SEQ: AtomicU32 = AtomicU32::new(0);
-        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-        Self(dir.join(format!("{name}.db.build-{}-{seq}", std::process::id())))
+    /// `create_dir` fails if anything, a planted link included, has the name.
+    fn new(dir: &Path) -> Result<Self> {
+        for n in 0.. {
+            let path = dir.join(format!("{SCRATCH_PREFIX}{}-{n}", std::process::id()));
+            match std::fs::create_dir(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        unreachable!("the range is unbounded")
     }
 }
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        for suffix in registry::SQLITE_SUFFIXES {
-            let _ = std::fs::remove_file(registry::with_suffix(&self.0, suffix));
-        }
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
-/// Scratch files from a process that was killed mid-index. The age limit keeps a
-/// concurrent run's file safe.
+const SCRATCH_PREFIX: &str = "build-";
+
+/// Scratch directories of processes killed mid-index. The age limit keeps a
+/// concurrent run's directory safe.
 fn remove_abandoned_scratch(dir: &Path) {
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let old = entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.elapsed().ok())
-            .is_some_and(|age| age > Duration::from_secs(6 * 3600));
-        if old && entry.file_name().to_string_lossy().contains(".db.build-") {
-            let _ = std::fs::remove_file(entry.path());
+        // `DirEntry::metadata` does not follow links.
+        let old_dir = entry.metadata().is_ok_and(|m| {
+            m.is_dir()
+                && m.modified()
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age > Duration::from_secs(6 * 3600))
+        });
+        if old_dir
+            && entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(SCRATCH_PREFIX)
+        {
+            let _ = std::fs::remove_dir_all(entry.path());
         }
     }
 }
@@ -156,7 +169,7 @@ mod tests {
             .unwrap()
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| n.contains("build"))
+            .filter(|n| n.starts_with(SCRATCH_PREFIX))
             .collect();
         assert!(left.is_empty(), "scratch files left behind: {left:?}");
     }
@@ -189,6 +202,29 @@ mod tests {
             index::stale_files(repo.path(), &store).unwrap(),
             Some(vec![])
         );
+    }
+
+    #[test]
+    fn refresh_never_reads_outside_the_repo() {
+        let outer = tempfile::tempdir().unwrap();
+        let repo = outer.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        std::fs::write(outer.path().join("secret.php"), "<?php class Secret {}").unwrap();
+        std::fs::write(repo.join("a.php"), "<?php class A {}").unwrap();
+        let db = index_repository(&repo, "demo", &|_, _| {}, None)
+            .unwrap()
+            .db;
+        let mut store = Store::open(&db).unwrap();
+        store
+            .conn()
+            .execute(
+                "INSERT INTO nodes(qname, label, file, start_line, end_line)
+                 VALUES ('X', 'Class', '../secret.php', 1, 1)",
+                [],
+            )
+            .unwrap();
+        index::refresh(&repo, &mut store).unwrap();
+        assert_eq!(qnames(&db), ["A"]);
     }
 
     #[test]

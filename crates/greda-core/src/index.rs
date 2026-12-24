@@ -401,7 +401,8 @@ const INDEXED_AT_MS: &str = "indexed_at_ms";
 
 fn parse_one(root: &Path, rel_file: &str) -> Option<Vec<GraphOp>> {
     let lang = Language::from_path(rel_file)?;
-    let mmap = map_file(&root.join(rel_file))?;
+    // The path can come from the graph, which can come from a cloned repository.
+    let mmap = map_file(&crate::registry::file_in_repo(root, rel_file)?)?;
     let src: &[u8] = &mmap;
     let mut parser = Parser::new();
     parser
