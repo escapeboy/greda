@@ -9,9 +9,10 @@
 //! clone with the artefact present bootstraps in seconds instead of re-parsing
 //! the whole repo.
 //!
-//! `.gitattributes` marks the artefact `merge=ours`: a SQLite file has no
-//! meaningful byte-level 3-way merge, so a conflicting checkout keeps whichever
-//! side is already present rather than corrupting the database.
+//! `.greda/.gitattributes` marks the artefact `merge=ours`: a SQLite file has no
+//! meaningful byte-level 3-way merge, so a conflicting merge keeps whichever side
+//! is already present. Git needs `git config merge.ours.driver true` once per
+//! clone for that; without it the merge stops with a conflict on the file.
 
 use std::path::Path;
 
@@ -62,7 +63,27 @@ pub fn export(store: &Store, artefact_path: &Path, level: i32) -> Result<u64> {
     }
     std::fs::write(artefact_path, &compressed)?;
     let _ = std::fs::remove_file(&tmp);
+    write_gitattributes(artefact_path)?;
     Ok(compressed.len() as u64)
+}
+
+/// Only next to an artefact in a `.greda` directory, and never over an existing file.
+fn write_gitattributes(artefact_path: &Path) -> Result<()> {
+    let (Some(dir), Some(name)) = (artefact_path.parent(), artefact_path.file_name()) else {
+        return Ok(());
+    };
+    if dir.file_name().is_none_or(|d| d != ".greda") {
+        return Ok(());
+    }
+    match std::fs::File::create_new(dir.join(".gitattributes")) {
+        Ok(mut f) => {
+            use std::io::Write;
+            writeln!(f, "{} binary merge=ours", name.to_string_lossy())?;
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// Import (decompress) an artefact into a fresh project database at
@@ -74,6 +95,10 @@ pub fn import(artefact_path: &Path, target_db_path: &Path) -> Result<Store> {
     let raw = zstd::decode_all(&compressed[..])?;
     if let Some(parent) = target_db_path.parent() {
         std::fs::create_dir_all(parent)?;
+    }
+    // A WAL left by the database being replaced would be replayed into the new one.
+    for suffix in crate::registry::SQLITE_SUFFIXES {
+        let _ = std::fs::remove_file(crate::registry::with_suffix(target_db_path, suffix));
     }
     std::fs::write(target_db_path, &raw)?;
 

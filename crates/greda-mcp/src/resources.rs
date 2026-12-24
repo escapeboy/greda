@@ -9,17 +9,58 @@ pub const SCHEME: &str = "greda://project/";
 
 /// Build the `greda://project/{name}/architecture` URI.
 pub fn architecture_uri(project: &str) -> String {
-    format!("{SCHEME}{project}/architecture")
+    format!("{SCHEME}{}/architecture", encode(project))
 }
 
 /// Build the `greda://project/{name}/health` URI.
 pub fn health_uri(project: &str) -> String {
-    format!("{SCHEME}{project}/health")
+    format!("{SCHEME}{}/health", encode(project))
 }
 
 /// Build the `greda://project/{name}/symbol/{qname}` URI.
 pub fn symbol_uri(project: &str, qname: &str) -> String {
-    format!("{SCHEME}{project}/symbol/{qname}")
+    format!("{SCHEME}{}/symbol/{}", encode(project), encode(qname))
+}
+
+/// Build the `greda://project/{name}/route/{method}/{path}` URI.
+pub fn route_uri(project: &str, method: &str, path: &str) -> String {
+    let path = path.trim_start_matches('/');
+    format!(
+        "{SCHEME}{}/route/{method}/{}",
+        encode(project),
+        encode(path)
+    )
+}
+
+/// Percent-encode what a URI may not carry as is: `\\` in PHP names, `{}` in
+/// route parameters, spaces.
+pub fn encode(s: &str) -> String {
+    use std::fmt::Write;
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~:/@$!*,;=()'+&".contains(&b) {
+            out.push(b as char);
+        } else {
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
+}
+
+/// Inverse of [`encode`]. A stray `%` stays as it is.
+fn decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let byte = (bytes[i] == b'%')
+            .then(|| s.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        out.push(byte.unwrap_or(bytes[i]));
+        i += if byte.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// The concrete, listable resources for a known project.
@@ -48,10 +89,13 @@ pub fn all_templates() -> Vec<ResourceTemplate> {
             .with_title("Symbol card")
             .with_description("Signature, resolved types, body, callers, callees for one symbol.")
             .with_mime_type("application/json"),
-        ResourceTemplate::new("greda://project/{name}/route/{method}/{path}", "route chain")
-            .with_title("Route chain")
-            .with_description("Route → handler → call chain, pre-rendered.")
-            .with_mime_type("application/json"),
+        ResourceTemplate::new(
+            "greda://project/{name}/route/{method}/{path}",
+            "route chain",
+        )
+        .with_title("Route chain")
+        .with_description("Route → handler → call chain, pre-rendered.")
+        .with_mime_type("application/json"),
     ]
 }
 
@@ -91,7 +135,7 @@ pub fn parse_uri(uri: &str) -> Option<ResourceUri> {
     if project.is_empty() {
         return None;
     }
-    let project = project.to_string();
+    let project = decode(project);
     match tail {
         "architecture" => Some(ResourceUri::Architecture { project }),
         "health" => Some(ResourceUri::Health { project }),
@@ -99,14 +143,14 @@ pub fn parse_uri(uri: &str) -> Option<ResourceUri> {
             if let Some(qname) = tail.strip_prefix("symbol/") {
                 (!qname.is_empty()).then(|| ResourceUri::Symbol {
                     project,
-                    qname: qname.to_string(),
+                    qname: decode(qname),
                 })
             } else if let Some(route) = tail.strip_prefix("route/") {
                 let (method, path) = route.split_once('/')?;
                 Some(ResourceUri::Route {
                     project,
                     method: method.to_string(),
-                    path: format!("/{path}"),
+                    path: format!("/{}", decode(path)),
                 })
             } else {
                 None
@@ -164,6 +208,28 @@ mod tests {
             }
             other => panic!("expected route, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn uris_are_valid_and_round_trip() {
+        let uri = symbol_uri("my app", "App\\Ü::x");
+        assert_eq!(uri, "greda://project/my%20app/symbol/App%5C%C3%9C::x");
+        assert_eq!(
+            parse_uri(&uri),
+            Some(ResourceUri::Symbol {
+                project: "my app".into(),
+                qname: "App\\Ü::x".into()
+            })
+        );
+        assert_eq!(
+            parse_uri(&route_uri("p", "GET", "/users/{id}")),
+            Some(ResourceUri::Route {
+                project: "p".into(),
+                method: "GET".into(),
+                path: "/users/{id}".into()
+            })
+        );
+        assert_eq!(decode("100%"), "100%");
     }
 
     #[test]

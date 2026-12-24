@@ -20,10 +20,13 @@
 use greda_core::model::EdgeRecord;
 
 pub mod client;
+pub mod framework;
+pub mod hover;
 pub mod jsonrpc;
 pub mod laravel;
 pub mod pool;
 pub mod resolver;
+pub mod scip;
 pub mod scoped;
 
 pub use laravel::{LaravelMaps, Via};

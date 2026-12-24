@@ -1,6 +1,6 @@
 [package]
 name = "greda-mcp"
-version = "0.0.0"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -15,14 +15,20 @@ greda-core = { workspace = true, features = ["schemars"] }
 greda-semantics = { workspace = true }
 rusqlite = { workspace = true }
 keyring = "4"
+regex = "1"
 rmcp = { version = "2.2.0", features = ["server", "macros", "transport-io", "transport-streamable-http-server", "server-side-http", "schemars", "elicitation"] }
 schemars = "1.2.1"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "io-std", "io-util", "net", "signal"] }
+tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "io-std", "io-util", "net", "signal", "time"] }
 tower = { version = "0.5.3", features = ["util"] }
 tracing.workspace = true
+
+[features]
+# Encoders for semantic search; see greda-core. Forwarded by greda-cli.
+ort = ["greda-core/ort"]
+remote-encoder = ["greda-core/remote-encoder"]
 
 [lints]
 workspace = true
@@ -30,3 +36,4 @@ workspace = true
 [dev-dependencies]
 rmcp = { version = "2.2.0", features = ["client"] }
 tokio = { version = "1.52.3", features = ["rt", "macros", "io-util", "time"] }
+tempfile = "3.27.0"

@@ -1,6 +1,6 @@
 //! `greda index` — the real streaming index pipeline (product surface).
 //!
-//! Replaces the S0 `pending` placeholder: drives `greda_core::index::index_project`
+//! Replaces the S0 `pending` placeholder: drives `greda_core::pipeline`
 //! over a repository into a per-project SQLite graph under `<root>/.greda/<name>.db`
 //! and prints `{files, nodes, edges, wall_ms}`. `--mode` selects the pass depth:
 //! `full` (default) runs the whole parse+extract pipeline; `fast` is currently the
@@ -13,6 +13,8 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use greda_core::graph::Store;
 use greda_core::index;
+use greda_core::pipeline;
+use greda_core::registry::{self, Project};
 use serde_json::json;
 
 /// Index depth. Both variants run the same passes today; the distinction is
@@ -39,19 +41,17 @@ impl Mode {
     }
 }
 
-/// Unix seconds, for `greda_meta`'s `indexed_at` staleness marker.
-fn unix_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
-/// Default project name from the repo directory name.
-fn default_name(root: &Path) -> String {
-    root.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "project".to_string())
+/// Record the project so the MCP server and the app find it from any directory.
+/// The index itself is already usable, so a failure is only a warning.
+pub fn register(root: &Path, name: &str, db: &Path) {
+    let project = Project {
+        name: name.to_string(),
+        root: root.to_path_buf(),
+        db: db.to_path_buf(),
+    };
+    if let Err(e) = registry::register(&registry::data_root(), &project) {
+        eprintln!("greda index: not registered for the MCP server: {e}");
+    }
 }
 
 /// Run a real index over `path`. `emit` optionally writes the run stats to a JSON
@@ -59,6 +59,7 @@ fn default_name(root: &Path) -> String {
 /// `incremental`, when set, re-parses and re-indexes exactly that one
 /// repo-relative file against the EXISTING project db instead of a full
 /// reindex (build-plan S6 — the O(1) byte-range incremental path).
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     path: &str,
     mode: Mode,
@@ -66,37 +67,51 @@ pub fn run(
     emit: Option<String>,
     embed: bool,
     incremental: Option<String>,
+    framework: bool,
+    scip: Option<PathBuf>,
 ) -> Result<PathBuf> {
-    let root = PathBuf::from(path)
-        .canonicalize()
-        .with_context(|| format!("resolve repo root {path}"))?;
-    if !root.is_dir() {
-        anyhow::bail!("{} is not a directory", root.display());
-    }
-    let name = name.unwrap_or_else(|| default_name(&root));
-
-    let db_dir = root.join(".greda");
-    std::fs::create_dir_all(&db_dir).with_context(|| format!("create {}", db_dir.display()))?;
-    let db_path = db_dir.join(format!("{name}.db"));
+    let root = registry::allowed_repo(Path::new(path))?;
+    let name = name.unwrap_or_else(|| registry::default_name(&root));
+    registry::validate_name(&name)?;
 
     if let Some(file) = incremental {
+        let db_path = registry::checked_db_path(&root, &name)?;
         run_incremental(&root, &db_path, &name, &file, emit)?;
         return Ok(db_path);
     }
 
     let t = Instant::now();
-    let mut store = Store::open(&db_path)?;
-    let stats = index::index_project(&root, &mut store)?;
-    // Staleness (build-plan item 4b): record when this full index finished, so
-    // `ui-export --architecture` can report graph freshness without the caller
-    // needing its own clock or trusting the file's mtime.
-    greda_core::schema::set_meta(store.conn(), "indexed_at", &unix_now().to_string())?;
-    // Retrieval prep: BM25 index ALWAYS (no model needed — the T0 promise);
-    // embeddings only with --embed (may fetch the model on first use).
-    crate::retrieval::populate_bm25(&store)?;
+    let pass = |store: &Store| {
+        if framework {
+            let f = greda_semantics::framework::resolve_framework(&root, store)?;
+            eprintln!(
+                "greda index --framework: {} facade/eloquent CALLS edge(s) over {} file(s)",
+                f.facade_edges, f.files
+            );
+        }
+        if let Some(path) = &scip {
+            let s = greda_semantics::scip::import(&root, store, path)?;
+            eprintln!(
+                "greda index: {} call(s) from the SCIP index over {} file(s), {} skipped",
+                s.edges, s.files, s.skipped
+            );
+        }
+        Ok(())
+    };
+    let indexed = pipeline::index_repository(&root, &name, &|_, _| {}, Some(&pass))?;
+    let (db_path, stats) = (indexed.db, indexed.stats);
+    register(&root, &name, &db_path);
+    // Embeddings only with --embed (may fetch the model on first use).
     let embedded = if embed {
+        let store = Store::open(&db_path)?;
         crate::retrieval::embed_after_index(&root, &store, embed)?
     } else {
+        if indexed.embeddings_dropped > 0 {
+            eprintln!(
+                "greda index: {} embeddings of the old code were dropped; pass --embed to rebuild them",
+                indexed.embeddings_dropped
+            );
+        }
         0
     };
     let wall_ms = t.elapsed().as_millis() as u64;
@@ -155,7 +170,13 @@ fn run_incremental(
     let t = Instant::now();
     let mut store = Store::open(db_path)?;
     let stats = index::reindex_file(root, &rel, &mut store)?;
-    greda_core::schema::set_meta(store.conn(), "indexed_at", &unix_now().to_string())?;
+    // `indexed_at` only: other files may still be out of date, and
+    // `index::stale_files` must keep finding them.
+    let now = std::time::UNIX_EPOCH
+        .elapsed()
+        .unwrap_or_default()
+        .as_secs();
+    greda_core::schema::set_meta(store.conn(), "indexed_at", &now.to_string())?;
     let wall_ms = t.elapsed().as_millis() as u64;
 
     let record = json!({

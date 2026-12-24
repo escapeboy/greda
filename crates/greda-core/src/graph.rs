@@ -33,6 +33,14 @@ impl Store {
         Ok(Self { conn })
     }
 
+    /// [`Store::open`], but fail if there is no database at `path`.
+    pub fn open_existing(path: &Path) -> Result<Self> {
+        crate::embed::vec_store::register_vec0();
+        let conn = schema::open_existing(path)?;
+        crate::embed::vec_store::ensure_vec_table(&conn)?;
+        Ok(Self { conn })
+    }
+
     /// Open an in-memory project database — tests and gates.
     pub fn open_in_memory() -> Result<Self> {
         crate::embed::vec_store::register_vec0();
@@ -44,6 +52,28 @@ impl Store {
     /// Borrow the underlying connection.
     pub fn conn(&self) -> &Connection {
         &self.conn
+    }
+
+    /// Give up the handle for the raw connection.
+    pub(crate) fn into_conn(self) -> Connection {
+        self.conn
+    }
+
+    /// Run `f` in one transaction, so that no reader sees its work half done.
+    /// Nothing `f` wrote is kept if it fails. Nested calls join the outer one.
+    pub fn atomically<T>(&mut self, f: impl FnOnce(&mut Store) -> Result<T>) -> Result<T> {
+        if !self.conn.is_autocommit() {
+            return f(self);
+        }
+        self.conn.execute_batch("BEGIN IMMEDIATE")?;
+        let done = f(self).and_then(|value| {
+            self.conn.execute_batch("COMMIT")?;
+            Ok(value)
+        });
+        if done.is_err() && !self.conn.is_autocommit() {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+        done
     }
 
     /// Number of nodes currently stored.
@@ -146,7 +176,8 @@ impl GraphWriter {
     }
 
     fn ensure_txn(&mut self, conn: &Connection) -> Result<()> {
-        if !self.in_txn {
+        // Inside `Store::atomically` the transaction is not this writer's.
+        if !self.in_txn && conn.is_autocommit() {
             conn.execute_batch("BEGIN")?;
             self.in_txn = true;
         }
@@ -206,6 +237,26 @@ impl GraphWriter {
             ])?;
             self.ids.insert(sym, stub_id);
             return Ok(stub_id);
+        }
+        // The symbol is already indexed in this file: it moved. Keep its row, so
+        // inbound edges from other files stay attached.
+        if let Some(id) = conn
+            .prepare_cached("SELECT id FROM nodes WHERE qname = ?1 AND file = ?2 LIMIT 1")?
+            .query_row(params![rec.qname, rec.file], |r| r.get(0))
+            .optional()?
+        {
+            conn.prepare_cached(
+                "UPDATE OR IGNORE nodes SET label = ?1, start_line = ?2, end_line = ?3
+                 WHERE id = ?4",
+            )?
+            .execute(params![
+                rec.label.as_str(),
+                rec.start_line,
+                rec.end_line,
+                id
+            ])?;
+            self.ids.insert(sym, id);
+            return Ok(id);
         }
         conn.prepare_cached(
             "INSERT OR IGNORE INTO nodes(qname, label, file, start_line, end_line, content_hash)
@@ -310,6 +361,7 @@ fn stub_label(edge_type: EdgeType) -> NodeLabel {
         EdgeType::Implements => NodeLabel::Interface,
         EdgeType::Imports => NodeLabel::Module,
         EdgeType::UsesType => NodeLabel::Type,
+        EdgeType::Configures => NodeLabel::Resource,
         _ => NodeLabel::Function,
     }
 }

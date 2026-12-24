@@ -109,7 +109,9 @@ impl Resolver for LspResolver {
             return hit;
         }
 
-        let file = self.root.join(&node.file);
+        let Some(file) = greda_core::registry::file_in_repo(&self.root, &node.file) else {
+            return Vec::new();
+        };
         // LSP positions are 0-based; `NodeRef::start_line` is 1-based.
         let position = Position {
             line: node.start_line.saturating_sub(1),
@@ -176,7 +178,8 @@ fn lsp_edge(src: &str, dst: String) -> EdgeRecord {
 /// the source line. Deliberately dumb name matching — this is the labelled long
 /// tail, not resolution.
 fn textual_callee(root: &std::path::Path, node: &NodeRef) -> Option<String> {
-    let text = std::fs::read_to_string(root.join(&node.file)).ok()?;
+    let text =
+        std::fs::read_to_string(greda_core::registry::file_in_repo(root, &node.file)?).ok()?;
     let line = text
         .lines()
         .nth(node.start_line.saturating_sub(1) as usize)?;

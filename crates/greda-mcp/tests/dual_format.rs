@@ -103,9 +103,7 @@ async fn stateless_tools_list_serves_the_six_tools_without_a_handshake() {
     let (status, response) = post(&body, &as_pairs(&h)).await;
 
     assert_eq!(status, StatusCode::OK);
-    let tools = response["result"]["tools"]
-        .as_array()
-        .expect("tools array");
+    let tools = response["result"]["tools"].as_array().expect("tools array");
     assert_eq!(tools.len(), 6, "exactly six tools");
     assert!(
         tools.iter().any(|t| t["name"] == json!("greda_search")),
@@ -115,7 +113,7 @@ async fn stateless_tools_list_serves_the_six_tools_without_a_handshake() {
 
 #[tokio::test]
 async fn stateless_tools_call_reaches_the_engine() {
-    // An unindexed project yields the structured `pending` result rather than an
+    // An unindexed project yields a structured `not_indexed` result rather than an
     // error, which makes this assertion independent of any on-disk index.
     let body = stateless_request(
         3,
@@ -134,7 +132,7 @@ async fn stateless_tools_call_reaches_the_engine() {
     assert_eq!(result["resultType"], json!("complete"));
     assert_eq!(
         result["structuredContent"]["status"],
-        json!("pending"),
+        json!("not_indexed"),
         "{result}"
     );
 }
@@ -399,4 +397,30 @@ fn an_unknown_method_is_a_method_not_found_error() {
     let msg = stateless_request(1, "greda/nonexistent", json!({}));
     let response = protocol::dispatch(&server, &msg).expect("response");
     assert_eq!(response["error"]["code"], json!(protocol::METHOD_NOT_FOUND));
+}
+
+// ---------------------------------------------------------------------------
+// POST /traces
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn traces_need_the_token_and_an_indexed_project() {
+    let send = |token: &'static str, uri: &'static str| async move {
+        let router = greda_mcp::transport::http_router(Arc::new(TOKEN.to_string()));
+        let request = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"resourceSpans":[]}"#))
+            .expect("request");
+        router.oneshot(request).await.expect("responds").status()
+    };
+    let unknown = "/traces?project=no-such-project-here";
+    assert_eq!(send("wrong", unknown).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(send(TOKEN, unknown).await, StatusCode::NOT_FOUND);
+    assert_eq!(
+        send(TOKEN, "/traces?project=../x").await,
+        StatusCode::BAD_REQUEST
+    );
 }

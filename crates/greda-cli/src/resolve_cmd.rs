@@ -11,16 +11,15 @@
 //! minutes of intelephense. That is why resolution is not inline in `greda index`.
 //! Requires `intelephense` on PATH (degrades to "0 promoted" with a note if absent).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use anyhow::{Context, Result};
 use greda_core::graph::{GraphWriter, Store};
 use greda_core::model::{EdgeRecord, EdgeType, GraphOp, Provenance};
 use greda_core::parse::{Language, QueryExtractor};
+use greda_semantics::framework::walk_php;
 use greda_semantics::{LspResolver, NodeRef, Resolver};
 use rusqlite::{Connection, params};
-
-const SKIP: &[&str] = &[".git", "node_modules", "vendor", "target", ".greda"];
 
 /// Promote syntactic `CALLS` edges in `db` to `lsp` provenance by resolving each
 /// PHP call site under `root` via intelephense. Returns the number promoted.
@@ -37,11 +36,7 @@ pub fn run(root: &Path, db: &Path) -> Result<usize> {
     let mut writer = GraphWriter::default();
     let mut promoted = 0usize;
     for (n, file) in files.iter().enumerate() {
-        let rel = file
-            .strip_prefix(root)
-            .unwrap_or(file)
-            .to_string_lossy()
-            .into_owned();
+        let rel = greda_core::index::rel_path(root, file);
         let Ok(src) = std::fs::read(file) else {
             continue;
         };
@@ -226,30 +221,4 @@ fn write_lsp_edge(writer: &mut GraphWriter, conn: &Connection, src: &str, dst: &
         }),
     )?;
     Ok(())
-}
-
-/// PHP files under `root`, skipping vendored / VCS / build directories.
-pub(crate) fn walk_php(root: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                let skip = p
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| SKIP.contains(&n));
-                if !skip {
-                    stack.push(p);
-                }
-            } else if p.extension().and_then(|x| x.to_str()) == Some("php") {
-                out.push(p);
-            }
-        }
-    }
-    out
 }

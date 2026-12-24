@@ -1,0 +1,647 @@
+{
+  "engine": "upstream",
+  "predictions": [
+    {
+      "file": "app/Exceptions/Handler.php",
+      "line": 248,
+      "col": 38,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Exceptions/Handler.php",
+      "line": 307,
+      "col": 29,
+      "predicted_decl_symbol": "UserRepositoryInterface::first"
+    },
+    {
+      "file": "app/Http/Middleware/Binder.php",
+      "line": 48,
+      "col": 33,
+      "predicted_decl_symbol": "FireflyIII\\Support\\Domain::getBindables"
+    },
+    {
+      "file": "app/Jobs/MailError.php",
+      "line": 158,
+      "col": 25,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Jobs/MailError.php",
+      "line": 161,
+      "col": 28,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Jobs/MailError.php",
+      "line": 164,
+      "col": 52,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Models/Configuration.php",
+      "line": 51,
+      "col": 26,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Models/TransactionCurrency.php",
+      "line": 128,
+      "col": 26,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Models/WebhookDelivery.php",
+      "line": 42,
+      "col": 26,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Models/WebhookResponse.php",
+      "line": 42,
+      "col": 26,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Models/WebhookTrigger.php",
+      "line": 42,
+      "col": 26,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Providers/AuthServiceProvider.php",
+      "line": 45,
+      "col": 18,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Support/Models/ReturnsIntegerIdTrait.php",
+      "line": 41,
+      "col": 26,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "bootstrap/app.php",
+      "line": 68,
+      "col": 20,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "database/seeders/AccountTypeSeeder.php",
+      "line": 40,
+      "col": 38,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "database/seeders/ConfigSeeder.php",
+      "line": 40,
+      "col": 32,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "database/seeders/LinkTypeSeeder.php",
+      "line": 45,
+      "col": 35,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "database/seeders/PermissionSeeder.php",
+      "line": 43,
+      "col": 31,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "database/seeders/TransactionCurrencySeeder.php",
+      "line": 94,
+      "col": 46,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "database/seeders/TransactionTypeSeeder.php",
+      "line": 41,
+      "col": 42,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "database/seeders/UserRoleSeeder.php",
+      "line": 45,
+      "col": 35,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "database/seeders/WebhookDataSeeder.php",
+      "line": 44,
+      "col": 46,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "database/seeders/WebhookDataSeeder.php",
+      "line": 53,
+      "col": 47,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "database/seeders/WebhookDataSeeder.php",
+      "line": 62,
+      "col": 47,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "src/Illuminate/Auth/Access/Gate.php",
+      "line": 412,
+      "col": 28,
+      "predicted_decl_symbol": "Illuminate\\Auth\\Access\\Response::allow"
+    },
+    {
+      "file": "src/Illuminate/Auth/Access/Gate.php",
+      "line": 413,
+      "col": 61,
+      "predicted_decl_symbol": "Illuminate\\Auth\\Access\\Response::deny"
+    },
+    {
+      "file": "src/Illuminate/Auth/Access/Gate.php",
+      "line": 430,
+      "col": 26,
+      "predicted_decl_symbol": "Enumerable::wrap"
+    },
+    {
+      "file": "src/Illuminate/Auth/Access/Gate.php",
+      "line": 721,
+      "col": 20,
+      "predicted_decl_symbol": "Enumerable::wrap"
+    },
+    {
+      "file": "src/Illuminate/Bus/Batch.php",
+      "line": 157,
+      "col": 28,
+      "predicted_decl_symbol": "Enumerable::wrap"
+    },
+    {
+      "file": "src/Illuminate/Bus/Batch.php",
+      "line": 158,
+      "col": 64,
+      "predicted_decl_symbol": "CommandMutex::create"
+    },
+    {
+      "file": "src/Illuminate/Database/Schema/Blueprint.php",
+      "line": 276,
+      "col": 37,
+      "predicted_decl_symbol": "Illuminate\\Database\\Schema\\Grammars\\Grammar::getFluentCommands"
+    },
+    {
+      "file": "src/Illuminate/Database/Schema/Blueprint.php",
+      "line": 293,
+      "col": 41,
+      "predicted_decl_symbol": "Illuminate\\Database\\Schema\\Grammars\\SQLiteGrammar::getAlterCommands"
+    },
+    {
+      "file": "app/Console/Commands/Upgrade/UpgradesDatabase.php",
+      "line": 38,
+      "col": 9,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Exceptions/Handler.php",
+      "line": 107,
+      "col": 13,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Exceptions/Handler.php",
+      "line": 170,
+      "col": 21,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Http/Middleware/SecureHeaders.php",
+      "line": 49,
+      "col": 14,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Jobs/MailError.php",
+      "line": 63,
+      "col": 13,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Jobs/MailError.php",
+      "line": 87,
+      "col": 22,
+      "predicted_decl_symbol": "StandardWebhookSender::send"
+    },
+    {
+      "file": "app/Jobs/MailError.php",
+      "line": 95,
+      "col": 25,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Jobs/MailError.php",
+      "line": 112,
+      "col": 13,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Jobs/MailError.php",
+      "line": 140,
+      "col": 17,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Jobs/MailError.php",
+      "line": 152,
+      "col": 17,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Jobs/MailError.php",
+      "line": 159,
+      "col": 21,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Jobs/MailError.php",
+      "line": 182,
+      "col": 13,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Providers/AppServiceProvider.php",
+      "line": 49,
+      "col": 16,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Providers/AppServiceProvider.php",
+      "line": 50,
+      "col": 18,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Providers/AppServiceProvider.php",
+      "line": 61,
+      "col": 15,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Providers/AppServiceProvider.php",
+      "line": 69,
+      "col": 15,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Providers/AuthServiceProvider.php",
+      "line": 47,
+      "col": 14,
+      "predicted_decl_symbol": "IntervalTestCase::provider"
+    },
+    {
+      "file": "app/Providers/AuthServiceProvider.php",
+      "line": 49,
+      "col": 14,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "app/Providers/FireflyServiceProvider.php",
+      "line": 96,
+      "col": 19,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "database/migrations/2016_06_16_000000_create_support_tables.php",
+      "line": 76,
+      "col": 21,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "database/migrations/2016_06_16_000000_create_support_tables.php",
+      "line": 78,
+      "col": 24,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "database/migrations/2016_06_16_000000_create_support_tables.php",
+      "line": 95,
+      "col": 21,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "database/migrations/2016_06_16_000000_create_support_tables.php",
+      "line": 97,
+      "col": 24,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "database/migrations/2016_06_16_000000_create_support_tables.php",
+      "line": 113,
+      "col": 21,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "database/migrations/2016_06_16_000000_create_support_tables.php",
+      "line": 115,
+      "col": 24,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "database/migrations/2016_06_16_000000_create_support_tables.php",
+      "line": 135,
+      "col": 21,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "database/migrations/2016_06_16_000000_create_support_tables.php",
+      "line": 137,
+      "col": 24,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "database/migrations/2016_06_16_000000_create_support_tables.php",
+      "line": 158,
+      "col": 21,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "database/migrations/2016_06_16_000000_create_support_tables.php",
+      "line": 160,
+      "col": 24,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "database/migrations/2016_06_16_000000_create_support_tables.php",
+      "line": 175,
+      "col": 21,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "src/Illuminate/Bus/UniqueLock.php",
+      "line": 46,
+      "col": 41,
+      "predicted_decl_symbol": "Illuminate\\Bus\\UniqueLock::getKey"
+    },
+    {
+      "file": "src/Illuminate/Bus/UniqueLock.php",
+      "line": 61,
+      "col": 27,
+      "predicted_decl_symbol": "Illuminate\\Bus\\UniqueLock::getKey"
+    },
+    {
+      "file": "src/Illuminate/Collections/Arr.php",
+      "line": 70,
+      "col": 28,
+      "predicted_decl_symbol": "Illuminate\\Support\\Arr::get"
+    },
+    {
+      "file": "src/Illuminate/Collections/Arr.php",
+      "line": 71,
+      "col": 20,
+      "predicted_decl_symbol": "Illuminate\\Support\\Arr::set"
+    },
+    {
+      "file": "src/Illuminate/Collections/Arr.php",
+      "line": 220,
+      "col": 20,
+      "predicted_decl_symbol": "Illuminate\\Support\\Arr::set"
+    },
+    {
+      "file": "src/Illuminate/Collections/Arr.php",
+      "line": 235,
+      "col": 16,
+      "predicted_decl_symbol": "Illuminate\\Support\\Arr::forget"
+    },
+    {
+      "file": "src/Illuminate/Collections/Arr.php",
+      "line": 311,
+      "col": 25,
+      "predicted_decl_symbol": "Illuminate\\Support\\Arr::from"
+    },
+    {
+      "file": "src/Illuminate/Collections/Arr.php",
+      "line": 422,
+      "col": 24,
+      "predicted_decl_symbol": "Illuminate\\Support\\Arr::exists"
+    },
+    {
+      "file": "src/Illuminate/Collections/Arr.php",
+      "line": 436,
+      "col": 52,
+      "predicted_decl_symbol": "Illuminate\\Support\\Arr::accessible"
+    },
+    {
+      "file": "src/Illuminate/Collections/Arr.php",
+      "line": 483,
+      "col": 22,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "src/Illuminate/Collections/Arr.php",
+      "line": 491,
+      "col": 20,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "src/Illuminate/Collections/Arr.php",
+      "line": 500,
+      "col": 24,
+      "predicted_decl_symbol": "Illuminate\\Support\\Arr::accessible"
+    },
+    {
+      "file": "src/Illuminate/Collections/Arr.php",
+      "line": 528,
+      "col": 24,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "src/Illuminate/Collections/Arr.php",
+      "line": 533,
+      "col": 28,
+      "predicted_decl_symbol": "Illuminate\\Support\\Arr::accessible"
+    },
+    {
+      "file": "src/Illuminate/Collections/Arr.php",
+      "line": 585,
+      "col": 53,
+      "predicted_decl_symbol": "Illuminate\\Support\\Arr::has"
+    },
+    {
+      "file": "src/Illuminate/Collections/Arr.php",
+      "line": 774,
+      "col": 33,
+      "predicted_decl_symbol": "Illuminate\\Support\\Arr::explodePluckParameters"
+    },
+    {
+      "file": "src/Illuminate/Collections/Arr.php",
+      "line": 915,
+      "col": 25,
+      "predicted_decl_symbol": "Illuminate\\Support\\Arr::get"
+    },
+    {
+      "file": "src/Illuminate/Collections/Arr.php",
+      "line": 917,
+      "col": 16,
+      "predicted_decl_symbol": "Illuminate\\Support\\Arr::forget"
+    },
+    {
+      "file": "src/Illuminate/Collections/Traits/EnumeratesValues.php",
+      "line": 178,
+      "col": 23,
+      "predicted_decl_symbol": "LazyCollection::range"
+    },
+    {
+      "file": "src/Illuminate/Container/BoundMethod.php",
+      "line": 31,
+      "col": 20,
+      "predicted_decl_symbol": "Illuminate\\Container\\BoundMethod::isCallableWithAtSign"
+    },
+    {
+      "file": "src/Illuminate/Container/BoundMethod.php",
+      "line": 32,
+      "col": 27,
+      "predicted_decl_symbol": "Illuminate\\Container\\BoundMethod::callClass"
+    },
+    {
+      "file": "src/Illuminate/Container/BoundMethod.php",
+      "line": 35,
+      "col": 23,
+      "predicted_decl_symbol": "Illuminate\\Container\\BoundMethod::callBoundMethod"
+    },
+    {
+      "file": "src/Illuminate/Container/BoundMethod.php",
+      "line": 36,
+      "col": 53,
+      "predicted_decl_symbol": "Illuminate\\Container\\BoundMethod::getMethodDependencies"
+    },
+    {
+      "file": "src/Illuminate/Container/BoundMethod.php",
+      "line": 66,
+      "col": 23,
+      "predicted_decl_symbol": "Illuminate\\Container\\BoundMethod::call"
+    },
+    {
+      "file": "src/Illuminate/Container/BoundMethod.php",
+      "line": 90,
+      "col": 26,
+      "predicted_decl_symbol": "Illuminate\\Container\\BoundMethod::normalizeMethod"
+    },
+    {
+      "file": "database/seeders/AccountTypeSeeder.php",
+      "line": 42,
+      "col": 33,
+      "predicted_decl_symbol": "TransactionJournalFactory::create"
+    },
+    {
+      "file": "database/seeders/ConfigSeeder.php",
+      "line": 42,
+      "col": 27,
+      "predicted_decl_symbol": "TransactionJournalFactory::create"
+    },
+    {
+      "file": "database/seeders/ExchangeRateSeeder.php",
+      "line": 39,
+      "col": 9,
+      "predicted_decl_symbol": "TransactionController::count"
+    },
+    {
+      "file": "database/seeders/LinkTypeSeeder.php",
+      "line": 47,
+      "col": 30,
+      "predicted_decl_symbol": "TransactionJournalFactory::create"
+    },
+    {
+      "file": "database/seeders/PermissionSeeder.php",
+      "line": 45,
+      "col": 26,
+      "predicted_decl_symbol": "TransactionJournalFactory::create"
+    },
+    {
+      "file": "database/seeders/TransactionCurrencySeeder.php",
+      "line": 96,
+      "col": 41,
+      "predicted_decl_symbol": "TransactionJournalFactory::create"
+    },
+    {
+      "file": "database/seeders/TransactionTypeSeeder.php",
+      "line": 43,
+      "col": 37,
+      "predicted_decl_symbol": "TransactionJournalFactory::create"
+    },
+    {
+      "file": "database/seeders/UserRoleSeeder.php",
+      "line": 47,
+      "col": 30,
+      "predicted_decl_symbol": "TransactionJournalFactory::create"
+    },
+    {
+      "file": "database/seeders/WebhookDataSeeder.php",
+      "line": 46,
+      "col": 41,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "database/seeders/WebhookDataSeeder.php",
+      "line": 55,
+      "col": 42,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "database/seeders/WebhookDataSeeder.php",
+      "line": 64,
+      "col": 42,
+      "predicted_decl_symbol": "TransactionJournalFactory::create"
+    },
+    {
+      "file": "src/Illuminate/Database/Schema/Blueprint.php",
+      "line": 122,
+      "col": 31,
+      "predicted_decl_symbol": "Illuminate\\Database\\Connection::statement"
+    },
+    {
+      "file": "src/Illuminate/Database/Schema/Blueprint.php",
+      "line": 1801,
+      "col": 31,
+      "predicted_decl_symbol": "Illuminate\\Database\\Connection::getConfig"
+    },
+    {
+      "file": "src/Illuminate/Database/Schema/Blueprint.php",
+      "line": 2004,
+      "col": 34,
+      "predicted_decl_symbol": "Connection::getSchemaBuilder"
+    },
+    {
+      "file": "src/Illuminate/Foundation/Configuration/ApplicationBuilder.php",
+      "line": 87,
+      "col": 30,
+      "predicted_decl_symbol": "Illuminate\\Foundation\\Application::getBootstrapProvidersPath"
+    },
+    {
+      "file": "src/Illuminate/Foundation/Configuration/ApplicationBuilder.php",
+      "line": 289,
+      "col": 20,
+      "predicted_decl_symbol": null
+    },
+    {
+      "file": "src/Illuminate/Foundation/Configuration/ApplicationBuilder.php",
+      "line": 319,
+      "col": 20,
+      "predicted_decl_symbol": "Illuminate\\Container\\Container::afterResolving"
+    },
+    {
+      "file": "src/Illuminate/Foundation/Configuration/ApplicationBuilder.php",
+      "line": 337,
+      "col": 37,
+      "predicted_decl_symbol": "Illuminate\\Foundation\\Application::path"
+    },
+    {
+      "file": "src/Illuminate/Foundation/Configuration/ApplicationBuilder.php",
+      "line": 340,
+      "col": 20,
+      "predicted_decl_symbol": "Illuminate\\Container\\Container::afterResolving"
+    },
+    {
+      "file": "src/Illuminate/Foundation/Configuration/ApplicationBuilder.php",
+      "line": 344,
+      "col": 24,
+      "predicted_decl_symbol": "ApplicationBuilder::booted"
+    }
+  ]
+}

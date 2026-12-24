@@ -109,10 +109,12 @@ fn covered_symbol_reports_inbound_calls_and_covering_tests() {
     // The heuristic pass a real index run performs (build-plan S6).
     crate::graph::derive_test_edges(store.conn()).unwrap();
 
-    let inbound =
-        count_distinct_inbound(store.conn(), local_name("App\\Svc::target"), "CALLS").unwrap();
-    assert_eq!(inbound, 2);
-    let tests = distinct_inbound(store.conn(), local_name("App\\Svc::target"), "TESTS").unwrap();
+    let reach = |edge_type, floor| {
+        inbound(store.conn(), "App\\Svc::target", "target", edge_type, floor).unwrap()
+    };
+    assert_eq!(reach("CALLS", Provenance::Heuristic).len(), 2);
+    assert!(reach("CALLS", Provenance::Lsp).is_empty());
+    let tests = reach("TESTS", Provenance::Heuristic);
     assert_eq!(tests, vec!["Tests\\SvcTest::testTarget".to_string()]);
 }
 
@@ -157,5 +159,54 @@ fn sentence_reports_covered_and_uncovered_together() {
     assert_eq!(
         sentence,
         "3 symbols changed. 2 are covered by 3 tests. `X` has no coverage at all and 14 inbound call sites."
+    );
+}
+
+#[test]
+fn since_covers_committed_changes_and_ignores_unindexed_files() {
+    let repo = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(repo.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    let write = |body: &str| std::fs::write(repo.path().join("a.php"), body).unwrap();
+    git(&["init", "-q"]);
+    write("<?php\nclass A {\n    function one() { return 1; }\n}\n");
+    git(&["add", "."]);
+    git(&["commit", "-qm", "first"]);
+    write("<?php\nclass A {\n    function one() { return 2; }\n}\n");
+    std::fs::write(repo.path().join("notes.md"), "x").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "second"]);
+
+    let mut store = Store::open_in_memory().unwrap();
+    crate::index::index_project(repo.path(), &mut store).unwrap();
+    let names = |r: BlastRadius| -> Vec<String> {
+        r.changed_symbols.into_iter().map(|s| s.qname).collect()
+    };
+    let clean = compute(repo.path(), &mut store).unwrap();
+    assert!(names(clean).is_empty());
+    let since = compute_since(
+        repo.path(),
+        &mut store,
+        Some("HEAD~1"),
+        Provenance::Heuristic,
+    )
+    .unwrap();
+    assert_eq!(names(since), ["A::one"]);
+    assert!(
+        compute_since(
+            repo.path(),
+            &mut store,
+            Some("no-such-ref"),
+            Provenance::Heuristic
+        )
+        .is_err()
     );
 }

@@ -99,12 +99,12 @@ impl LaravelMaps {
         let mut aliases: HashMap<String, String> = HashMap::new(); // 'Log' → facade FQN
         let mut models: HashSet<String> = HashSet::new();
 
-        for path in walk_php(root) {
+        for path in greda_core::index::php_files(root, &[".git", "node_modules", "storage"]) {
             let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            let path_str = path.to_string_lossy();
+            let path_str = format!("/{}", greda_core::index::rel_path(root, &path));
             let is_provider = name.ends_with("ServiceProvider.php");
             let is_facade = path_str.contains("/Facades/") || name.ends_with("Facade.php");
-            let is_config_app = path_str.ends_with("config/app.php");
+            let is_config_app = path_str.ends_with("/config/app.php");
             // Models: cheap prefilter by directory; content-verified below.
             let maybe_model = path_str.contains("/Models/") || path_str.contains("/Model/");
             if !(is_provider || is_facade || is_config_app || maybe_model) {
@@ -226,7 +226,7 @@ fn basename(fqn: &str) -> &str {
 }
 
 /// Map short class name → FQN from a file's `use` statements (+ `use X as Y`).
-fn use_map(src: &str) -> HashMap<String, String> {
+pub(crate) fn use_map(src: &str) -> HashMap<String, String> {
     let mut m = HashMap::new();
     for line in src.lines() {
         let l = line.trim();
@@ -469,30 +469,6 @@ fn extends_model(src: &str) -> bool {
     src.contains("extends Model")
         || src.contains("extends Authenticatable")
         || src.contains("extends Pivot")
-}
-
-/// Walk `.php` files under `root` (skips `.git`, `node_modules`).
-fn walk_php(root: &Path) -> Vec<std::path::PathBuf> {
-    let mut out = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for e in entries.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                let n = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                if n == ".git" || n == "node_modules" || n == "storage" {
-                    continue;
-                }
-                stack.push(p);
-            } else if p.extension().and_then(|s| s.to_str()) == Some("php") {
-                out.push(p);
-            }
-        }
-    }
-    out
 }
 
 #[cfg(test)]

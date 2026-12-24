@@ -7,8 +7,9 @@ import AppKit
 ///
 /// Two sources, tried in order:
 ///   1. the loopback admin API (`GET /v1/ui/{subgraph,positions,coverage}`), and
-///   2. a local fallback: the files `greda ui-export` wrote (so the app renders a
-///      real graph even before the daemon is wired up in this stage).
+///   2. a local fallback: the files `greda ui-export` wrote.
+/// Both only serve the development fixture; a user's project is read through the
+/// `greda` binary (`loadProject`).
 ///
 /// Also owns two UI affordances that need no daemon at all: adding + indexing a
 /// repository from the sidebar (shelling out to the `greda` CLI, ADR-0006 bookmark),
@@ -23,7 +24,7 @@ final class AdminClient: ObservableObject {
     /// behind the Overview + Architecture views. Independent of the rooted
     /// call-chain subgraph, so re-rooting the canvas leaves it unchanged.
     @Published var moduleGraph: ModuleGraph?
-    @Published var status: String = "loading…"
+    @Published var status: String = ""
 
     /// The db + repo behind the currently-loaded graph — nil for the bundled
     /// koel-app fixture (static JSON, no live db), set once a real
@@ -88,9 +89,11 @@ final class AdminClient: ObservableObject {
     @Published var intelephenseStatus: IntelephenseStatus = .unknown
 
     /// The project whose graph the canvas is currently showing. Drives the top
-    /// sidebar card + inspector; starts as the bundled koel-app fixture, switches
+    /// sidebar card + inspector; empty until one is loaded, switches
     /// when the user clicks a project they added (`loadProject`).
-    @Published var currentProjectName: String = "koel-app"
+    @Published var currentProjectName: String = ""
+    /// True until the first `load()` has settled.
+    @Published private(set) var isLoading = true
 
     /// The live app's single instance. `SidebarView` (Views.swift) reads this
     /// instead of taking a new init parameter, so it can stay wired to project
@@ -103,33 +106,41 @@ final class AdminClient: ObservableObject {
     /// Fallback used by `SidebarView` when no live instance has registered
     /// itself — keeps that call site crash-free without a parameter change to
     /// RenderSnapshots.swift (out of scope here).
-    static let inert = AdminClient(repoRoot: FileManager.default.temporaryDirectory)
+    static let inert = AdminClient(repoRoot: nil)
 
     /// Loopback admin API base (Bearer token from the OS keystore in S8; ADR-0006).
     static let adminBase = URL(string: "http://127.0.0.1:7749")!
 
-    /// Local fallback directory: the repo's `web/` + `bench/results/` exports.
-    let fallbackWeb: URL
-    let fallbackResults: URL
+    /// Development only (`GREDA_REPO`): show the exported fixture in a checkout's
+    /// `web/` + `bench/results/` instead of the user's projects.
+    let fallbackWeb: URL?
+    let fallbackResults: URL?
 
     private static let projectsDefaultsKey = "greda.indexedProjects"
-    private static let defaultBinaryPath =
-        "/Users/katsarov/htdocs/greda/target/aarch64-apple-darwin/release/greda"
 
     /// Processes currently running, keyed by IndexedProject.id — held so ARC
     /// doesn't tear them down mid-run, and so a future "cancel" has something to
     /// terminate.
     private var runningProcesses: [UUID: Process] = [:]
 
-    init(repoRoot: URL) {
-        fallbackWeb = repoRoot.appendingPathComponent("web")
-        fallbackResults = repoRoot.appendingPathComponent("bench/results")
+    init(repoRoot: URL?) {
+        fallbackWeb = repoRoot?.appendingPathComponent("web")
+        fallbackResults = repoRoot?.appendingPathComponent("bench/results")
         loadPersistedProjects()
         Self.shared = self
     }
 
     func load() async {
+        defer { isLoading = false }
         await detectIntelephenseIfNeeded()
+        guard let fallbackWeb, let fallbackResults else {
+            // The last project that still has a graph; otherwise the empty state.
+            if let p = indexedProjects.last(where: { FileManager.default.fileExists(atPath: $0.dbPath) }) {
+                await loadProject(p)
+            }
+            return
+        }
+        currentProjectName = "koel-app"
         do {
             let sg: Subgraph = try await fetch(
                 api: "/v1/ui/subgraph",
@@ -149,18 +160,6 @@ final class AdminClient: ObservableObject {
             self.moduleGraph = arch
             self.status = "\(pos.count) nodes · \(sg.edges.count) CALLS edges"
 
-            // Dev default: if the real koel index is on disk, wire it LIVE so the
-            // bundled demo is fully interactive — module/route clicks re-root the
-            // call chain, symbol search works, and the Routes tab populates —
-            // instead of being a static, non-navigable preview. Guarded on
-            // existence so it's a no-op on any other machine.
-            let demoRepo = URL(fileURLWithPath: "/Users/katsarov/htdocs/greda-corpora-s5/koel-app")
-            let demoDb = demoRepo.appendingPathComponent(".greda/koel.db")
-            if FileManager.default.fileExists(atPath: demoDb.path) {
-                self.currentDbPath = demoDb.path
-                self.currentRepoURL = demoRepo
-                await fetchRoutes(bin: Self.resolveGredaBinary(), repoURL: demoRepo)
-            }
         } catch {
             self.status = "error: \(error.localizedDescription)"
         }
@@ -204,7 +203,7 @@ final class AdminClient: ObservableObject {
         let bin = Self.resolveGredaBinary()
         let repoURL = p.repoURL
         let name = p.name
-        let dbPath = repoURL.appendingPathComponent(".greda").appendingPathComponent("\(name).db").path
+        let dbPath = p.dbPath
         let loaded = await Task.detached { Self.runUiExport(bin: bin, repoURL: repoURL, name: name) }.value
         guard let loaded else {
             status = "Couldn't load \(name) — is it indexed? (Re-index, then View)"
@@ -581,7 +580,7 @@ final class AdminClient: ObservableObject {
         do {
             let bookmark = try url.bookmarkData(options: .withSecurityScope,
                                                  includingResourceValuesForKeys: nil, relativeTo: nil)
-            let project = IndexedProject(id: UUID(), name: url.lastPathComponent,
+            let project = IndexedProject(id: UUID(), name: Self.projectName(for: url),
                                           repoURL: url, bookmark: bookmark)
             indexedProjects.append(project)
             persistProjects()
@@ -589,6 +588,14 @@ final class AdminClient: ObservableObject {
         } catch {
             status = "Couldn't bookmark \(url.path): \(error.localizedDescription)"
         }
+    }
+
+    /// The name the engine would pick (`registry::default_name`).
+    private static func projectName(for repo: URL) -> String {
+        let name = String(repo.lastPathComponent.drop(while: { $0 == "." }))
+        let valid = !name.isEmpty && name.utf8.count <= 128
+            && !name.contains(where: { "/\\:".contains($0) || $0.isNewline })
+        return valid ? name : "project"
     }
 
     /// Re-run the index for an already-tracked project. `resolve: true` promotes
@@ -627,12 +634,6 @@ final class AdminClient: ObservableObject {
         indexedProjects[idx].jobState = .running(detail: "Indexing…")
 
         let scoped = p.repoURL.startAccessingSecurityScopedResource()
-        // Clean re-index: a full index adds/updates nodes but doesn't delete
-        // nodes for files that are no longer discovered (e.g. now-excluded
-        // generated dirs). Remove the db first so the graph reflects exactly the
-        // current file set — no stale garbage carried across re-indexes.
-        let dbURL = p.repoURL.appendingPathComponent(".greda").appendingPathComponent("\(p.name).db")
-        try? FileManager.default.removeItem(at: dbURL)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Self.resolveGredaBinary())
         // `--framework` always: fast, dep-free Laravel facade/Eloquent resolution
@@ -702,30 +703,40 @@ final class AdminClient: ObservableObject {
         indexedProjects[idx].resolvedWithLsp = resolve
         indexedProjects[idx].jobState = .done
         persistProjects()
+        let project = indexedProjects[idx]
+        if subgraph == nil || currentDbPath == project.dbPath {
+            Task { await loadProject(project) }
+        }
     }
 
-    /// `GREDA_BIN` env var, else the release build path, else `which greda`
-    /// (via a login shell so the GUI app sees the same PATH as a Terminal).
-    /// Internal (not private): `ConnectModel` shells out to the same binary for
-    /// the `connect --print --json` diff (item 4d), and shouldn't duplicate this
-    /// resolution logic.
+    /// `GREDA_BIN`, else the engine shipped inside the app, else the usual install
+    /// locations, else whatever a login shell finds (a GUI app does not inherit the
+    /// Terminal's PATH). Internal: `ConnectModel` runs the same binary.
     static func resolveGredaBinary() -> String {
         if let env = ProcessInfo.processInfo.environment["GREDA_BIN"], !env.isEmpty { return env }
-        if FileManager.default.isExecutableFile(atPath: defaultBinaryPath) { return defaultBinaryPath }
+        let candidates: [String?] = [
+            Bundle.main.url(forAuxiliaryExecutable: "greda")?.path,
+            "/opt/homebrew/bin/greda",
+            "/usr/local/bin/greda",
+            NSHomeDirectory() + "/.cargo/bin/greda",
+        ]
+        if let found = candidates.compactMap({ $0 }).first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {
+            return found
+        }
         let which = Process()
         which.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        which.arguments = ["-l", "-c", "which greda"]
+        which.arguments = ["-l", "-c", "command -v greda"]
         let pipe = Pipe()
         which.standardOutput = pipe
         which.standardError = Pipe()
-        guard (try? which.run()) != nil else { return defaultBinaryPath }
-        which.waitUntilExit()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        if let out = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !out.isEmpty {
-            return out
+        if (try? which.run()) != nil {
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            which.waitUntilExit()
+            let out = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !out.isEmpty { return out }
         }
-        return defaultBinaryPath
+        // Nothing there: launching it fails with a message that names the path.
+        return "/usr/local/bin/greda"
     }
 
     // MARK: - Persistence (UserDefaults; bookmarks are the only durable state)
@@ -804,6 +815,11 @@ struct IndexedProject: Identifiable {
     /// Whether the last successful index ran `--resolve` (intelephense-backed
     /// LSP edges) rather than the default syntactic-only pass.
     var resolvedWithLsp: Bool = false
+
+    /// Where `greda index` puts the graph.
+    var dbPath: String {
+        repoURL.appendingPathComponent(".greda").appendingPathComponent("\(name).db").path
+    }
 }
 
 enum IndexJobState: Equatable {

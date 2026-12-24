@@ -54,6 +54,11 @@ fn export_then_import_round_trips_node_and_edge_counts() {
     let size = export(&store, &artefact_path, 3).unwrap();
     assert!(size > 0);
     assert!(artefact_path.exists());
+    let attributes = tmp.0.join(".greda/.gitattributes");
+    assert_eq!(
+        std::fs::read_to_string(&attributes).unwrap(),
+        "graph.db.zst binary merge=ours\n"
+    );
     // The exported copy has no lingering FTS/vec tables (build-plan S6: "index-
     // stripped").
     let raw = zstd::decode_all(std::fs::File::open(&artefact_path).unwrap()).unwrap();

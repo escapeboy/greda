@@ -14,15 +14,20 @@ pub mod community;
 pub mod embed;
 pub mod error;
 pub mod graph;
+pub mod iac;
 pub mod index;
 pub mod layout;
 pub mod model;
+pub mod otel;
 pub mod parse;
+pub mod pipeline;
 pub mod query;
+pub mod registry;
 pub mod routes;
 pub mod schema;
 pub mod search;
 pub mod trace;
+pub mod watch;
 // `semantics` (real-LSP resolution) lives in its own crate, `greda-semantics`,
 // so the referee crate (`greda-bench`) cannot depend on it — the system under
 // test may never produce its own ground truth (M0 integrity boundary, ADR-0004).

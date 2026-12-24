@@ -6,6 +6,7 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use greda_core::artefact;
 use greda_core::graph::Store;
+use greda_core::registry;
 use serde_json::json;
 
 /// Default artefact location for a project root.
@@ -18,21 +19,22 @@ pub fn export(repo: &str, project: Option<String>, out: Option<String>, level: i
     let root = PathBuf::from(repo)
         .canonicalize()
         .with_context(|| format!("resolve repo root {repo}"))?;
-    let name = project.unwrap_or_else(|| {
-        root.file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "project".to_string())
-    });
-    let db_path = root.join(".greda").join(format!("{name}.db"));
+    let name = project.unwrap_or_else(|| registry::default_name(&root));
+    let db_path = registry::checked_db_path(&root, &name)?;
     if !db_path.exists() {
         anyhow::bail!(
             "{} does not exist — run `greda index` first",
             db_path.display()
         );
     }
-    let out_path = out
-        .map(PathBuf::from)
-        .unwrap_or_else(|| artefact_path(&root));
+    let out_path = match out {
+        Some(out) => PathBuf::from(out),
+        None => {
+            let path = artefact_path(&root);
+            registry::refuse_symlink(&path)?;
+            path
+        }
+    };
 
     let store = Store::open(&db_path)?;
     let nodes = store.node_count()?;
@@ -71,21 +73,18 @@ pub fn import(repo: &str, project: Option<String>, artefact_arg: Option<String>)
     let root = PathBuf::from(repo)
         .canonicalize()
         .with_context(|| format!("resolve repo root {repo}"))?;
-    let name = project.unwrap_or_else(|| {
-        root.file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "project".to_string())
-    });
+    let name = project.unwrap_or_else(|| registry::default_name(&root));
     let in_path = artefact_arg
         .map(PathBuf::from)
         .unwrap_or_else(|| artefact_path(&root));
     if !in_path.exists() {
         anyhow::bail!("artefact not found: {}", in_path.display());
     }
-    let db_path = root.join(".greda").join(format!("{name}.db"));
+    let db_path = registry::checked_db_path(&root, &name)?;
 
     let t = Instant::now();
     let store = artefact::import(&in_path, &db_path)?;
+    crate::index_cmd::register(&root, &name, &db_path);
     let wall_ms = t.elapsed().as_millis() as u64;
     let nodes = store.node_count()?;
     let edges = store.edge_count()?;

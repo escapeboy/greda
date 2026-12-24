@@ -32,7 +32,6 @@ struct GredaApp: App {
 
         let repo = ProcessInfo.processInfo.environment["GREDA_REPO"]
             .map { URL(fileURLWithPath: $0) }
-            ?? URL(fileURLWithPath: "/Users/katsarov/htdocs/greda")
         _client = StateObject(wrappedValue: AdminClient(repoRoot: repo))
     }
 
@@ -191,7 +190,7 @@ struct ContentView: View {
             .help("Automatically resolve a symbol's types the first time you open it — the graph sharpens as you explore. Turn off for instant (syntactic-only) navigation.")
         }
         ToolbarItem(placement: .primaryAction) {
-            StatusPill(client.subgraph == nil ? "Connecting…" : "Connected",
+            StatusPill(client.subgraph != nil ? "Connected" : client.isLoading ? "Loading…" : "No project",
                        tone: client.subgraph == nil ? .warning : .success)
         }
         ToolbarItem(placement: .primaryAction) {
@@ -232,7 +231,9 @@ struct ContentView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if mode == .overview {
+        if client.subgraph == nil && client.moduleGraph == nil && !client.isLoading {
+            emptyView
+        } else if mode == .overview {
             OverviewView(
                 graph: client.moduleGraph ?? ModuleGraph(modules: [], edges: [], overflow: 0, communities: nil, community_count: nil, indexed_at: nil),
                 onOpenModule: { entry in openInCallChain(entry) },
@@ -268,6 +269,28 @@ struct ContentView: View {
         } else {
             loadingView
         }
+    }
+
+    /// First launch, or no tracked project has a graph.
+    private var emptyView: some View {
+        VStack(spacing: Spacing.md) {
+            Image(systemName: "point.3.connected.trianglepath.dotted")
+                .font(.system(size: 40)).foregroundStyle(ThemeColor.textSecondary)
+            Text("Add a repository to see its call graph")
+                .font(Typography.callout).foregroundStyle(ThemeColor.textPrimary)
+            Button("Choose repository…") { client.chooseAndIndexNewProject() }
+                .buttonStyle(.borderedProminent)
+            if case .running(let detail)? = client.indexedProjects.last?.jobState {
+                ProgressView(detail).controlSize(.small)
+            } else if case .failed(let why)? = client.indexedProjects.last?.jobState {
+                Text(why).font(Typography.callout).foregroundStyle(ThemeColor.textSecondary)
+                    .multilineTextAlignment(.center).frame(maxWidth: 480)
+            } else if !client.status.isEmpty {
+                Text(client.status).font(Typography.callout).foregroundStyle(ThemeColor.textSecondary)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(ThemeColor.background)
     }
 
     private var loadingView: some View {

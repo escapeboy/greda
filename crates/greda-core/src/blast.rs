@@ -20,6 +20,7 @@ use serde::Serialize;
 use crate::error::{Error, Result};
 use crate::graph::Store;
 use crate::index;
+use crate::model::Provenance;
 
 /// One changed symbol's blast radius.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -48,9 +49,42 @@ pub struct BlastRadius {
 /// Compute `blast_radius` for the working-tree diff of the git repo at `root`,
 /// against the project graph in `store`.
 pub fn compute(root: &Path, store: &mut Store) -> Result<BlastRadius> {
-    let repo = gix::open(root).map_err(|e| Error::Git(e.to_string()))?;
+    compute_since(root, store, None, Provenance::Heuristic)
+}
 
-    let changed_files = changed_tracked_files(&repo)?;
+/// [`compute`] against any git revision (`None` = `HEAD`), counting only edges at
+/// `floor` or better.
+pub fn compute_since(
+    root: &Path,
+    store: &mut Store,
+    since: Option<&str>,
+    floor: Provenance,
+) -> Result<BlastRadius> {
+    let git = |e: &dyn std::fmt::Display| Error::Git(e.to_string());
+    let repo = gix::open(root).map_err(|e| git(&e))?;
+
+    let mut changed_files = changed_tracked_files(&repo)?;
+    let base = match since {
+        None => repo.head_tree().ok(),
+        Some(rev) => {
+            let base = repo
+                .rev_parse_single(rev)
+                .map_err(|e| git(&e))?
+                .object()
+                .map_err(|e| git(&e))?
+                .peel_to_tree()
+                .map_err(|e| git(&e))?;
+            let head = repo.head_tree().map_err(|e| git(&e))?;
+            let committed = repo
+                .diff_tree_to_tree(Some(&base), Some(&head), None)
+                .map_err(|e| git(&e))?;
+            changed_files.extend(committed.iter().map(|c| c.location().to_string()));
+            changed_files.sort();
+            changed_files.dedup();
+            Some(base)
+        }
+    };
+    changed_files.retain(|f| index::is_indexed_path(f));
 
     let mut changed_ranges: Vec<(String, u32, u32)> = Vec::new();
     for file in &changed_files {
@@ -58,7 +92,7 @@ pub fn compute(root: &Path, store: &mut Store) -> Result<BlastRadius> {
         // ranges to symbols, so `start_line`/`end_line` match the diff's
         // "after" side (this is also exactly the S6 incremental reparse path).
         index::reindex_file(root, file, store)?;
-        for (lo, hi) in changed_line_ranges(root, &repo, file)? {
+        for (lo, hi) in changed_line_ranges(root, base.as_ref(), file)? {
             changed_ranges.push((file.clone(), lo, hi));
         }
     }
@@ -76,8 +110,11 @@ pub fn compute(root: &Path, store: &mut Store) -> Result<BlastRadius> {
         // actually keyed today. This can over-count if two classes share a
         // method name — an honest limitation of the current tier, not hidden.
         let local = local_name(&qname);
-        let inbound_calls = count_distinct_inbound(store.conn(), local, "CALLS")?;
-        let mut covering_tests = distinct_inbound(store.conn(), local, "TESTS")?;
+        // Resolved (`facade` / `lsp`) edges carry the full qname instead, so both
+        // spellings count.
+        let inbound_calls = inbound(store.conn(), &qname, local, "CALLS", floor)?.len() as u64;
+        let mut covering_tests =
+            inbound(store.conn(), &qname, local, "TESTS", Provenance::Heuristic)?;
         covering_tests.sort();
         changed_symbols.push(SymbolImpact {
             qname,
@@ -123,16 +160,18 @@ fn changed_tracked_files(repo: &gix::Repository) -> Result<Vec<String>> {
 }
 
 /// The changed (1-indexed, inclusive) line ranges in `rel_file`'s CURRENT
-/// (working-tree) content, relative to its `HEAD` blob. A pure-removal hunk
+/// (working-tree) content, relative to its blob in the `base` tree. A pure-removal hunk
 /// (nothing left in the current file) is skipped — there is no "after" home to
 /// attribute it to; the surrounding symbol's other hunks (if any) still count.
 fn changed_line_ranges(
     root: &Path,
-    repo: &gix::Repository,
+    base: Option<&gix::Tree<'_>>,
     rel_file: &str,
 ) -> Result<Vec<(u32, u32)>> {
-    let after = std::fs::read_to_string(root.join(rel_file)).unwrap_or_default();
-    let before = head_blob_text(repo, rel_file)?.unwrap_or_default();
+    let after = crate::registry::file_in_repo(root, rel_file)
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .unwrap_or_default();
+    let before = blob_text(base, rel_file)?.unwrap_or_default();
 
     let input = gix::diff::blob::InternedInput::new(before.as_str(), after.as_str());
     let diff = gix::diff::blob::Diff::compute(gix::diff::blob::Algorithm::Histogram, &input);
@@ -144,10 +183,10 @@ fn changed_line_ranges(
         .collect())
 }
 
-/// `rel_file`'s content at `HEAD`, or `None` if it doesn't exist there yet (a
-/// new/untracked file) or `HEAD` is unborn.
-fn head_blob_text(repo: &gix::Repository, rel_file: &str) -> Result<Option<String>> {
-    let Ok(tree) = repo.head_tree() else {
+/// `rel_file`'s content in `base`, or `None` if it doesn't exist there (a new
+/// file) or there is no base tree (`HEAD` is unborn).
+fn blob_text(base: Option<&gix::Tree<'_>>, rel_file: &str) -> Result<Option<String>> {
+    let Some(tree) = base else {
         return Ok(None);
     };
     let Some(entry) = tree
@@ -202,29 +241,36 @@ fn local_name(qname: &str) -> &str {
         .unwrap_or(qname)
 }
 
-/// Count of distinct callers reaching `qname` via an inbound edge of `edge_type`.
-fn count_distinct_inbound(conn: &Connection, qname: &str, edge_type: &str) -> Result<u64> {
-    Ok(conn.query_row(
-        "SELECT COUNT(DISTINCT e.src) FROM edges e
-         JOIN nodes dst ON dst.id = e.dst
-         WHERE dst.qname = ?1 AND e.edge_type = ?2",
-        rusqlite::params![qname, edge_type],
-        |r| r.get(0),
-    )?)
-}
-
-/// Qualified names of distinct callers reaching `qname` via an inbound edge of
-/// `edge_type`.
-fn distinct_inbound(conn: &Connection, qname: &str, edge_type: &str) -> Result<Vec<String>> {
-    let mut stmt = conn.prepare(
-        "SELECT DISTINCT src.qname FROM edges e
+/// Qualified names of the distinct symbols reaching `qname` (or its bare `local`
+/// name) via an inbound edge of `edge_type` at `floor` or better.
+fn inbound(
+    conn: &Connection,
+    qname: &str,
+    local: &str,
+    edge_type: &str,
+    floor: Provenance,
+) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT DISTINCT e.src, src.qname, e.provenance FROM edges e
          JOIN nodes dst ON dst.id = e.dst
          JOIN nodes src ON src.id = e.src
-         WHERE dst.qname = ?1 AND e.edge_type = ?2",
+         WHERE dst.qname IN (?1, ?2) AND e.edge_type = ?3",
     )?;
-    let rows = stmt.query_map(rusqlite::params![qname, edge_type], |r| r.get(0))?;
-    rows.collect::<std::result::Result<_, _>>()
-        .map_err(Error::from)
+    let rows = stmt.query_map(rusqlite::params![qname, local, edge_type], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut seen = std::collections::BTreeMap::new();
+    for row in rows {
+        let (id, name, provenance) = row?;
+        if floor.admits(&provenance) {
+            seen.insert(id, name);
+        }
+    }
+    Ok(seen.into_values().collect())
 }
 
 /// Build the FleetQ approval-gate sentence (build-plan S6, exact shape):

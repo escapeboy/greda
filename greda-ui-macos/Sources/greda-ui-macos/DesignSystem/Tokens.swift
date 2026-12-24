@@ -4,7 +4,7 @@ import AppKit
 // MARK: - Greda design tokens
 //
 // Greda shares the fleet visual language with svod-ui-macos (see
-// /Users/katsarov/htdocs/svod-ui-macos): calm, archival-yet-modern, content-first,
+// the svod-ui-macos repository): calm, archival-yet-modern, content-first,
 // dark-first, one accent, an 8pt spatial grid, SF Pro for UI and SF Mono for code.
 // The shared surface/text/accent tokens are byte-for-byte the fleet values so the
 // two apps read as one family; Greda adds its own domain semantics — edge

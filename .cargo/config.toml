@@ -1,0 +1,5 @@
+# sqlite-vec uses the BSD integer names, which musl declares only in
+# <sys/types.h>, a header it does not include.
+[env]
+CFLAGS_x86_64_unknown_linux_musl = "-Du_int8_t=uint8_t -Du_int16_t=uint16_t -Du_int64_t=uint64_t"
+CFLAGS_aarch64_unknown_linux_musl = "-Du_int8_t=uint8_t -Du_int16_t=uint16_t -Du_int64_t=uint64_t"

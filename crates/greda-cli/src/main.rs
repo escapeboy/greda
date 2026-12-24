@@ -8,7 +8,6 @@ mod artefact_cmd;
 mod blast_cmd;
 mod connect;
 mod emit_s4;
-mod framework_cmd;
 mod index_cmd;
 mod resolve_cmd;
 mod retrieval;
@@ -16,6 +15,8 @@ mod routes_cmd;
 mod service_cmd;
 mod symbol_info_cmd;
 mod ui_export;
+
+use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
@@ -60,6 +61,11 @@ enum Cmd {
         /// `Provenance::Facade` (ADR-0009).
         #[arg(long)]
         framework: bool,
+        /// Add the calls from a SCIP index of this repository (`scip-php`,
+        /// `scip-typescript`, …) as `lsp` edges. They are trusted as type-exact, so
+        /// use an index you generated, not one that came with the repository.
+        #[arg(long, value_name = "INDEX.SCIP")]
+        scip: Option<PathBuf>,
     },
     /// Export the project graph to a zstd-compressed team artefact
     /// (`.greda/graph.db.zst` by default) — index-stripped, `VACUUM INTO`.
@@ -323,20 +329,24 @@ fn main() -> anyhow::Result<()> {
             incremental,
             resolve,
             framework,
+            scip,
         } => {
             let mode = index_cmd::Mode::parse(&mode)?;
-            index_cmd::run(&path, mode, project.clone(), emit, embed, incremental)?;
-            if resolve {
-                let db = retrieval::db_path(None, project.clone(), Some(path.clone()))?;
-                resolve_cmd::run(std::path::Path::new(&path), &db)?;
+            if (framework || scip.is_some()) && incremental.is_some() {
+                anyhow::bail!("--framework and --scip need a full index, not --incremental");
             }
-            if framework {
-                let db = retrieval::db_path(None, project, Some(path.clone()))?;
-                let result = framework_cmd::resolve_framework(std::path::Path::new(&path), &db)?;
-                println!(
-                    "greda index --framework: {} facade/eloquent CALLS edge(s) over {} file(s)",
-                    result.facade_edges, result.files
-                );
+            let db = index_cmd::run(
+                &path,
+                mode,
+                project,
+                emit,
+                embed,
+                incremental,
+                framework,
+                scip,
+            )?;
+            if resolve {
+                resolve_cmd::run(std::path::Path::new(&path), &db)?;
             }
             Ok(())
         }

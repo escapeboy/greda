@@ -8,11 +8,13 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
+use axum::Json;
 use axum::body::Body;
-use axum::extract::{Request, State};
+use axum::extract::{DefaultBodyLimit, Query, Request, State};
 use axum::http::{Method, StatusCode, header::AUTHORIZATION};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
+use axum::routing::post;
 use rmcp::ServiceExt;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
@@ -29,6 +31,9 @@ pub const HTTP_ADDR: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST
 
 /// The MCP endpoint path on the daemon.
 pub const HTTP_PATH: &str = "/mcp";
+
+/// The trace ingestion path on the daemon.
+pub const TRACES_PATH: &str = "/traces";
 
 /// Errors from starting a transport.
 #[derive(Debug, thiserror::Error)]
@@ -148,13 +153,41 @@ pub fn http_router(token: Arc<String>) -> axum::Router {
     //
     // Layer order is outermost-last, so an unauthenticated request is refused
     // before the dual-format dispatcher ever parses its body.
+    let server = Arc::new(GredaServer::default());
     axum::Router::new()
         .route_service(HTTP_PATH, service)
-        .layer(from_fn_with_state(
-            Arc::new(GredaServer::default()),
-            dual_format,
-        ))
+        .layer(from_fn_with_state(server.clone(), dual_format))
+        .route(
+            TRACES_PATH,
+            post(traces)
+                .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+                .with_state(server),
+        )
         .layer(from_fn_with_state(token, bearer_auth))
+}
+
+#[derive(serde::Deserialize)]
+struct TracesQuery {
+    project: String,
+}
+
+/// `POST /traces?project=<name>`: OTLP/JSON from a collector's `otlphttp`
+/// exporter (`encoding: json`). Not a tool, because agents never call it.
+async fn traces(
+    State(server): State<Arc<GredaServer>>,
+    Query(query): Query<TracesQuery>,
+    Json(body): Json<Value>,
+) -> Response {
+    let done = tokio::task::spawn_blocking(move || server.ingest_traces(&query.project, &body));
+    match done.await {
+        Ok(Ok(v)) if v["status"] == "not_indexed" => json_response(StatusCode::NOT_FOUND, v),
+        Ok(Ok(v)) => json_response(StatusCode::OK, v),
+        Ok(Err(e)) => json_response(
+            StatusCode::BAD_REQUEST,
+            serde_json::json!({ "error": e.message }),
+        ),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
 /// The largest request body the dispatcher will buffer. A `greda_query` pattern
@@ -178,11 +211,7 @@ fn json_response(status: StatusCode, body: Value) -> Response {
 /// read or issued (SEP-2567). Anything else (a legacy `initialize` handshake,
 /// an SSE `GET`, a session `DELETE`) falls through to `rmcp` untouched, which is
 /// what keeps 2025-11-25 clients working.
-async fn dual_format(
-    State(server): State<Arc<GredaServer>>,
-    req: Request,
-    next: Next,
-) -> Response {
+async fn dual_format(State(server): State<Arc<GredaServer>>, req: Request, next: Next) -> Response {
     if req.method() != Method::POST {
         return next.run(req).await;
     }
@@ -205,10 +234,14 @@ async fn dual_format(
     // Anything we cannot read as a stateless request is rmcp's to answer,
     // including malformed JSON — it already emits the right JSON-RPC error.
     let Ok(msg) = serde_json::from_slice::<Value>(&bytes) else {
-        return next.run(Request::from_parts(parts, Body::from(bytes))).await;
+        return next
+            .run(Request::from_parts(parts, Body::from(bytes)))
+            .await;
     };
     if !protocol::is_stateless_request(&msg) {
-        return next.run(Request::from_parts(parts, Body::from(bytes))).await;
+        return next
+            .run(Request::from_parts(parts, Body::from(bytes)))
+            .await;
     }
 
     let id = msg.get("id").cloned().unwrap_or(Value::Null);

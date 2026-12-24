@@ -1,0 +1,16 @@
+# .deb and .rpm of the static Linux binary. Run by packaging/linux-packages.sh.
+name: greda
+arch: ${ARCH}
+version: ${VERSION}
+maintainer: Greda contributors <noreply@github.com>
+description: Local code intelligence engine and MCP server for AI coding agents.
+homepage: https://github.com/escapeboy/greda
+license: MIT
+contents:
+  - src: ${BINARY}
+    expand: true
+    dst: /usr/bin/greda
+    file_info:
+      mode: 0755
+  - src: LICENSE
+    dst: /usr/share/doc/greda/copyright

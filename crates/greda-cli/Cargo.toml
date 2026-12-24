@@ -1,6 +1,6 @@
 [package]
 name = "greda-cli"
-version = "0.0.0"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -21,7 +21,7 @@ anyhow.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 clap.workspace = true
-greda-mcp = { version = "0.0.0", path = "../greda-mcp" }
+greda-mcp = { path = "../greda-mcp" }
 tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "signal"] }
 
 [dev-dependencies]
@@ -32,9 +32,9 @@ tempfile = "3.27.0"
 # and `greda search --mode vector|rrf` can produce/query embeddings. Off by default
 # (keeps the default build free of the ONNX Runtime link); the S5 harness builds
 # `--features ort`.
-ort = ["greda-core/ort"]
+ort = ["greda-core/ort", "greda-mcp/ort"]
 # Remote encoder over an OpenAI-compatible endpoint (ADR-0010): GREDA_EMBED_ENDPOINT.
-remote-encoder = ["greda-core/remote-encoder"]
+remote-encoder = ["greda-core/remote-encoder", "greda-mcp/remote-encoder"]
 
 [lints]
 workspace = true

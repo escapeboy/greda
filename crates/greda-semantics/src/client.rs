@@ -187,7 +187,7 @@ impl LspClient {
 
     /// Block until the workspace index is ready or `timeout` elapses. Returns
     /// immediately once indexed (or once already-timed-out on a prior call).
-    fn wait_indexed(&self, timeout: Duration) {
+    pub(crate) fn wait_indexed(&self, timeout: Duration) {
         if self.indexed.load(Ordering::Relaxed) {
             return;
         }

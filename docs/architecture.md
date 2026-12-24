@@ -67,10 +67,10 @@ Node labels and edge types are adopted almost verbatim from upstream (their sche
 | `symbol_vec` — sqlite-vec, **statically linked** | Vectors live in the same file. No Qdrant, no pgvector, no second daemon, no `disable-library-validation` entitlement. |
 
 - WAL, `synchronous=NORMAL`, `mmap_size=2GB`, `ANALYZE` after index.
-- **One DB file per project** + a small `registry.db`; cross-repo `CROSS_*` edges in a separate `fleet.db` keyed by `(project_id, node_id)`. Upstream puts everything in one store, which is why their cross-repo has no isolation or ACL. Per-file: delete is `unlink`, share is `cp`, isolation is the filesystem.
-- Location: platform config dir (`~/Library/Application Support/Greda/`, `$XDG_DATA_HOME/greda/`, `%LOCALAPPDATA%\Greda\`) — **not** a cache dir. Upstream uses `~/.cache/`, telling the OS it may delete minutes of CPU at will.
+- **One DB file per project**, in the repository's `.greda/`, + a small record per project under `$GREDA_DATA_DIR` or `~/.local/share/greda`; cross-repo `CROSS_*` edges in a separate `fleet.db` keyed by `(project_id, node_id)`. Upstream puts everything in one store, which is why their cross-repo has no isolation or ACL. Per-file: delete is `unlink`, share is `cp`, isolation is the filesystem.
+- Not in a cache dir. Upstream uses `~/.cache/`, telling the OS it may delete minutes of CPU at will.
 
-**Team-shared artefact:** adopt upstream's design wholesale. `.greda/graph.db.zst` — index-stripped, `VACUUM INTO`-compacted, zstd. Two tiers: `-9` on explicit index, `-3` from the watcher. `.gitattributes merge=ours` auto-written on first export. Bootstrap-on-clone: import artefact → incremental diff. 8–13:1 typical ratio.
+**Team-shared artefact:** adopt upstream's design wholesale. `.greda/graph.db.zst` — index-stripped, `VACUUM INTO`-compacted, zstd. Two tiers: `-9` on explicit index, `-3` from the watcher. `.greda/.gitattributes` (`merge=ours`) is written on first export; git also needs `git config merge.ours.driver true` in each clone. Bootstrap-on-clone: `greda import`. 8–13:1 typical ratio.
 
 ## `query` — the surface
 
@@ -106,7 +106,7 @@ See [[projects/greda/docs/adr/0004-real-lsp-not-hybrid-lsp|ADR-0004]]. Every edg
 | `runtime` | OTel trace ingestion | Optional, highest confidence. Promotes `HTTP_CALLS`. |
 
 LSP priority: **intelephense (PHP)** → tsserver → gopls → pyright → sourcekit-lsp → clangd → rust-analyzer → jdtls.
-Also: **SCIP import.** If a repo ships `index.scip`, ingest directly at `provenance: lsp`. Free precision, zero cost.
+Also: **SCIP import.** `greda index --scip <file>` ingests an index at `provenance: lsp`. The file is never picked up by itself: a cloned repository could forge the edges.
 
 ## `embed` — semantic search
 

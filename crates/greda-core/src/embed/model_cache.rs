@@ -74,6 +74,17 @@ pub fn resolve_jina() -> Result<(PathBuf, PathBuf)> {
     Ok((model, tok))
 }
 
+/// The cached model + tokenizer, verified, or `None` if either is missing or
+/// corrupt. Never touches the network.
+pub fn cached_jina() -> Option<(PathBuf, PathBuf)> {
+    let dir = model_dir().ok()?;
+    let verified = |asset: &Asset| {
+        let path = dir.join(asset.filename);
+        (sha256_file(&path).ok()? == asset.sha256).then_some(path)
+    };
+    Some((verified(&MODEL)?, verified(&TOKENIZER)?))
+}
+
 /// Ensure one asset is present and SHA-256-correct under `dir`, downloading it if
 /// missing or corrupt. Downloads to a temp path, verifies, then atomically renames
 /// — an interrupted download never leaves a half-file at the real path.

@@ -116,7 +116,8 @@ pub fn pattern_schema() -> JsonObject {
                 "items": { "type": "string" },
                 "description": "Columns to project (e.g. `qname`, `file`, `line`)."
             },
-            "limit": { "type": "integer", "minimum": 0 }
+            "limit": { "type": "integer", "minimum": 0 },
+            "project": { "type": "string", "description": "Project name. Optional when only one is indexed. Not part of the pattern." }
         }
     });
     match schema {

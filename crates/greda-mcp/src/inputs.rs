@@ -17,10 +17,12 @@ pub struct ProjectsArgs {
     /// Absolute path to the repository root. Required for `index`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
-    /// Project name. Required for `status` / `delete` / `forget`.
+    /// Project name. Required for `status` / `delete` / `forget`; for `index`,
+    /// defaults to the directory name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
-    /// Index depth: `fast` = T0 graph only; `full` = T0 + LSP + embeddings.
+    /// `fast` (default) = structural graph; `full` = also resolve Laravel facades,
+    /// container bindings and Eloquent calls from source.
     #[serde(default)]
     pub mode: Option<ProjectsMode>,
 }
@@ -29,15 +31,16 @@ pub struct ProjectsArgs {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ProjectsAction {
-    /// Index a repository (streams `notifications/progress`; returns a job id).
+    /// Index a repository in the background. Streams `notifications/progress`;
+    /// a large repository answers `indexing`, and `status` follows it.
     Index,
     /// List known projects.
     List,
     /// Report index freshness and node/edge counts for one project.
     Status,
-    /// Delete a project's graph entirely. **Destructive.**
+    /// Delete a project's graph. **Destructive.** The repository is not touched.
     Delete,
-    /// Drop LSP/heuristic resolutions + embeddings, keep the T0 graph.
+    /// Drop resolved edges and embeddings: rebuild the plain structural graph.
     Forget,
 }
 
@@ -45,9 +48,9 @@ pub enum ProjectsAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ProjectsMode {
-    /// T0 structural graph only — queryable in seconds.
+    /// Structural graph only — queryable in seconds.
     Fast,
-    /// T0 + LSP resolution + embeddings.
+    /// Structural graph + framework resolution (no language server needed).
     Full,
 }
 
@@ -59,22 +62,24 @@ pub struct SearchArgs {
     /// The query. Natural language for `auto`/`semantic`; identifiers for
     /// `structural`/`lexical`/`code`.
     pub q: String,
-    /// Retrieval strategy. Default `auto` = RRF fusion over all signals.
+    /// Retrieval strategy. Default `auto` = rank fusion over vectors, BM25 and the
+    /// graph when the project has embeddings, BM25 otherwise.
     #[serde(default)]
     pub mode: Option<SearchMode>,
     /// Restrict to these node labels (e.g. `["Function","Method"]`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub label: Vec<String>,
-    /// File-path constraint. A `~` prefix denotes a regex.
+    /// A file or directory path. A `~` prefix denotes a regex.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
     /// Minimum graph degree a result node must have.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_degree: Option<u32>,
-    /// Minimum provenance tier for edges considered in ranking.
+    /// Minimum provenance tier (heuristic | syntactic | facade | lsp | runtime)
+    /// for the edges counted in `degree` and `min_degree`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_provenance: Option<String>,
-    /// Maximum results to return.
+    /// Maximum results to return (default 10, at most 100).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
 }
@@ -83,15 +88,15 @@ pub struct SearchArgs {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum SearchMode {
-    /// RRF fusion over vector + BM25 + structural (the default).
+    /// Fusion over vector + BM25 + graph if there are embeddings, else BM25.
     Auto,
-    /// Graph-structural retrieval only.
+    /// Symbols whose name contains the query.
     Structural,
     /// BM25 / FTS5 lexical retrieval only.
     Lexical,
     /// Vector (embedding) retrieval only.
     Semantic,
-    /// Literal code substring / regex.
+    /// Source lines containing the query; a `~` prefix denotes a regex.
     Code,
 }
 
@@ -111,7 +116,7 @@ pub struct TraceArgs {
     /// Git ref (`HEAD~1`) or `working` for `blast_radius`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<String>,
-    /// Maximum traversal depth.
+    /// Maximum traversal depth. Default 1, or 6 for `paths_between`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub depth: Option<u32>,
     /// Minimum provenance tier an edge must carry to be traversed — the
@@ -145,7 +150,7 @@ pub enum TraceMode {
     /// A symbol's full neighbourhood (callers + callees + degree) with the
     /// provenance tag on every edge — the `explain` primitive.
     Explain,
-    /// All paths from `symbol` to `to`.
+    /// The shortest path from `symbol` to `to`.
     PathsBetween,
     /// Changed symbols since `since`, intersected with `TESTS` coverage.
     BlastRadius,
@@ -163,7 +168,7 @@ pub struct ReadArgs {
     /// Lines of surrounding context to include around the body.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<u32>,
-    /// Which sections to include.
+    /// Which sections to include. Default: signature, docblock, body.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub include: Vec<ReadSection>,
 }
@@ -182,7 +187,7 @@ pub enum ReadSection {
     Callers,
     /// Outbound calls.
     Callees,
-    /// LSP-resolved parameter/return types.
+    /// LSP-resolved parameter/return types (PHP; starts a language server).
     Types,
 }
 
@@ -191,8 +196,4 @@ pub enum ReadSection {
 pub struct ArchitectureArgs {
     /// Project name.
     pub project: String,
-    /// If true, ask the client's own model to name Louvain clusters via
-    /// `sampling/createMessage`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name_clusters: Option<bool>,
 }

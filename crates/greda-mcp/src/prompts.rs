@@ -77,26 +77,32 @@ pub fn render(name: &str, project: Option<&str>, extra: Option<&str>) -> Option<
             let since = extra.unwrap_or("working");
             format!(
                 "Review the working diff of `{project}` before merge:\n\
-                 1. `greda_trace(project: \"{project}\", mode: \"blast_radius\", since: \"{since}\", min_provenance: \"lsp\")`.\n\
+                 1. `greda_trace(project: \"{project}\", mode: \"blast_radius\", since: \"{since}\")`.\n\
                  2. Report, per changed symbol: inbound call sites and whether a `TESTS` edge covers it.\n\
                  3. Flag any changed symbol with NO test coverage — that is the reviewer's sentence.\n\
-                 Use `min_provenance: \"lsp\"` so guessed edges do not inflate the blast radius."
+                 Calls matched by name alone can inflate the list. If `greda_projects` `status` \
+                 shows `lsp` edges in `provenance_histogram`, repeat step 1 with \
+                 `min_provenance: \"lsp\"`; otherwise check a surprising caller with \
+                 `greda_trace(symbol: …, resolve: true)`."
             )
         }
         names::FIND_DEAD_CODE => format!(
             "Find deletable code in `{project}`:\n\
              1. `greda_trace(project: \"{project}\", mode: \"orphans\")`.\n\
-             2. Exclude legitimate entry points (routes, CLI mains, framework hooks, tests).\n\
+             2. Route handlers, mains and tests are already excluded. Exclude what the framework \
+             calls by convention or reflection, and what templates use.\n\
              3. Group the remainder into a deletion PR plan, safest-first."
         ),
         names::TRACE_REQUEST => {
             let route = extra.unwrap_or("<method> <path>");
             format!(
                 "Trace `{route}` through `{project}` end to end:\n\
-                 1. Resolve the route handler (the `greda://project/{project}/route/...` resource).\n\
+                 1. `greda_architecture(project: \"{project}\")` lists the routes; read the \
+                 `resource_uri` of this one for its handler and call chain.\n\
                  2. `greda_trace(project: \"{project}\", mode: \"callees\", symbol: \"<handler qname>\", depth: 8)`.\n\
-                 3. Follow to the first `WRITES` edge — the DB mutation the request performs.\n\
-                 4. Note any `HTTP_CALLS` hop where the flow crosses a service boundary."
+                 3. `greda_read` the callees that look like persistence, and name the DB write the \
+                 request performs.\n\
+                 4. Note any HTTP client call where the flow crosses a service boundary."
             )
         }
         _ => return None,

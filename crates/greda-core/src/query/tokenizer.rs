@@ -207,6 +207,9 @@ pub fn register_tokenizer(conn: &Connection) -> Result<()> {
 }
 
 unsafe fn register_on_db(db: *mut ffi::sqlite3) -> c_int {
+    // Preparing the statement reads the schema, which another connection may have
+    // locked. This runs inside `sqlite3_open`, before the caller can set a timeout.
+    unsafe { ffi::sqlite3_busy_timeout(db, 5000) };
     let sql = c"SELECT fts5(?1)";
     let mut stmt: *mut ffi::sqlite3_stmt = std::ptr::null_mut();
     let rc =

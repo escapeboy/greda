@@ -1,6 +1,6 @@
 [package]
 name = "greda-semantics"
-version = "0.0.0"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -10,6 +10,8 @@ description = "Greda real-LSP semantic resolution (lane D). Isolated from the re
 [dependencies]
 greda-core.workspace = true
 lsp-types = "0.97"
+protobuf = "3"
+scip = "0.10"
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -17,3 +19,6 @@ tracing.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"

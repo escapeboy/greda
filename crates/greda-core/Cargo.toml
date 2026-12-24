@@ -1,6 +1,6 @@
 [package]
 name = "greda-core"
-version = "0.0.0"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -27,12 +27,15 @@ regex = "1"
 ctor = "0.2"
 sqlite-vec = "0.1.9"
 schemars = { version = "1.2.1", optional = true }
-ort = { version = "2.0.0-rc.12", features = ["coreml"], optional = true }
+# Defaults minus `tls-native`: that one links the system OpenSSL into the build
+# script on Linux. rustls keeps the build free of `pkg-config` + `libssl-dev`.
+ort = { version = "2.0.0-rc.12", default-features = false, features = ["std", "ndarray", "tracing", "download-binaries", "copy-dylibs", "api-24", "tls-rustls", "coreml"], optional = true }
 tokenizers = { version = "0.23.1", default-features = false, features = ["onig"], optional = true }
 ureq = { version = "2.12.1", features = ["json"], optional = true }
 sha2 = { version = "0.10.9", optional = true }
 dirs = { version = "6.0.0", optional = true }
 zstd = "0.13.3"
+notify = "8"
 gix = { version = "0.85.0", features = ["blob-diff"] }
 
 [lints]
@@ -54,3 +57,6 @@ compute-coreml = []
 # `greda_query` MCP tool schema has ONE source of truth (lane C verifies its
 # inline hand-authored schema against the derive rather than drifting).
 schemars = ["dep:schemars"]
+
+[dev-dependencies]
+tempfile = "3.27.0"

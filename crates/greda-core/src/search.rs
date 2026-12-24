@@ -61,6 +61,20 @@ pub fn populate_fts(conn: &Connection) -> Result<usize> {
     Ok(n)
 }
 
+/// Refresh the BM25 rows of one file after an incremental reindex.
+pub fn refresh_fts(conn: &Connection, file: &str) -> Result<()> {
+    conn.execute(
+        "DELETE FROM symbols_fts WHERE rowid IN (SELECT id FROM nodes WHERE file = ?1)",
+        [file],
+    )?;
+    conn.execute(
+        "INSERT INTO symbols_fts(rowid, qname, file)
+         SELECT id, qname, file FROM nodes WHERE file = ?1 AND qname NOT LIKE '%/%'",
+        [file],
+    )?;
+    Ok(())
+}
+
 /// Embed every located symbol's SOURCE SUMMARY (its definition span read from the
 /// checkout — signature + head of the body, not just the name) and store the vector.
 /// Feeding real code, not qnames, is what makes the vector signal semantic rather
@@ -114,8 +128,10 @@ pub fn embed_symbols(
 fn summary_of(repo_root: &Path, file: &str, start: u32, end: u32) -> String {
     const MAX_LINES: usize = 24;
     const MAX_BYTES: usize = 2048;
-    let path = repo_root.join(file);
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    let Some(text) = crate::registry::file_in_repo(repo_root, file)
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .filter(|text| !crate::iac::is_withheld(text, file))
+    else {
         return String::new();
     };
     let s = start.saturating_sub(1) as usize;
