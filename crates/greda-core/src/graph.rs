@@ -366,6 +366,32 @@ pub fn names_are_per_file(file: &str) -> bool {
     !file.ends_with(".php")
 }
 
+/// Point every call of a name that several files define at the same one of them, unless
+/// the caller's own file is one: which came first depends on the order of the writes.
+pub fn settle_shared_names(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TEMP TABLE shared_names AS
+           SELECT qname, min(file) AS file FROM nodes
+            WHERE file != '' AND file NOT LIKE '%.php'
+            GROUP BY qname HAVING count(DISTINCT file) > 1;
+         CREATE TEMP TABLE moved_edges AS
+           SELECT e.rowid AS edge,
+                  (SELECT t.id FROM nodes t WHERE t.qname = s.qname AND t.file = s.file
+                    ORDER BY t.start_line LIMIT 1) AS dst
+             FROM shared_names s
+             JOIN nodes d ON d.qname = s.qname AND d.file != '' AND d.file NOT LIKE '%.php'
+             JOIN edges e ON e.dst = d.id
+             JOIN nodes c ON c.id = e.src
+            WHERE c.file != d.file AND d.file != s.file;
+         UPDATE OR REPLACE edges
+            SET dst = (SELECT m.dst FROM moved_edges m WHERE m.edge = edges.rowid)
+          WHERE rowid IN (SELECT edge FROM moved_edges);
+         DROP TABLE moved_edges;
+         DROP TABLE shared_names;",
+    )?;
+    Ok(())
+}
+
 /// Derive `TESTS` edges from already-written `CALLS` edges (build-plan S6 —
 /// `blast_radius` intersects inbound `CALLS` with `TESTS`).
 ///

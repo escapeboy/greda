@@ -236,8 +236,9 @@ pub(crate) fn hop(
     direction: Direction,
     resolved: bool,
 ) -> Result<Vec<TraceHit>> {
+    // `file::name` is followed whole: a call says no more than the bare name there.
     let scoped = in_file(conn, qname)?.is_some();
-    if !scoped && !(resolved && (qname.contains("::") || qname.starts_with('\\'))) {
+    if scoped || !(resolved && (qname.contains("::") || qname.starts_with('\\'))) {
         return match direction {
             Direction::Callers => callers_of(conn, qname),
             Direction::Callees => callees(conn, qname),
@@ -245,7 +246,6 @@ pub(crate) fn hop(
     }
     let mut hits = match direction {
         Direction::Callers => callers_of(conn, qname)?,
-        Direction::Callees if scoped => callees(conn, qname)?,
         Direction::Callees => callees_from(conn, ids(conn, "qname = ?1", qname)?)?,
     };
     hits.retain(|h| h.exact);
@@ -294,17 +294,18 @@ pub fn walk(
             conn.query_row("SELECT file FROM nodes WHERE id = ?1", [id], |r| r.get(0))?;
         seen.insert(identity(&symbol, &file));
     }
-    let mut frontier = vec![symbol];
+    let mut frontier = vec![(symbol, true)];
     let mut hits = Vec::new();
     for level in 1..=depth {
         let mut next = Vec::new();
-        for name in &frontier {
+        for (name, sure) in &frontier {
+            let scoped = in_file(conn, name)?.is_some();
             let found = match direction {
                 Direction::Callers if level == 1 => callers_of(conn, name)?,
                 Direction::Callees if level == 1 => callees(conn, name)?,
                 _ => hop(conn, name, direction, resolved)?,
             };
-            for hit in found {
+            for mut hit in found {
                 if !floor.admits(&hit.provenance) || !seen.insert(identity(&hit.qname, &hit.file)) {
                     continue;
                 }
@@ -314,8 +315,10 @@ pub fn walk(
                         truncated: true,
                     });
                 }
-                if hit.exact || !resolved {
-                    next.push(identity(&hit.qname, &hit.file));
+                if hit.exact || !resolved || scoped {
+                    // What lies behind a possible call is no surer than the call.
+                    hit.exact &= sure;
+                    next.push((identity(&hit.qname, &hit.file), hit.exact));
                 }
                 hits.push(WalkHit { hit, depth: level });
             }

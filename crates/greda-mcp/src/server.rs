@@ -676,7 +676,7 @@ impl ServerHandler for GredaServer {
                  placed on the wrong class; `templates` are Blade lines. Do not repeat it with grep, \
                  which brings back every method of that name. In PHP it misses about 4 callers in \
                  100, so search for the name in strings and run the tests after a rename. \
-                 Other languages are matched by name: a caller there is likely, not certain.\n\
+                 Other languages are matched by name: a caller there is likely, not certain, and a call through another name is missed.\n\
                  - After an edit, before you call it done: greda_trace `blast_radius`. It lists \
                  the changed symbols, the tests that cover them, and callers left on anything \
                  you removed or renamed.\n\

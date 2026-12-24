@@ -216,6 +216,7 @@ pub fn index_project_with(
                 budget.release(charge);
             }
             w.finish(store.conn())?;
+            crate::graph::settle_shared_names(store.conn())?;
             crate::graph::derive_test_edges(store.conn())?;
             Ok((store.node_count()?, store.edge_count()?))
         });
@@ -291,6 +292,7 @@ pub fn reindex_files(
         for rel_file in rel_files {
             replace_file(root, rel_file, store.conn())?;
         }
+        crate::graph::settle_shared_names(store.conn())?;
         crate::graph::derive_test_edges(store.conn())?;
         Ok(IncrementalStats {
             files_touched: rel_files.len(),

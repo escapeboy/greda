@@ -163,15 +163,24 @@ pub fn compute_with(
     let symbols = symbols_touching(store.conn(), &changed_ranges)?;
     let resolved = crate::trace::calls_resolved(store.conn())?;
     let templates = crate::usages::Templates::read(root);
+    let mut lines = crate::usages::Files::new(root);
     let mut changed_symbols = Vec::with_capacity(symbols.len());
     for (qname, file) in symbols {
         // A call that names no class is keyed by the bare method name. In a resolved
         // graph those are calls nobody could place, so they are counted apart;
         // otherwise they are all there is.
         let local = local_name(&qname);
-        let apart = resolved && qname.contains("::");
-        let calls = inbound(store.conn(), &qname, local, "CALLS", floor)?;
-        let tests = inbound(store.conn(), &qname, local, "TESTS", Provenance::Heuristic)?;
+        let mut apart = resolved && qname.contains("::");
+        let mut calls = inbound(store.conn(), &qname, local, "CALLS", floor)?;
+        let mut tests = inbound(store.conn(), &qname, local, "TESTS", Provenance::Heuristic)?;
+        if crate::graph::names_are_per_file(&file)
+            && defined_elsewhere(store.conn(), &qname, &file)?
+        {
+            apart = true;
+            for c in calls.iter_mut().chain(&mut tests) {
+                c.exact = c.file == file || lines.imports(&c.file, &file);
+            }
+        }
         let (inbound_calls, possible_calls) = count(&calls, apart);
         let mut covering_tests: Vec<String> = tests
             .into_iter()
@@ -191,7 +200,6 @@ pub fn compute_with(
     }
     changed_symbols.sort_by(|a, b| a.qname.cmp(&b.qname));
 
-    let mut lines = crate::usages::Files::new(root);
     let mut removed = Vec::new();
     for (qname, file) in gone {
         // Moved to another file: nothing is missing.
@@ -367,8 +375,18 @@ fn local_name(qname: &str) -> &str {
         .unwrap_or(qname)
 }
 
+/// Whether another file defines `qname` too.
+fn defined_elsewhere(conn: &Connection, qname: &str, file: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM nodes WHERE qname = ?1 AND file NOT IN ('', ?2))",
+        [qname, file],
+        |r| r.get(0),
+    )?)
+}
+
 struct Inbound {
     qname: String,
+    file: String,
     /// The edge goes to the full name, not to the bare one.
     exact: bool,
 }
@@ -383,7 +401,7 @@ fn inbound(
     floor: Provenance,
 ) -> Result<Vec<Inbound>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT DISTINCT e.src, src.qname, e.provenance, dst.qname = ?1 FROM edges e
+        "SELECT DISTINCT e.src, src.qname, e.provenance, dst.qname = ?1, src.file FROM edges e
          JOIN nodes dst ON dst.id = e.dst
          JOIN nodes src ON src.id = e.src
          WHERE dst.qname IN (?1, ?2) AND e.edge_type = ?3",
@@ -395,6 +413,7 @@ fn inbound(
             Inbound {
                 qname: r.get(1)?,
                 exact: r.get(3)?,
+                file: r.get(4)?,
             },
         ))
     })?;

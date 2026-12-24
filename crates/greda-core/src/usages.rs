@@ -121,19 +121,17 @@ pub fn callers(
         } else {
             Vec::new()
         };
-        let mut certain = hit.hit.exact || !split;
+        // Outside PHP a longer walk goes from name to name, so only a call to the very
+        // name is sure.
+        let by_name = hit.depth > 1 && crate::graph::names_are_per_file(&hit.hit.file);
+        let mut certain = hit.hit.exact || !(split || by_name);
         if let Some((file, name)) = &scope
             && hit.depth == 1
             && shared.len() > 1
             && shared.contains(&hit.hit.file)
         {
-            let (plain, qualified) = files.written(conn, &hit.hit, name)?;
-            if hit.hit.file == *file {
-                certain = plain || !qualified;
-            } else if plain && !qualified {
-                // Its own `save()`, not this one.
-                continue;
-            }
+            // Its own `save()`, unless it is written `api.save()`.
+            certain = hit.hit.file == *file && files.calls_plainly(conn, &hit.hit, name)?;
         }
         let usage = Usage { hit, calls };
         if certain {
@@ -246,25 +244,59 @@ impl<'a> Files<'a> {
         })
     }
 
-    /// Whether `caller` calls `name` as `name()`, and whether as `other.name()`.
-    fn written(
+    /// Whether `caller` calls `name` as `name()`, not only as `other.name()`.
+    fn calls_plainly(
         &mut self,
         conn: &Connection,
         caller: &trace::TraceHit,
         name: &str,
-    ) -> Result<(bool, bool)> {
+    ) -> Result<bool> {
         let name = regex::escape(name);
         let regex = |pattern: String| Regex::new(&pattern).expect("escaped name");
         let declares = regex(format!(r"\b(?:def|function\*?|func|fn)\s+{name}\b"));
         let plain = regex(format!(r"(?:^|[^\w$.>:]){name}\s*[(<\[]"));
-        let qualified = regex(format!(r"(?:\.|->|::)\s*{name}\s*[(<\[]"));
-        let mut found = (false, false);
-        for line in self.span(conn, &caller.qname, &caller.file)?.1 {
-            let line = declares.replace_all(line, "");
-            found.0 |= plain.is_match(&line);
-            found.1 |= qualified.is_match(&line);
+        let (_, lines) = self.span(conn, &caller.qname, &caller.file)?;
+        Ok(lines
+            .iter()
+            .any(|line| plain.is_match(&declares.replace_all(line, ""))))
+    }
+
+    /// Whether a file imports from the module `target` is: `from a import main` for
+    /// `a.py`, `"x/store"` for `store/q.go`. Files of one Go package need no import.
+    pub(crate) fn imports(&mut self, file: &str, target: &str) -> bool {
+        let split = |f: &str| {
+            let (dir, name) = f.rsplit_once('/').unwrap_or(("", f));
+            (
+                dir.to_string(),
+                name.split('.').next().unwrap_or(name).to_string(),
+            )
+        };
+        let ((dir, stem), go) = (split(target), target.ends_with(".go"));
+        if go && split(file).0 == dir {
+            return true;
         }
-        Ok(found)
+        let module = if go || matches!(stem.as_str(), "index" | "__init__") {
+            dir.rsplit('/').next().unwrap_or("").to_string()
+        } else {
+            stem
+        };
+        if module.is_empty() {
+            return false;
+        }
+        let named = Regex::new(&format!(
+            r"(?:^|[^\w-]){}(?:[^\w-]|$)",
+            regex::escape(&module)
+        ))
+        .expect("escaped name");
+        self.get(file).iter().any(|line| {
+            let line = line.trim_start();
+            let import = ["import", "from", "export", "\"", "}"]
+                .iter()
+                .any(|w| line.starts_with(w))
+                || line.contains("require(")
+                || line.contains("import(");
+            import && named.is_match(line)
+        })
     }
 
     /// The lines of `caller` that call `callee`.
@@ -455,7 +487,7 @@ mod tests {
                     .collect::<Vec<_>>()
             };
             assert_eq!(names(&found.callers), ["one"]);
-            assert_eq!(names(&found.possible), ["three"]);
+            assert_eq!(names(&found.possible), ["two", "three"]);
         };
         check(&store);
         for file in ["a.py", "b.py", "c.py"] {
@@ -508,9 +540,53 @@ mod tests {
         let files = [("api.ts", "export function save() {}\n"), ("form.ts", form)];
         let (certain, possible) = asked(&files, "api.ts::save");
         assert!(certain.is_empty());
-        assert_eq!(possible, ["form.ts::save", "form.ts::submit"]);
+        assert_eq!(
+            possible,
+            ["form.ts::own", "form.ts::save", "form.ts::submit"]
+        );
         let (certain, _) = asked(&files, "form.ts::save");
         assert_eq!(certain, ["form.ts::own"]);
+    }
+
+    #[test]
+    fn a_call_that_may_be_for_another_file_is_kept_as_possible() {
+        let fallback = "try:\n    from utils import slugify\nexcept ImportError:\n    def slugify(s):\n        return s\n\ndef show(t):\n    return slugify(t)\n";
+        let files = [
+            ("utils.py", "def slugify(s):\n    return s\n"),
+            ("views.py", fallback),
+        ];
+        assert_eq!(asked(&files, "utils.py::slugify").1, ["views.py::show"]);
+        let build = "package p\ntype T struct{}\nfunc (t *T) Build() string { return \"\" }\n";
+        let chain = format!("{build}func Render() string {{\n\treturn q().\n\t\tBuild()\n}}\n");
+        let files = [("store/q.go", build), ("app/a.go", chain.as_str())];
+        assert_eq!(asked(&files, "store/q.go::Build").1, ["app/a.go::Render"]);
+    }
+
+    #[test]
+    fn a_longer_walk_goes_on_through_a_method() {
+        let dir = tempfile::tempdir().unwrap();
+        for (file, body) in [
+            (
+                "m.py",
+                "def tax(x):\n    return x\n\nclass Order:\n    def total(self):\n        return tax(1)\n",
+            ),
+            ("v.py", "def show(order):\n    return order.total()\n"),
+        ] {
+            std::fs::write(dir.path().join(file), body).unwrap();
+        }
+        let mut store = crate::graph::Store::open_in_memory().unwrap();
+        crate::index::index_project(dir.path(), &mut store).unwrap();
+        let found = callers(
+            store.conn(),
+            dir.path(),
+            "tax",
+            3,
+            Provenance::Heuristic,
+            99,
+        )
+        .unwrap();
+        assert_eq!(found.callers[0].hit.hit.qname, "Order.total");
+        assert_eq!(found.possible[0].hit.hit.qname, "show");
     }
 
     #[test]
