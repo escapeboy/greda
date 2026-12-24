@@ -78,6 +78,15 @@ pub fn in_file<'s>(conn: &Connection, symbol: &'s str) -> Result<Option<(&'s str
     Ok(known.then_some((file, name)))
 }
 
+/// The name that tells a definition from every other: `main` of two scripts is two.
+fn identity(qname: &str, file: &str) -> String {
+    if file.is_empty() || !crate::graph::names_are_per_file(file) {
+        qname.to_string()
+    } else {
+        format!("{file}::{qname}")
+    }
+}
+
 /// What to call each of [`definitions`]: its qname, with the file in front when another
 /// file defines the same one.
 pub fn labels(conn: &Connection, symbol: &str) -> Result<Vec<(i64, String)>> {
@@ -95,8 +104,8 @@ pub fn labels(conn: &Connection, symbol: &str) -> Result<Vec<(i64, String)>> {
                 r.get::<_, i64>(2)?,
             ))
         })?;
-        let label = if files > 1 && crate::graph::names_are_per_file(&file) {
-            format!("{file}::{qname}")
+        let label = if files > 1 {
+            identity(&qname, &file)
         } else {
             qname
         };
@@ -115,18 +124,20 @@ pub fn callers(conn: &Connection, symbol: &str) -> Result<Vec<TraceHit>> {
 
 fn callers_of(conn: &Connection, qname: &str) -> Result<Vec<TraceHit>> {
     if let Some((file, name)) = in_file(conn, qname)? {
-        // A call in another file that defines the name itself is not for this one. A call
-        // in a file that does not can be for any of them.
+        // A call says the name only. Where other files define it too, one from this file
+        // is for this definition; one from elsewhere can be for any of them.
         let mut stmt = conn.prepare_cached(
-            "SELECT DISTINCT src.qname, src.file, e.provenance, src.file = ?1
+            "SELECT DISTINCT src.qname, src.file, e.provenance, dst.qname = ?2
+                    AND (src.file = ?1 OR NOT EXISTS(
+                         SELECT 1 FROM nodes o WHERE o.qname = ?2 AND o.file NOT IN ('', ?1)))
                FROM edges e
                JOIN nodes dst ON dst.id = e.dst
                JOIN nodes src ON src.id = e.src
-              WHERE e.edge_type = 'CALLS' AND dst.qname = ?2
-                AND (dst.file = ?1 OR src.file != dst.file)
-              ORDER BY src.file, src.qname",
+              WHERE e.edge_type = 'CALLS' AND dst.qname IN (?2, ?3)
+              ORDER BY src.file, src.qname, 4 DESC",
         )?;
-        return collect(stmt.query_map([file, name], row_to_hit)?);
+        let rows = stmt.query_map([file, name, local_name(name)], row_to_hit)?;
+        return collect(rows);
     }
     let mut stmt = conn.prepare_cached(
         "SELECT DISTINCT src.qname, src.file, e.provenance, dst.qname = ?1
@@ -225,7 +236,8 @@ pub(crate) fn hop(
     direction: Direction,
     resolved: bool,
 ) -> Result<Vec<TraceHit>> {
-    if !(resolved && (qname.contains("::") || qname.starts_with('\\'))) {
+    let scoped = in_file(conn, qname)?.is_some();
+    if !scoped && !(resolved && (qname.contains("::") || qname.starts_with('\\'))) {
         return match direction {
             Direction::Callers => callers_of(conn, qname),
             Direction::Callees => callees(conn, qname),
@@ -233,6 +245,7 @@ pub(crate) fn hop(
     }
     let mut hits = match direction {
         Direction::Callers => callers_of(conn, qname)?,
+        Direction::Callees if scoped => callees(conn, qname)?,
         Direction::Callees => callees_from(conn, ids(conn, "qname = ?1", qname)?)?,
     };
     hits.retain(|h| h.exact);
@@ -276,6 +289,11 @@ pub fn walk(
     let resolved = calls_resolved(conn)?;
     let symbol = canonical(conn, symbol)?;
     let mut seen = std::collections::HashSet::from([symbol.clone()]);
+    for id in ids(conn, "qname = ?1", &symbol)? {
+        let file: String =
+            conn.query_row("SELECT file FROM nodes WHERE id = ?1", [id], |r| r.get(0))?;
+        seen.insert(identity(&symbol, &file));
+    }
     let mut frontier = vec![symbol];
     let mut hits = Vec::new();
     for level in 1..=depth {
@@ -287,7 +305,7 @@ pub fn walk(
                 _ => hop(conn, name, direction, resolved)?,
             };
             for hit in found {
-                if !floor.admits(&hit.provenance) || !seen.insert(hit.qname.clone()) {
+                if !floor.admits(&hit.provenance) || !seen.insert(identity(&hit.qname, &hit.file)) {
                     continue;
                 }
                 if hits.len() == limit {
@@ -297,7 +315,7 @@ pub fn walk(
                     });
                 }
                 if hit.exact || !resolved {
-                    next.push(hit.qname.clone());
+                    next.push(identity(&hit.qname, &hit.file));
                 }
                 hits.push(WalkHit { hit, depth: level });
             }

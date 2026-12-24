@@ -343,7 +343,11 @@ fn symbols_touching(
         for (i, (qname, start, end)) in found.iter().enumerate() {
             // It holds a smaller definition that is already reported.
             let outer = found[..i].iter().any(|(_, s, e)| start <= s && e <= end);
-            if !outer && seen.insert(qname.clone()) {
+            let place = match crate::graph::names_are_per_file(file) {
+                true => file.as_str(),
+                false => "",
+            };
+            if !outer && seen.insert((qname.clone(), place)) {
                 out.push((qname.clone(), file.clone()));
             }
         }

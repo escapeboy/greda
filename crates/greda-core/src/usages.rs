@@ -91,7 +91,16 @@ pub fn callers(
 ) -> Result<Callers> {
     let symbol = trace::canonical(conn, symbol)?;
     let walk = trace::walk(conn, &symbol, Direction::Callers, depth, floor, limit)?;
-    let in_file = trace::in_file(conn, &symbol)?.is_some();
+    let scope = trace::in_file(conn, &symbol)?.map(|(f, n)| (f.to_string(), n.to_string()));
+    let in_file = scope.is_some();
+    // A function that other files define too: how a call is written tells which it means.
+    let shared: Vec<String> = match &scope {
+        Some((_, name)) if !name.contains('.') => conn
+            .prepare_cached("SELECT DISTINCT file FROM nodes WHERE qname = ?1 AND file != ''")?
+            .query_map([name], |r| r.get(0))?
+            .collect::<std::result::Result<_, _>>()?,
+        _ => Vec::new(),
+    };
     let member = symbol.contains("::") && !in_file;
     let split = in_file || (trace::calls_resolved(conn)? && member);
     let mut files = Files::new(root);
@@ -112,7 +121,20 @@ pub fn callers(
         } else {
             Vec::new()
         };
-        let certain = hit.hit.exact || !split;
+        let mut certain = hit.hit.exact || !split;
+        if let Some((file, name)) = &scope
+            && hit.depth == 1
+            && shared.len() > 1
+            && shared.contains(&hit.hit.file)
+        {
+            let (plain, qualified) = files.written(conn, &hit.hit, name)?;
+            if hit.hit.file == *file {
+                certain = plain || !qualified;
+            } else if plain && !qualified {
+                // Its own `save()`, not this one.
+                continue;
+            }
+        }
         let usage = Usage { hit, calls };
         if certain {
             out.callers.push(usage);
@@ -224,6 +246,27 @@ impl<'a> Files<'a> {
         })
     }
 
+    /// Whether `caller` calls `name` as `name()`, and whether as `other.name()`.
+    fn written(
+        &mut self,
+        conn: &Connection,
+        caller: &trace::TraceHit,
+        name: &str,
+    ) -> Result<(bool, bool)> {
+        let name = regex::escape(name);
+        let regex = |pattern: String| Regex::new(&pattern).expect("escaped name");
+        let declares = regex(format!(r"\b(?:def|function\*?|func|fn)\s+{name}\b"));
+        let plain = regex(format!(r"(?:^|[^\w$.>:]){name}\s*[(<\[]"));
+        let qualified = regex(format!(r"(?:\.|->|::)\s*{name}\s*[(<\[]"));
+        let mut found = (false, false);
+        for line in self.span(conn, &caller.qname, &caller.file)?.1 {
+            let line = declares.replace_all(line, "");
+            found.0 |= plain.is_match(&line);
+            found.1 |= qualified.is_match(&line);
+        }
+        Ok(found)
+    }
+
     /// The lines of `caller` that call `callee`.
     pub(crate) fn calls(
         &mut self,
@@ -232,22 +275,28 @@ impl<'a> Files<'a> {
         file: &str,
         callee: &str,
     ) -> Result<Vec<Line>> {
+        let (first, span) = self.span(conn, caller, file)?;
+        Ok(naming(span, first, callee))
+    }
+
+    /// The number of the first line of `symbol`, and its lines.
+    fn span(&mut self, conn: &Connection, symbol: &str, file: &str) -> Result<(usize, &[String])> {
         let span: Option<(usize, usize)> = conn
             .prepare_cached(
                 "SELECT start_line, end_line FROM nodes WHERE qname = ?1 AND file = ?2",
             )?
-            .query_row([caller, file], |r| {
+            .query_row([symbol, file], |r| {
                 Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as usize))
             })
             .optional()?;
         let Some((from, to)) = span else {
-            return Ok(Vec::new());
+            return Ok((1, &[]));
         };
         let lines = self.get(file);
         let span = lines
             .get(from.saturating_sub(1)..to.min(lines.len()))
             .unwrap_or_default();
-        Ok(naming(span, from.max(1), callee))
+        Ok((from.max(1), span))
     }
 }
 
@@ -413,6 +462,70 @@ mod tests {
             crate::index::reindex_files(dir.path(), &[file.to_string()], &mut store).unwrap();
             check(&store);
         }
+    }
+
+    fn asked(files: &[(&str, &str)], symbol: &str) -> (Vec<String>, Vec<String>) {
+        let dir = tempfile::tempdir().unwrap();
+        for (file, body) in files {
+            let path = dir.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, body).unwrap();
+        }
+        let mut store = crate::graph::Store::open_in_memory().unwrap();
+        crate::index::index_project(dir.path(), &mut store).unwrap();
+        let found = callers(
+            store.conn(),
+            dir.path(),
+            symbol,
+            1,
+            Provenance::Heuristic,
+            99,
+        )
+        .unwrap();
+        let names = |u: &[Usage]| {
+            u.iter()
+                .map(|u| format!("{}::{}", u.hit.hit.file, u.hit.hit.qname))
+                .collect()
+        };
+        (names(&found.callers), names(&found.possible))
+    }
+
+    #[test]
+    fn a_method_of_a_class_in_several_files_keeps_its_callers() {
+        let order = "class Order:\n    def total(self):\n        return 1\n";
+        let show = "def show(order):\n    return order.total()\n";
+        let files = [("a/m.py", order), ("b/m.py", order), ("v.py", show)];
+        for symbol in ["a/m.py::Order.total", "b/m.py::Order.total"] {
+            assert_eq!(asked(&files, symbol).1, ["v.py::show"]);
+        }
+        let (certain, possible) = asked(&files[1..], "b/m.py::Order.total");
+        assert_eq!([certain, possible].concat(), ["v.py::show"]);
+    }
+
+    #[test]
+    fn a_qualified_call_is_not_for_the_function_next_to_it() {
+        let form = "import * as api from './api';\nexport function save() { api.save(); }\nexport function submit() { api.save(); }\nexport function own() { save(); }\n";
+        let files = [("api.ts", "export function save() {}\n"), ("form.ts", form)];
+        let (certain, possible) = asked(&files, "api.ts::save");
+        assert!(certain.is_empty());
+        assert_eq!(possible, ["form.ts::save", "form.ts::submit"]);
+        let (certain, _) = asked(&files, "form.ts::save");
+        assert_eq!(certain, ["form.ts::own"]);
+    }
+
+    #[test]
+    fn callers_of_one_name_in_several_files_are_all_listed() {
+        let script = "from kit import build\n\ndef main():\n    build()\n";
+        let files = [
+            ("kit.py", "def build():\n    pass\n"),
+            ("a.py", script),
+            ("b.py", script),
+        ];
+        assert_eq!(asked(&files, "build").0, ["a.py::main", "b.py::main"]);
+        assert_eq!(
+            asked(&files, "kit.py::build").0,
+            ["a.py::main", "b.py::main"]
+        );
     }
 
     #[test]
