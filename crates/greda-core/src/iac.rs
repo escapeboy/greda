@@ -3,11 +3,22 @@
 //! build on, run or include.
 //!
 //! A line scan, not a YAML parser. Flow-style (`{…}`) manifests and templated
-//! names (Helm) are not recognised, and yield nothing.
+//! names (Helm) are not recognised, and yield nothing. Neither does a file with a
+//! Kubernetes `Secret` or a `secretGenerator` in it: whatever has a node, an agent
+//! can read.
 
 use std::collections::HashMap;
 
 use crate::model::{EdgeRecord, EdgeType, GraphOp, NodeLabel, NodeRecord, Provenance};
+
+/// Larger files are generated bundles.
+pub const MAX_BYTES: usize = 1 << 20;
+/// Longest name taken from a file. Every edge repeats the name of its source.
+const MAX_NAME: usize = 256;
+/// Most edges from one stage or object, and most stages or objects in one file.
+const MAX_EDGES: usize = 200;
+/// Most operations from one file.
+const MAX_OPS: usize = 5000;
 
 /// Whether a file of this name is read by [`extract`].
 pub fn is_iac_path(path: &str) -> bool {
@@ -27,10 +38,22 @@ fn is_yaml(path: &str) -> bool {
 
 /// The nodes and edges of one file. Empty for YAML that is not a manifest.
 pub fn extract(src: &str, file: &str) -> Vec<GraphOp> {
-    if is_dockerfile(file) {
+    if src.len() > MAX_BYTES {
+        return Vec::new();
+    }
+    let mut ops = if is_dockerfile(file) {
         dockerfile(src, file)
     } else {
         manifests(src, file)
+    };
+    ops.truncate(MAX_OPS);
+    ops
+}
+
+/// Add an edge target once, within the limits.
+fn add_target(targets: &mut Vec<String>, target: String) {
+    if targets.len() < MAX_EDGES && target.len() <= MAX_NAME && !targets.contains(&target) {
+        targets.push(target);
     }
 }
 
@@ -91,21 +114,26 @@ fn dockerfile(src: &str, file: &str) -> Vec<GraphOp> {
                 [keyword, name, ..] if keyword.eq_ignore_ascii_case("as") => name,
                 _ => number.as_str(),
             };
+            if name.len() > MAX_NAME || stages.len() >= MAX_EDGES {
+                break;
+            }
             let qname = format!("{file}#{name}");
             names.insert(name.to_ascii_lowercase(), qname.clone());
             names.insert(number.clone(), qname.clone());
+            let mut uses = Vec::new();
+            add_target(&mut uses, base);
             stages.push(Stage {
                 qname,
                 start: i + 1,
                 end: i + 1,
-                uses: vec![base],
+                uses,
             });
         } else if let Some(stage) = stages.last_mut() {
             stage.end = i + 1;
             if instruction == "COPY"
                 && let Some(from) = words.iter().find_map(|w| w.strip_prefix("--from="))
             {
-                stage.uses.push(resolve(&names, from));
+                add_target(&mut stage.uses, resolve(&names, from));
             }
         }
     }
@@ -122,9 +150,18 @@ fn dockerfile(src: &str, file: &str) -> Vec<GraphOp> {
 /// manifests and Kustomizations it lists.
 fn manifests(src: &str, file: &str) -> Vec<GraphOp> {
     let lines: Vec<&str> = src.lines().collect();
+    // Deliberately loose, to cover nested, quoted and flow-style spellings too.
+    let is_secret =
+        |l: &&str| (l.contains("kind") && l.contains("Secret")) || l.contains("secretGenerator");
+    if lines.iter().any(is_secret) {
+        return Vec::new();
+    }
     let mut objects = Vec::new();
     let mut start = 0;
     for i in 0..=lines.len() {
+        if objects.len() >= MAX_EDGES {
+            break;
+        }
         if i == lines.len() || lines[i].trim_end() == "---" {
             objects.extend(manifest(&lines[start..i], file, start));
             start = i + 1;
@@ -156,7 +193,7 @@ fn manifest(lines: &[&str], file: &str, offset: usize) -> Option<(String, Vec<Gr
         .or(is_kustomization.then_some("kustomization"))?;
     if [kind, name]
         .iter()
-        .any(|v| v.is_empty() || v.contains("{{"))
+        .any(|v| v.is_empty() || v.len() > MAX_NAME || v.contains("{{"))
     {
         return None;
     }
@@ -165,6 +202,7 @@ fn manifest(lines: &[&str], file: &str, offset: usize) -> Option<(String, Vec<Gr
     let first = lines
         .iter()
         .position(|l| !l.trim().is_empty() && !l.starts_with('#'))?;
+    let mut targets = Vec::new();
     let mut ops = vec![node(
         &qname,
         NodeLabel::Resource,
@@ -177,7 +215,7 @@ fn manifest(lines: &[&str], file: &str, offset: usize) -> Option<(String, Vec<Gr
             for entry in block(lines, section) {
                 let entry = entry.trim_start().strip_prefix("- ").map(scalar);
                 if let Some(target) = entry.and_then(|e| included(file, e)) {
-                    ops.push(configures(&qname, target));
+                    add_target(&mut targets, target);
                 }
             }
         }
@@ -186,10 +224,11 @@ fn manifest(lines: &[&str], file: &str, offset: usize) -> Option<(String, Vec<Gr
             let line = line.trim_start();
             let image = value(line.strip_prefix("- ").unwrap_or(line), "image");
             if let Some(image) = image.filter(|i| !i.is_empty() && !i.contains("{{")) {
-                ops.push(configures(&qname, format!("image:{image}")));
+                add_target(&mut targets, format!("image:{image}"));
             }
         }
     }
+    ops.extend(targets.into_iter().map(|dst| configures(&qname, dst)));
     Some((qname, ops))
 }
 
@@ -317,6 +356,41 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn a_file_with_a_secret_is_left_out_entirely() {
+        let service = "apiVersion: v1\nkind: Service\nmetadata:\n  name: web\n";
+        assert!(!extract(service, "a.yml").is_empty());
+        for secret in [
+            "---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: s\nstringData:\n  k: v\n",
+            "---\napiVersion: v1\nkind: List\nitems:\n  - kind: \"Secret\"\n",
+            "---\n{\"apiVersion\": \"v1\", \"kind\": \"Secret\", \"data\": {}}\n",
+            "---\nsecretGenerator:\n- name: s\n  literals: [k=v]\n",
+        ] {
+            let src = format!("{service}{secret}");
+            assert!(extract(&src, "a.yml").is_empty(), "{src}");
+        }
+    }
+
+    #[test]
+    fn output_is_bounded() {
+        let copies: String = (0..20_000)
+            .map(|i| format!("COPY --from=i{i} a b\n"))
+            .collect();
+        let ops = extract(&format!("FROM x\n{copies}"), "Dockerfile");
+        assert_eq!(ops.len(), MAX_EDGES + 1);
+        let ops = extract(&"FROM x\n".repeat(20_000), "Dockerfile");
+        assert_eq!(ops.len(), 2 * MAX_EDGES);
+        let object = "apiVersion: v1\nkind: Pod\nmetadata:\n  name: p\n---\n";
+        assert_eq!(
+            extract(&object.repeat(5_000), "a.yml").len(),
+            2 * MAX_EDGES + 1
+        );
+        let long = format!("FROM x AS {}\n", "n".repeat(MAX_NAME + 1));
+        assert!(extract(&long, "Dockerfile").is_empty());
+        let large = format!("{object}{}", " ".repeat(MAX_BYTES));
+        assert!(extract(&large, "a.yml").is_empty());
     }
 
     #[test]

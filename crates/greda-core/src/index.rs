@@ -424,6 +424,9 @@ fn parse_one(root: &Path, rel_file: &str) -> Option<Vec<GraphOp>> {
 
 fn extract_iac(path: &Path, rel: &str) -> Option<Vec<GraphOp>> {
     let bytes = map_file(path)?;
+    if bytes.len() > crate::iac::MAX_BYTES {
+        return None;
+    }
     Some(crate::iac::extract(&String::from_utf8_lossy(&bytes), rel))
 }
 
