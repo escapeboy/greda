@@ -260,7 +260,7 @@ impl Uses {
                 r"(?:^|[^\w$.]){name}(?:\s*[^\w\s(.]|\s+[\w(]|\s*$)"
             )),
             at_the_top: regex(format!(
-                r"^(?:(?:export\s+)?(?:const|let|var)\s+)?(?:[\w\s,(*]+,\s*)?\(?{name}(?:\s*:|[\s\w,)*]*=[^=])|^\s*global\s(?:.*\W)?{name}\b"
+                r"^(?:(?:export\s+)?(?:const|let|var)\s+)?(?:[\w(*][\w\s,(*]*,\s*)?\(?{name}\b(?:\s*:|[\s\w,)*]*=[^=])|^\s*global\s(?:.*\W)?{name}\b"
             )),
         }
     }
@@ -671,7 +671,7 @@ static REPLACED: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 static JS_MOCK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"\b(?:vi|jest)\.(?:mock|doMock|unstable_mockModule)\(\s*(?:import\(\s*)?['"]([^'"]+)['"]"#)
+    Regex::new(r#"\b(?:vi|jest)\.(?:mock|doMock|unstable_mockModule)(?:<.*>)?\(\s*(?:import\(\s*)?['"]([^'"]+)['"]"#)
         .unwrap()
 });
 

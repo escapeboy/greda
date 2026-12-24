@@ -440,9 +440,16 @@ fn a_replaced_function_is_not_covered() {
     let real = "from app import client\nfrom mock import patch\n\n@patch('app.mail.send')\ndef test_a(sent):\n    client.get('/')\n";
     let found = covers("app/client.py", get, "tests/test_a.py", real, "get");
     assert_eq!(found.0, names(&["test_a"]));
+    let other = "from app import client\n\nclient_key = 'x'\nbuild(\n    1, client=3)\n\ndef test_a():\n    client.get('/')\n";
+    let found = covers("app/client.py", get, "tests/test_a.py", other, "get");
+    assert_eq!(found.0, names(&["test_a"]));
 
     let save = "export function save() { return 1 }\n";
-    for (mock, sure) in [("vi.mock('./api')\n", false), ("vi.mock('./mail')\n", true)] {
+    for (mock, sure) in [
+        ("vi.mock('./api')\n", false),
+        ("jest.mock<typeof import('./api')>('./api')\n", false),
+        ("vi.mock('./mail')\n", true),
+    ] {
         let body = format!(
             "import {{ save }} from './api'\n{mock}\nexport function testSave() {{\n  save()\n}}\n"
         );
