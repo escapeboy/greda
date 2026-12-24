@@ -555,6 +555,9 @@ pub fn put_callers(
     }
     if !found.templates.is_empty() {
         out["templates"] = json!(found.templates);
+        if found.templates_total > found.templates.len() {
+            out["templates_total"] = json!(found.templates_total);
+        }
         out["templates_note"] =
             json!("Blade lines that name it, matched by text: the object can be another class.");
     }

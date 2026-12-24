@@ -73,6 +73,8 @@ pub struct Callers {
     pub elsewhere: Vec<Elsewhere>,
     pub elsewhere_total: usize,
     pub templates: Vec<TemplateLine>,
+    /// All of them; `templates` has the first [`TEMPLATE_LINES`].
+    pub templates_total: usize,
     pub truncated: bool,
 }
 
@@ -104,6 +106,7 @@ pub fn callers(
         elsewhere: Vec::new(),
         elsewhere_total: 0,
         templates: Vec::new(),
+        templates_total: 0,
         truncated: walk.truncated,
         symbol,
     };
@@ -141,6 +144,7 @@ pub fn callers(
     if member {
         let templates = Templates::read(root);
         out.templates = templates.uses(trace::local_name(&out.symbol));
+        out.templates_total = out.templates.len();
         out.templates.truncate(TEMPLATE_LINES);
     }
     Ok(out)

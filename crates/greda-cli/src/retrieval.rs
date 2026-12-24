@@ -113,6 +113,9 @@ pub fn run_trace(db: &Path, repo: Option<&str>, symbol: &str, mode: &str) -> Res
                     t.file, t.line.line, t.line.code
                 );
             }
+            if found.templates_total > found.templates.len() {
+                eprintln!("{} such template lines in all", found.templates_total);
+            }
             let certain = found.callers.iter().map(|u| (u, true));
             let hits: Vec<_> = certain
                 .chain(found.possible.iter().map(|u| (u, false)))
@@ -172,7 +175,7 @@ pub fn run_explain(db: &Path, repo: Option<&str>, symbol: &str, as_json: bool) -
         list("possible callers, class unknown", &found.possible);
     }
     if !found.templates.is_empty() {
-        println!("in templates, by name ({}):", found.templates.len());
+        println!("in templates, by name ({}):", found.templates_total);
         for t in &found.templates {
             println!("    {}:{}  {}", t.file, t.line.line, t.line.code);
         }
