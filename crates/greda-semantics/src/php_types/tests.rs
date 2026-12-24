@@ -27,7 +27,9 @@ class Order extends Model {
     public function total(): int { return 1; }
 }
 
-class Item extends Model { public function price(): int { return 1; } }
+class Item extends Model {
+    public function order(): BelongsTo { return $this->belongsTo(Order::class); }
+    public function price(): int { return 1; } }
 
 abstract class Base {
     public function shared(): static { return $this; }
@@ -138,12 +140,39 @@ fn eloquent_is_followed_through_queries_and_relations() {
             "App\\Item::price",
         ),
         ("$pay->charge()->status->label();", "App\\Status::label"),
+        ("Order::with('customer')->get();", "App\\Order::customer"),
+        (
+            "Order::with(['items:id' => fn ($q) => $q])->get();",
+            "App\\Order::items",
+        ),
+        (
+            "Item::whereHas('order.customer')->get();",
+            "App\\Order::customer",
+        ),
+        (
+            "$pay->charge()->load('customer', 'items');",
+            "App\\Order::items",
+        ),
     ] {
         let found = targets(body);
         assert!(found.iter().any(|t| t == expected), "{body}: {found:?}");
     }
     // Reading a relation runs its method.
     assert!(targets("$pay->charge()->customer->name;").contains(&"App\\Order::customer".into()));
+}
+
+#[test]
+fn an_anonymous_class_calls_its_own_methods() {
+    let src = "<?php\nreturn new class {\n  function up() { $this->parts(); }\n  function parts() {}\n};\n";
+    let project = Project::read(&[src.as_bytes().to_vec()]);
+    let calls = project.calls(
+        src.as_bytes(),
+        "m/one.php",
+        &QueryExtractor::new(Language::Php),
+        &LaravelMaps::default(),
+    );
+    assert_eq!(calls[0].src, "m/one.php::up");
+    assert_eq!(calls[0].targets, ["m/one.php::parts"]);
 }
 
 #[test]

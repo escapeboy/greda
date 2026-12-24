@@ -184,7 +184,7 @@ final class AdminClient: ObservableObject {
         guard let sg = subgraph else { return nil }
         let total = sg.edges.count
         let lsp = sg.edges.filter { $0.provenance == "lsp" || $0.provenance == "runtime" }.count
-        let facade = sg.edges.filter { $0.provenance == "facade" }.count
+        let facade = sg.edges.filter { $0.provenance == "facade" || $0.provenance == "typed" }.count
         return Project(name: currentProjectName, nodeCount: sg.nodes.count,
                         lspFraction: total == 0 ? 0 : Double(lsp) / Double(total),
                         facadeFraction: total == 0 ? 0 : Double(facade) / Double(total),
@@ -636,10 +636,7 @@ final class AdminClient: ObservableObject {
         let scoped = p.repoURL.startAccessingSecurityScopedResource()
         let process = Process()
         process.executableURL = URL(fileURLWithPath: Self.resolveGredaBinary())
-        // `--framework` always: fast, dep-free Laravel facade/Eloquent resolution
-        // (a no-op on non-Laravel repos — LaravelMaps finds nothing). Gives real
-        // call targets for `where`/`create`/`make`/facade calls without intelephense.
-        var args = ["index", p.repoURL.path, "--mode", "full", "--project", p.name, "--framework"]
+        var args = ["index", p.repoURL.path, "--project", p.name]
         if resolve { args.append("--resolve") }
         process.arguments = args
 

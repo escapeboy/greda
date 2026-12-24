@@ -345,7 +345,8 @@ pub struct Orphan {
 /// A call site that names no class counts for every definition with that name, so
 /// this errs towards leaving a dead method out. Tests, magic methods, program
 /// entry points and `entry_points` (e.g. route handlers, by qname, `Class::method` or
-/// bare name) are left out too.
+/// bare name) are left out too, and so are the methods Laravel and Livewire call by
+/// name ([`called_by_framework`]).
 pub fn orphans(
     conn: &Connection,
     entry_points: &std::collections::HashSet<String>,
@@ -378,12 +379,50 @@ pub fn orphans(
             || entry_points.contains(&o.qname)
             || entry_points.contains(short)
             || entry_points.contains(local)
-            || crate::routes::looks_like_test_path(&o.file);
+            || crate::routes::looks_like_test_path(&o.file)
+            || (o.label == "Method" && o.file.ends_with(".php") && called_by_framework(local));
         if !is_entry && !called.contains(&o.qname) && !called.contains(local) {
             out.push(o);
         }
     }
     Ok(out)
+}
+
+/// Methods Laravel and Livewire call by name on the classes they run.
+#[rustfmt::skip]
+const FRAMEWORK_METHODS: &[&str] = &[
+    // Commands, jobs, listeners, middleware
+    "handle", "terminate", "failed", "backoff", "retryUntil", "uniqueId", "uniqueFor",
+    "middleware", "schedule", "subscribe", "shouldQueue", "viaQueue", "viaConnection",
+    // Providers, models, scopes, observers
+    "register", "boot", "booted", "booting", "casts", "prunable", "newFactory", "apply",
+    "creating", "created", "updating", "updated", "saving", "saved", "deleting", "deleted",
+    "restoring", "restored", "forceDeleting", "forceDeleted",
+    // Form requests and validation rules
+    "authorize", "rules", "messages", "attributes", "validationAttributes",
+    "prepareForValidation", "passedValidation", "withValidator", "validate", "passes",
+    // Mail, notifications, broadcasts, resources
+    "envelope", "content", "attachments", "headers", "build", "via", "toMail", "toArray",
+    "toDatabase", "toBroadcast", "broadcastOn", "broadcastAs", "broadcastWith",
+    "broadcastWhen", "toResponse", "sendPasswordResetNotification",
+    "sendEmailVerificationNotification", "routeNotificationForMail",
+    // Migrations, factories, seeders
+    "up", "down", "definition", "configure", "run",
+    // Policies
+    "before", "viewAny", "view", "create", "update", "delete", "restore", "forceDelete",
+    // Livewire and components
+    "mount", "render", "hydrate", "dehydrate", "paginationView", "queryString",
+];
+
+fn called_by_framework(method: &str) -> bool {
+    // Livewire: `updatedSearch` when `$search` changes.
+    let property_hook = ["updating", "updated", "hydrate", "dehydrate"]
+        .iter()
+        .filter_map(|prefix| method.strip_prefix(prefix))
+        .any(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()));
+    let accessor = (method.starts_with("get") || method.starts_with("set"))
+        && (method.ends_with("Attribute") || method.ends_with("Property"));
+    property_hook || accessor || FRAMEWORK_METHODS.contains(&method)
 }
 
 fn row_to_hit(r: &rusqlite::Row) -> rusqlite::Result<TraceHit> {
@@ -487,6 +526,9 @@ mod tests {
             "N\\A::dead",
             "N\\A::__construct",
             "N\\Ctrl::show",
+            "N\\A::mount",
+            "N\\A::updatedSearch",
+            "N\\A::updatedness",
         ];
         let g = graph(
             &[
@@ -495,6 +537,9 @@ mod tests {
                 ("N\\A::__construct", "x", "syntactic"),
                 ("N\\Ctrl::show", "run", "syntactic"),
                 ("N\\A::used", "x", "syntactic"),
+                ("N\\A::mount", "x", "syntactic"),
+                ("N\\A::updatedSearch", "x", "syntactic"),
+                ("N\\A::updatedness", "x", "syntactic"),
             ],
             &defined,
         );
@@ -504,6 +549,6 @@ mod tests {
             .into_iter()
             .map(|o| o.qname)
             .collect();
-        assert_eq!(dead, ["N\\A::dead"]);
+        assert_eq!(dead, ["N\\A::dead", "N\\A::updatedness"]);
     }
 }

@@ -17,6 +17,15 @@ use tree_sitter::Node;
 
 use crate::LaravelMaps;
 
+/// Eloquent methods that take relation names as strings.
+#[rustfmt::skip]
+const NAMES_RELATIONS: &[&str] = &[
+    "with", "without", "withOnly", "withCount", "withExists", "withSum", "withAvg", "withMin",
+    "withMax", "withWhereHas", "has", "orHas", "doesntHave", "orDoesntHave", "whereHas",
+    "orWhereHas", "whereDoesntHave", "orWhereDoesntHave", "whereRelation", "orWhereRelation",
+    "load", "loadMissing", "loadCount", "loadExists", "loadSum", "relationLoaded",
+];
+
 const BUILDER: &str = "Illuminate\\Database\\Eloquent\\Builder";
 const RELATIONS: &str = "Illuminate\\Database\\Eloquent\\Relations\\";
 const COLLECTION: &str = "Illuminate\\Database\\Eloquent\\Collection";
@@ -697,6 +706,7 @@ impl Project {
             class: None,
             named: None,
             enclosing: file.to_string(),
+            unnamed: HashSet::new(),
             sites: HashMap::new(),
             extra: Vec::new(),
             depth: 0,
@@ -985,6 +995,8 @@ struct Reader<'a> {
     /// The class that methods are named after; an anonymous class has none.
     named: Option<String>,
     enclosing: String,
+    /// Methods of the anonymous class being read; they are named after the file.
+    unnamed: HashSet<String>,
     /// (line, column) of the called name → methods reached.
     sites: HashMap<(u32, u32), Vec<String>>,
     /// Calls that are not written as one: `new X`, `[X::class, 'm']`, a dispatched job.
@@ -1028,12 +1040,14 @@ impl Reader<'_> {
                 let Some(name) = field("name") else { return };
                 let class = self.names.in_namespace(text(name, self.src));
                 let outer = self.named.replace(class.clone());
+                let unnamed = std::mem::take(&mut self.unnamed);
                 self.inside(Some(class.clone()), class, |r| {
                     if let Some(body) = node.child_by_field_name("body") {
                         r.walk_children(body, &mut Scope::new());
                     }
                 });
                 self.named = outer;
+                self.unnamed = unnamed;
             }
             "anonymous_class" => {
                 if let Some(args) = child(node, "arguments") {
@@ -1043,11 +1057,22 @@ impl Reader<'_> {
                 let parent = child(node, "base_clause")
                     .and_then(|b| b.named_child(0))
                     .map(|n| self.names.class(text(n, self.src)));
+                let body = node.child_by_field_name("body");
+                let methods = body
+                    .filter(|_| self.named.is_none())
+                    .into_iter()
+                    .flat_map(children)
+                    .filter(|n| n.kind() == "method_declaration")
+                    .filter_map(|n| n.child_by_field_name("name"))
+                    .map(|n| text(n, self.src).to_string())
+                    .collect();
+                let outer = std::mem::replace(&mut self.unnamed, methods);
                 self.inside(parent, self.enclosing.clone(), |r| {
-                    if let Some(body) = node.child_by_field_name("body") {
+                    if let Some(body) = body {
                         r.walk_children(body, &mut Scope::new());
                     }
                 });
+                self.unnamed = outer;
             }
             "method_declaration" | "function_definition" => {
                 let Some(name) = field("name").map(|n| text(n, self.src)) else {
@@ -1349,6 +1374,13 @@ impl Reader<'_> {
                 }
             }
         }
+        let on_this = node
+            .child_by_field_name("object")
+            .or_else(|| node.child_by_field_name("scope"))
+            .is_some_and(|n| matches!(text(n, self.src), "$this" | "self" | "static"));
+        if on_this && self.unnamed.contains(method) {
+            targets = vec![format!("{}::{method}", self.file)];
+        }
         if !targets.is_empty() {
             self.sites
                 .insert((at.row as u32 + 1, at.column as u32), targets);
@@ -1360,6 +1392,11 @@ impl Reader<'_> {
             }
             self.dispatches_argument(node, scope);
         }
+        if NAMES_RELATIONS.contains(&method) {
+            for t in receiver {
+                self.relations_named(t, node);
+            }
+        }
         for t in receiver.iter().filter(|t| t.class == LIVEWIRE_TEST) {
             if method == "call"
                 && let Some(component) = &t.of
@@ -1368,6 +1405,45 @@ impl Reader<'_> {
                     .and_then(|a| string_literal(*a, self.src))
             {
                 self.reaches(&component.clone(), action);
+            }
+        }
+    }
+
+    /// `with('items.product:id', ['owner' => fn () => …])` runs those relation methods.
+    fn relations_named(&mut self, on: &Type, call: Node<'_>) {
+        let model = if on.is_query() || on.is_list() {
+            on.of.clone()
+        } else {
+            self.project.is_model(&on.class).then(|| on.class.clone())
+        };
+        let Some(model) = model else { return };
+        let mut paths = Vec::new();
+        for a in arguments(call) {
+            if a.kind() == "array_creation_expression" {
+                // The first child is the key where there is one.
+                paths.extend(children(a).into_iter().filter_map(|e| e.named_child(0)));
+            } else {
+                paths.push(a);
+            }
+        }
+        for path in paths {
+            if !matches!(path.kind(), "string" | "encapsed_string") {
+                continue;
+            }
+            let written = text(path, self.src).trim_matches(['\'', '"']);
+            let relations = written.split([':', ' ']).next().unwrap_or_default();
+            let mut at = model.clone();
+            for name in relations.split('.') {
+                if !self.project.is_relation(&at, name) {
+                    break;
+                }
+                self.reaches(&at, name);
+                let next = self
+                    .member(&Type::new(&at), name)
+                    .into_iter()
+                    .find_map(|t| if t.is_list() { t.of } else { Some(t.class) });
+                let Some(next) = next else { break };
+                at = next;
             }
         }
     }

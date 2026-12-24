@@ -29,7 +29,9 @@ sqlite-vec = "0.1.9"
 schemars = { version = "1.2.1", optional = true }
 # Defaults minus `tls-native`: that one links the system OpenSSL into the build
 # script on Linux. rustls keeps the build free of `pkg-config` + `libssl-dev`.
-ort = { version = "2.0.0-rc.12", default-features = false, features = ["std", "ndarray", "tracing", "download-binaries", "copy-dylibs", "api-24", "tls-rustls", "coreml"], optional = true }
+# Not its `tracing` feature: it logs while the process exits, after the logger is gone,
+# which aborts.
+ort = { version = "2.0.0-rc.12", default-features = false, features = ["std", "ndarray", "download-binaries", "copy-dylibs", "api-24", "tls-rustls", "coreml"], optional = true }
 tokenizers = { version = "0.23.1", default-features = false, features = ["onig"], optional = true }
 ureq = { version = "2.12.1", features = ["json"], optional = true }
 sha2 = { version = "0.10.9", optional = true }

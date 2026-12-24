@@ -376,8 +376,8 @@ struct SidebarView: View {
     }
 
     private func provenanceBar(lsp: Double, facade: Double) -> some View {
-        // Three honesty segments: LSP-resolved (blue) · framework-resolved
-        // (teal, Laravel facade/Eloquent) · syntactic guess (violet).
+        // Three honesty segments: LSP-resolved (blue) · resolved from source
+        // (teal: declared types, Laravel facade/Eloquent) · syntactic guess (violet).
         let syntactic = max(0, 1 - lsp - facade)
         return GeometryReader { geo in
             HStack(spacing: 0) {
@@ -389,7 +389,7 @@ struct SidebarView: View {
         .frame(height: 8)
         .clipShape(RoundedRectangle(cornerRadius: Radii.xs))
         .overlay(RoundedRectangle(cornerRadius: Radii.xs).strokeBorder(ThemeColor.borderSubtle, lineWidth: 1))
-        .accessibilityLabel("Provenance: \(Int(lsp * 100)) percent LSP-resolved, \(Int(facade * 100)) percent framework-resolved")
+        .accessibilityLabel("Provenance: \(Int(lsp * 100)) percent LSP-resolved, \(Int(facade * 100)) percent resolved from source")
     }
 
     // MARK: - Symbol search (Task #3 — jump to ANY symbol, not just the hub)
@@ -481,10 +481,10 @@ struct SidebarView: View {
         Text("\(p.nodeCount) nodes in view · \(p.freshness.label)")
             .font(Typography.caption2).foregroundStyle(ThemeColor.textTertiary)
         provenanceBar(lsp: p.lspFraction, facade: p.facadeFraction)
-        // Honest breakdown: total resolved = LSP + framework (facade/Eloquent),
-        // with the framework share called out when present.
+        // Honest breakdown: total resolved = LSP + source (types, facade/Eloquent),
+        // with the source share called out when present.
         Text(p.facadeFraction > 0
-             ? "\(Int(p.resolvedFraction * 100))% resolved · \(Int(p.facadeFraction * 100))% framework"
+             ? "\(Int(p.resolvedFraction * 100))% resolved · \(Int(p.facadeFraction * 100))% from source"
              : "\(Int(p.lspFraction * 100))% LSP-resolved")
             .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
         // The "syntactic-only, run --resolve" prompt only when NOTHING resolved.

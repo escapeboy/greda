@@ -84,10 +84,12 @@ pub fn run(
     let pass = |store: &Store| {
         if framework || matches!(mode, Mode::Full) {
             let f = greda_semantics::framework::resolve_framework(&root, store)?;
-            eprintln!(
-                "greda index: {} call(s) resolved by declared type, {} by Laravel facade or model, over {} PHP file(s)",
-                f.typed_edges, f.facade_edges, f.files
-            );
+            if f.files > 0 {
+                eprintln!(
+                    "greda index: {} call(s) resolved by declared type, {} by Laravel facade or model, over {} PHP file(s)",
+                    f.typed_edges, f.facade_edges, f.files
+                );
+            }
         }
         if let Some(path) = &scip {
             let s = greda_semantics::scip::import(&root, store, path)?;

@@ -635,7 +635,7 @@ fn trace_graph(o: &mut Open, a: &TraceArgs, floor: Provenance) -> Result<Value, 
             found.truncate(views::TRACE_LIMIT);
             json!({
                 "mode": "orphans", "total": total, "results": found,
-                "note": "Nothing indexed calls these. Code reached by reflection, framework hooks or templates looks the same: check before deleting.",
+                "note": "Nothing indexed calls these. Methods Laravel and Livewire call by name (`handle`, `mount`, `rules`) are left out even when unused. Code reached by reflection looks the same as unused code: check before deleting.",
             })
         }
     })
