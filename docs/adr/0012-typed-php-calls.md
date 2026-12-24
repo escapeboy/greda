@@ -63,7 +63,7 @@ names, relation properties read, or events that reach their listeners.
 Full indexing of `laravel/framework` `src` takes 1.2 to 1.6 times as long as
 `--mode fast`, and about five times the CPU.
 
-The PHP edges of a refreshed graph were compared with those of a fresh index after 88
+The PHP edges of a refreshed graph were compared with those of a fresh index after 36
 random edits in the four applications and in 14 written cases. They were the same.
 
 ## Costs
