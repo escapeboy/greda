@@ -1,0 +1,9 @@
+{
+  "read_only": [
+    "greda_search",
+    "greda_trace",
+    "greda_read",
+    "greda_architecture",
+    "greda_query"
+  ]
+}

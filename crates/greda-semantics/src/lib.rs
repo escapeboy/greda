@@ -29,33 +29,6 @@ pub mod resolver;
 pub mod scip;
 pub mod scoped;
 
-/// What the passes on top of the structural graph added.
-#[derive(Debug, Default, serde::Serialize)]
-pub struct Passes {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub framework: Option<framework::FrameworkResolve>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub scip: Option<scip::ScipImport>,
-}
-
-/// Run on a freshly built graph: the framework pass if asked for, and the import
-/// of `index.scip` if the repository has one. An unreadable `index.scip` is
-/// reported in the log; the graph is complete without it.
-pub fn run_passes(
-    root: &std::path::Path,
-    store: &greda_core::graph::Store,
-    framework: bool,
-) -> greda_core::Result<Passes> {
-    let framework = framework
-        .then(|| framework::resolve_framework(root, store))
-        .transpose()?;
-    let scip = scip::import_if_present(root, store).unwrap_or_else(|e| {
-        tracing::warn!("index.scip was not imported: {e}");
-        None
-    });
-    Ok(Passes { framework, scip })
-}
-
 pub use laravel::{LaravelMaps, Via};
 pub use pool::LspPool;
 pub use resolver::LspResolver;

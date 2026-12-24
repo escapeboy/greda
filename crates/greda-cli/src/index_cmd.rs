@@ -59,6 +59,7 @@ pub fn register(root: &Path, name: &str, db: &Path) {
 /// `incremental`, when set, re-parses and re-indexes exactly that one
 /// repo-relative file against the EXISTING project db instead of a full
 /// reindex (build-plan S6 — the O(1) byte-range incremental path).
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     path: &str,
     mode: Mode,
@@ -67,6 +68,7 @@ pub fn run(
     embed: bool,
     incremental: Option<String>,
     framework: bool,
+    scip: Option<PathBuf>,
 ) -> Result<PathBuf> {
     let root = registry::allowed_repo(Path::new(path))?;
     let name = name.unwrap_or_else(|| registry::default_name(&root));
@@ -80,16 +82,17 @@ pub fn run(
 
     let t = Instant::now();
     let pass = |store: &Store| {
-        let done = greda_semantics::run_passes(&root, store, framework)?;
-        if let Some(f) = done.framework {
+        if framework {
+            let f = greda_semantics::framework::resolve_framework(&root, store)?;
             eprintln!(
                 "greda index --framework: {} facade/eloquent CALLS edge(s) over {} file(s)",
                 f.facade_edges, f.files
             );
         }
-        if let Some(s) = done.scip {
+        if let Some(path) = &scip {
+            let s = greda_semantics::scip::import(&root, store, path)?;
             eprintln!(
-                "greda index: {} call(s) from index.scip over {} file(s), {} skipped",
+                "greda index: {} call(s) from the SCIP index over {} file(s), {} skipped",
                 s.edges, s.files, s.skipped
             );
         }

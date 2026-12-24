@@ -38,8 +38,8 @@ jobs:
           - { os: windows-2022,     target: x86_64-pc-windows-msvc,     features: "ort,remote-encoder" }
     env:
       TARGET: ${{ matrix.target }}
-      # Read here because a step's `if` cannot see secrets or its own `env`.
-      MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+      # A step's `if` cannot see secrets. Only the signing step gets the value.
+      HAS_MAC_CERT: ${{ secrets.MAC_CERT_P12 != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -74,12 +74,12 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/repo"
           echo '<?php function a() { b(); } function b() {}' > "$RUNNER_TEMP/repo/a.php"
-          exe="$(ls "$PWD"/dist/$BIN-*)"
-          "$exe" index "$RUNNER_TEMP/repo"
+          "$(echo "$PWD/dist/$BIN-"*)" index "$RUNNER_TEMP/repo"
 
       - name: Sign + notarise (macOS, needs the Apple secrets)
-        if: runner.os == 'macOS' && github.ref_type == 'tag' && env.MAC_CERT_P12 != ''
+        if: runner.os == 'macOS' && github.ref_type == 'tag' && env.HAS_MAC_CERT == 'true'
         env:
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
           MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
           MAC_SIGN_IDENTITY: ${{ secrets.MAC_SIGN_IDENTITY }}
           NOTARY_KEY: ${{ secrets.NOTARY_API_KEY_P8 }}
@@ -147,30 +147,26 @@ jobs:
       upload-assets: false
 
   # ---------------------------------------------------------------------------
-  # 4. Sign, verify, run the S9 gate on the real artifacts, publish.
+  # 4. Verify and sign. The jobs that can sign or publish build no code.
   # ---------------------------------------------------------------------------
-  publish:
+  sign:
     if: github.ref_type == 'tag'
     needs: [package, slsa]
     runs-on: ubuntu-24.04
     permissions:
-      contents: write   # create the GitHub Release
       id-token: write   # cosign keyless (OIDC)
     steps:
-      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: dist, path: dist }
       - uses: actions/download-artifact@v4
         with: { name: "${{ needs.slsa.outputs.provenance-name }}", path: dist }
-      - uses: actions/download-artifact@v4
-        with: { name: homebrew-formula, path: formula }
 
       - uses: slsa-framework/slsa-verifier/actions/installer@v2.7.1
       - name: Verify the provenance
         run: |
           cd dist
-          files="$(ls | grep -vE '\.(sha256|jsonl)$')"
-          slsa-verifier verify-artifact $files \
+          shopt -s extglob
+          slsa-verifier verify-artifact !(*.sha256|*.jsonl) \
             --provenance-path ./*.intoto.jsonl \
             --source-uri "github.com/$GITHUB_REPOSITORY" \
             --source-tag "$GITHUB_REF_NAME"
@@ -179,15 +175,39 @@ jobs:
       - name: cosign sign-blob (keyless / OIDC)
         run: |
           cd dist
-          for f in $(ls | grep -vE '\.(sha256|jsonl)$'); do
+          shopt -s extglob
+          for f in !(*.sha256|*.jsonl); do
             cosign sign-blob --yes --output-signature "$f.sig" --output-certificate "$f.pem" "$f"
           done
 
+      - uses: actions/upload-artifact@v4
+        with: { name: signed-dist, path: dist/* }
+
+  # ---------------------------------------------------------------------------
+  # 5. The S9 gate on the real artifacts, then the release.
+  # ---------------------------------------------------------------------------
+  gate:
+    needs: sign
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: signed-dist, path: dist }
       - name: S9 manifests, from what was built
         run: python3 macos/scripts/emit-s9-manifests.py dist bench/results
       - name: Gate S9
-        run: cargo run -p greda-bench -- gate S9
+        run: cargo run --locked -p greda-bench -- gate S9
 
+  publish:
+    needs: gate
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write   # create the GitHub Release
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: signed-dist, path: dist }
+      - uses: actions/download-artifact@v4
+        with: { name: homebrew-formula, path: formula }
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:

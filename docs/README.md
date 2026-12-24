@@ -5,12 +5,11 @@
 > **греда** — носещият елемент, който пренася товар през отвор.
 > Fleet naming: **Lattice** (ферма) → **Greda** (греда) → **Svod** (свод). Всичките носещи конструкции.
 
-Status: **design phase** — no code yet. These docs were authored in the Svod vault before the repo exists; when `~/htdocs/greda` is scaffolded, copy `docs/` into the repo and let `sync-htdocs-to-vault.sh` replace these with symlinks.
+Design and decision record. What works today is in the [repository README](../README.md) and in [`status/`](status/). Some links use the `[[wiki]]` form of the vault these pages were first written in; the files are in this directory.
 
 | | |
 |---|---|
-| Repo (planned) | `github.com/escapeboy/greda` |
-| Local path (planned) | `/Users/katsarov/htdocs/greda` |
+| Repo | `github.com/escapeboy/greda` |
 | Engine | Rust — single static binary, macOS / Linux / Windows |
 | macOS UI | SwiftUI (`greda-ui-macos`), Svod-style split |
 | MCP | stdio + Streamable HTTP `http://127.0.0.1:7749/mcp` (Bearer, Keychain) |

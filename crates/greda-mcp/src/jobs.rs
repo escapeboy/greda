@@ -124,13 +124,15 @@ fn run(job: &Job, framework: bool) -> Result<Value, String> {
         job.total.store(total, Ordering::Relaxed);
         job.done.fetch_max(done, Ordering::Relaxed);
     };
-    let passes = Mutex::new(greda_semantics::Passes::default());
-    let pass = |store: &Store| {
-        *lock(&passes) = greda_semantics::run_passes(root, store, framework)?;
-        Ok(())
-    };
-    let indexed = greda_core::pipeline::index_repository(root, name, &progress, Some(&pass))
-        .map_err(|e| e.to_string())?;
+    let pass =
+        |store: &Store| greda_semantics::framework::resolve_framework(root, store).map(|_| ());
+    let indexed = greda_core::pipeline::index_repository(
+        root,
+        name,
+        &progress,
+        framework.then_some(&pass as greda_core::pipeline::Pass),
+    )
+    .map_err(|e| e.to_string())?;
     let mut out = json!({
         "status": "indexed",
         "files": indexed.stats.files,
@@ -139,7 +141,6 @@ fn run(job: &Job, framework: bool) -> Result<Value, String> {
         "edges": indexed.stats.edges,
         "elapsed_ms": job.started.elapsed().as_millis() as u64,
     });
-    merge(&mut out, json!(*lock(&passes)));
     if indexed.embeddings_dropped > 0 {
         out["embeddings_dropped"] = json!(indexed.embeddings_dropped);
         out["message"] = json!(

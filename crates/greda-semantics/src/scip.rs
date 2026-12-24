@@ -3,6 +3,7 @@
 //! them, so they are stored at [`Provenance::Lsp`].
 
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::Path;
 
 use greda_core::graph::{GraphWriter, Store};
@@ -12,8 +13,9 @@ use protobuf::Message;
 use rusqlite::Connection;
 use scip::types::{Document, Index, SymbolRole};
 
-/// Where indexers write their output by default.
-pub const FILE_NAME: &str = "index.scip";
+/// The index is decoded in memory, so an absurd file is refused. The SCIP index of
+/// a large monorepo is a few hundred MB.
+const MAX_BYTES: u64 = 1 << 30;
 
 /// Outcome of an import.
 #[derive(Debug, Default, serde::Serialize)]
@@ -27,22 +29,25 @@ pub struct ScipImport {
     pub skipped: usize,
 }
 
-/// Import `<root>/index.scip` if there is one.
-pub fn import_if_present(root: &Path, store: &Store) -> Result<Option<ScipImport>> {
-    let path = root.join(FILE_NAME);
-    if !std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
-        return Ok(None);
-    }
-    import(root, store, &path).map(Some)
-}
-
 /// Add the calls recorded in the SCIP index at `path` to an indexed graph.
 ///
 /// SCIP names symbols its own way, so definitions and references are matched to
 /// graph nodes by file and line.
+///
+/// Its edges are trusted, so `path` must come from the user. Never pick up a file
+/// just because a repository contains one: a cloned repository could forge it.
 pub fn import(root: &Path, store: &Store, path: &Path) -> Result<ScipImport> {
-    let written = std::fs::metadata(path)?.modified()?;
-    let index = Index::parse_from_bytes(&std::fs::read(path)?)
+    let file = std::fs::File::open(path)?;
+    let written = file.metadata()?.modified()?;
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(Error::InvalidInput(format!(
+            "{} is larger than 1 GiB",
+            path.display()
+        )));
+    }
+    let index = Index::parse_from_bytes(&bytes)
         .map_err(|e| Error::InvalidInput(format!("{} is not a SCIP index: {e}", path.display())))?;
     let current = |doc: &&Document| {
         registry::file_in_repo(root, &doc.relative_path)
@@ -172,7 +177,6 @@ mod tests {
         .unwrap();
         let mut store = Store::open_in_memory().unwrap();
         greda_core::index::index_project(root, &mut store).unwrap();
-        assert!(import_if_present(root, &store).unwrap().is_none());
 
         let definition = SymbolRole::Definition as i32;
         let document = |path: &str, occurrences| Document {
@@ -192,9 +196,10 @@ mod tests {
             ],
             ..Default::default()
         };
-        std::fs::write(root.join(FILE_NAME), index.write_to_bytes().unwrap()).unwrap();
+        let path = root.join("index.scip");
+        std::fs::write(&path, index.write_to_bytes().unwrap()).unwrap();
 
-        let done = import_if_present(root, &store).unwrap().unwrap();
+        let done = import(root, &store, &path).unwrap();
         assert_eq!((done.edges, done.files, done.skipped), (1, 2, 1));
         let (caller, line): (String, i64) = store
             .conn()
@@ -213,10 +218,11 @@ mod tests {
     #[test]
     fn garbage_is_an_input_error() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join(FILE_NAME), b"\xff\xff not protobuf").unwrap();
+        let path = dir.path().join("index.scip");
+        std::fs::write(&path, b"\xff\xff not protobuf").unwrap();
         let store = Store::open_in_memory().unwrap();
         assert!(matches!(
-            import_if_present(dir.path(), &store),
+            import(dir.path(), &store, &path),
             Err(Error::InvalidInput(_))
         ));
     }
