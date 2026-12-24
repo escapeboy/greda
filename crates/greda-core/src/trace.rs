@@ -351,6 +351,10 @@ pub fn orphans(
     conn: &Connection,
     entry_points: &std::collections::HashSet<String>,
 ) -> Result<Vec<Orphan>> {
+    let defined: std::collections::HashSet<String> = conn
+        .prepare("SELECT qname FROM nodes WHERE file != ''")?
+        .query_map([], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
     let called: std::collections::HashSet<String> = conn
         .prepare(
             "SELECT DISTINCT n.qname FROM edges e JOIN nodes n ON n.id = e.dst
@@ -358,6 +362,12 @@ pub fn orphans(
         )?
         .query_map([], |r| r.get(0))?
         .collect::<std::result::Result<_, _>>()?;
+    // Placed on a class the repository does not define: it can be any of that name.
+    let outside: std::collections::HashSet<String> = called
+        .iter()
+        .filter(|q| !defined.contains(*q))
+        .map(|q| local_name(q).to_string())
+        .collect();
     let mut stmt = conn.prepare(
         "SELECT qname, file, label FROM nodes
           WHERE file != '' AND label IN ('Method', 'Function') ORDER BY file, qname",
@@ -381,7 +391,11 @@ pub fn orphans(
             || entry_points.contains(local)
             || crate::routes::looks_like_test_path(&o.file)
             || (o.label == "Method" && o.file.ends_with(".php") && called_by_framework(local));
-        if !is_entry && !called.contains(&o.qname) && !called.contains(local) {
+        if !is_entry
+            && !called.contains(&o.qname)
+            && !called.contains(local)
+            && !outside.contains(local)
+        {
             out.push(o);
         }
     }

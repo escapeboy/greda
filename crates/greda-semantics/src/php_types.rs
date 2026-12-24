@@ -64,6 +64,14 @@ const RELATION_METHODS: &[&str] = &[
     "morphToMany",
     "morphedByMany",
 ];
+/// Eloquent's own, which a repository's builder or collection seldom replaces.
+#[rustfmt::skip]
+const QUERY_METHODS: &[&str] = &[
+    "all", "count", "create", "delete", "each", "exists", "filter", "find", "findOrFail", "first",
+    "firstOrCreate", "firstOrFail", "fresh", "get", "insert", "isEmpty", "isNotEmpty", "latest",
+    "limit", "load", "map", "oldest", "orderBy", "paginate", "pluck", "query", "refresh", "save",
+    "sum", "toArray", "update", "updateOrCreate", "where", "whereIn", "with",
+];
 const DISPATCH: &[&str] = &[
     "dispatch",
     "dispatchIf",
@@ -269,6 +277,10 @@ struct Class {
     props: BTreeMap<String, Types>,
     /// While reading: properties the constructor sets to a parameter.
     given: Vec<(String, Types)>,
+    /// Properties without a type, known only from what the constructor puts there.
+    guessed: BTreeSet<String>,
+    /// Properties it assigns to through `$this`.
+    writes: BTreeSet<String>,
 }
 
 /// The declarations of one repository.
@@ -282,6 +294,10 @@ pub struct Project {
     refs: HashMap<String, Vec<usize>>,
     /// Names of the methods of classes that extend something outside the repository.
     open: HashSet<String>,
+    /// Properties assigned to through anything but `$this`.
+    written: BTreeSet<String>,
+    /// Classes that an anonymous class stands below.
+    unnamed: BTreeSet<String>,
     /// `scopeActive`, for every query scope.
     scopes: HashSet<String>,
     children: HashMap<String, Vec<String>>,
@@ -324,18 +340,25 @@ fn child<'t>(node: Node<'t>, kind: &str) -> Option<Node<'t>> {
 }
 
 /// The namespace and the imports of a stretch of a file.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Names {
     namespace: String,
     /// Alias in lower case → full name.
     uses: HashMap<String, String>,
     functions: HashMap<String, String>,
+    /// `T` of `@template T`, anywhere in the file: any class at all.
+    templates: HashSet<String>,
+    /// The class being read, for `self`.
+    this: Option<String>,
 }
 
 impl Names {
     /// What holds from the start of the file to its first `namespace`.
     fn read(root: Node<'_>, src: &[u8]) -> Self {
-        let mut names = Self::default();
+        let mut names = Self {
+            templates: templates(src),
+            ..Self::default()
+        };
         names.collect(root.named_child(0), src);
         names
     }
@@ -350,6 +373,7 @@ impl Names {
             Some(body) => body.named_child(0),
             None => definition.next_named_sibling(),
         };
+        names.templates = templates(src);
         names.collect(first, src);
         names
     }
@@ -374,6 +398,7 @@ impl Names {
 
     /// `use A\B, C\D as E;` and `use A\{B, C as D};`
     fn import(&mut self, statement: &str) {
+        let statement = without_comments(statement);
         let body = statement.trim_start_matches("use").trim_end_matches(';');
         let (prefix, list) = match body.split_once('{') {
             Some((prefix, list)) => (prefix.trim(), list.trim_end().trim_end_matches('}')),
@@ -450,12 +475,17 @@ impl Names {
                 }
                 continue;
             }
+            if matches!(part, "mixed" | "object") || self.templates.contains(part) {
+                add(&mut out, vec![Type::new(UNKNOWN)]);
+                continue;
+            }
             let (base, args) = match part.split_once('<') {
                 Some((base, args)) => (base.trim(), args.trim_end_matches('>')),
                 None => (part, ""),
             };
             let class = match base {
-                "self" | "static" | "$this" => STATIC.to_string(),
+                "self" => self.this.clone().unwrap_or_else(|| STATIC.to_string()),
+                "static" | "$this" => STATIC.to_string(),
                 "array" | "list" | "iterable" | "non-empty-array" | "non-empty-list" => {
                     "array".to_string()
                 }
@@ -470,17 +500,49 @@ impl Names {
             } else {
                 args.last()
             };
-            let of = held
-                .and_then(|a| self.types_at(a, depth + 1).into_iter().next())
-                .map(|t| t.class);
-            if class == "array" && of.is_none() {
+            let held = held.map(|a| self.types_at(a, depth + 1));
+            if let Some(held) = held.filter(|h| !h.is_empty()) {
+                for t in held {
+                    add(&mut out, vec![Type::holding(&class, &t.class)]);
+                }
                 continue;
             }
+            if class == "array" {
+                continue;
+            }
+            let of = None;
             let exact = false;
             add(&mut out, vec![Type { class, of, exact }]);
         }
         out
     }
+}
+
+fn templates(src: &[u8]) -> HashSet<String> {
+    let src = String::from_utf8_lossy(src);
+    src.match_indices("@template")
+        .chain(src.match_indices("-template"))
+        .filter_map(|(at, _)| {
+            let line = src[at..].lines().next()?;
+            line.split_whitespace().nth(1).map(str::to_string)
+        })
+        .collect()
+}
+
+fn without_comments(statement: &str) -> String {
+    let mut out = String::new();
+    let mut rest = statement;
+    while let Some(at) = rest.find(['/', '#']) {
+        out.push_str(&rest[..at]);
+        let end = if rest[at..].starts_with("/*") {
+            rest[at..].find("*/").map(|e| e + 2)
+        } else {
+            rest[at..].find('\n')
+        };
+        rest = &rest[at + end.unwrap_or(rest.len() - at)..];
+        out.push(' ');
+    }
+    out + rest
 }
 
 fn split_top<'a>(s: &'a str, separators: &[char]) -> Vec<&'a str> {
@@ -625,6 +687,8 @@ impl Project {
             for (name, class) in part.classes {
                 project.classes.entry(name).or_insert(class);
             }
+            project.written.extend(part.written);
+            project.unnamed.extend(part.unnamed);
             for (name, function) in part.functions {
                 project.functions.entry(name).or_insert(function);
             }
@@ -638,6 +702,11 @@ impl Project {
         if let Some(tree) = parse(src) {
             let names = Names::read(tree.root_node(), src);
             project.declarations(tree.root_node(), &names, src, 0);
+            let source = String::from_utf8_lossy(src);
+            project.written = writes(&source, "->");
+            if source.contains("new class") || source.contains("new readonly class") {
+                project.anonymous(tree.root_node(), names, src, 0);
+            }
         }
         project
     }
@@ -646,7 +715,11 @@ impl Project {
     pub fn shape(src: &[u8]) -> u64 {
         let project = Self::of_file(src);
         let mut hash = std::hash::DefaultHasher::new();
-        format!("{:?}{:?}", project.classes, project.functions).hash(&mut hash);
+        format!(
+            "{:?}{:?}{:?}{:?}",
+            project.classes, project.functions, project.written, project.unnamed
+        )
+        .hash(&mut hash);
         hash.finish()
     }
 
@@ -723,6 +796,15 @@ impl Project {
             }
         }
         self.children.values_mut().for_each(|c| c.sort());
+        let mut above: Vec<String> = std::mem::take(&mut self.unnamed).into_iter().collect();
+        while let Some(mut name) = above.pop() {
+            self.respell(&mut name);
+            if self.unnamed.insert(name.clone())
+                && let Some(c) = self.classes.get(&name)
+            {
+                above.extend(c.parents.iter().chain(&c.traits).cloned());
+            }
+        }
         // Everything below a class that is not in the repository.
         let mut below: Vec<&String> = self
             .children
@@ -743,6 +825,38 @@ impl Project {
         if let [only] = users.as_slice() {
             self.user = Some(only.clone());
         }
+    }
+
+    /// What the anonymous classes under `node` extend and implement.
+    fn anonymous(&mut self, node: Node<'_>, mut names: Names, src: &[u8], depth: usize) -> Names {
+        if depth > MAX_DEPTH {
+            return names;
+        }
+        for n in children(node) {
+            match n.kind() {
+                "namespace_definition" => names = Names::section(n, src),
+                "anonymous_class" => {
+                    for clause in ["base_clause", "class_interface_clause"] {
+                        for parent in child(n, clause).map(children).unwrap_or_default() {
+                            self.unnamed.insert(names.class(text(parent, src)));
+                        }
+                    }
+                }
+                _ => {}
+            }
+            names = self.anonymous(n, names, src, depth + 1);
+        }
+        names
+    }
+
+    /// The names `src` declares: classes and functions.
+    pub fn declared_in(src: &[u8]) -> Vec<String> {
+        let project = Self::of_file(src);
+        project
+            .classes
+            .into_keys()
+            .chain(project.functions.into_keys())
+            .collect()
     }
 
     /// PHP does not mind the case of a class name.
@@ -947,6 +1061,23 @@ impl Project {
         Some(out.into_iter().collect())
     }
 
+    /// Whether code outside `class` can assign to its property.
+    fn set_elsewhere(&self, class: &str, prop: &str) -> bool {
+        self.written.contains(prop)
+            || self.classes.iter().any(|(name, c)| {
+                name != class
+                    && c.writes.contains(prop)
+                    && (self.is_a(name, class) || self.is_a(class, name) || self.uses(class, name))
+            })
+    }
+
+    fn uses(&self, class: &str, used: &str) -> bool {
+        self.find(class, &mut HashSet::new(), &|_, c| {
+            c.traits.iter().any(|t| t == used).then_some(())
+        })
+        .is_some()
+    }
+
     fn has_scope(&self, scope: &str) -> bool {
         self.scopes.contains(scope)
     }
@@ -1025,7 +1156,17 @@ impl Project {
 fn read_class(node: Node<'_>, names: &Names, src: &[u8]) -> Class {
     let mut class = Class {
         is_enum: node.kind() == "enum_declaration",
+        writes: writes(text(node, src), "$this->"),
         ..Class::default()
+    };
+    // In a trait `self` is the class that uses it.
+    let this = node
+        .child_by_field_name("name")
+        .filter(|_| node.kind() != "trait_declaration")
+        .map(|n| names.in_namespace(text(n, src)));
+    let names = &Names {
+        this,
+        ..names.clone()
     };
     for clause in ["base_clause", "class_interface_clause"] {
         for n in child(node, clause).map(children).unwrap_or_default() {
@@ -1092,19 +1233,35 @@ fn read_class(node: Node<'_>, names: &Names, src: &[u8]) -> Class {
             } else {
                 types
             };
+            class.guessed.insert(prop);
         }
     }
     class
 }
 
+/// The properties `body` assigns to after `object`, which ends in `->`.
+fn writes(body: &str, object: &str) -> BTreeSet<String> {
+    body.match_indices(object)
+        .filter(|(at, _)| object != "->" || !body[..*at].ends_with("$this"))
+        .filter_map(|(at, _)| {
+            let rest = &body[at + object.len()..];
+            let end = rest.find(|c: char| !c.is_alphanumeric() && c != '_')?;
+            let (name, rest) = rest.split_at(end);
+            (!name.is_empty() && is_assigned(rest)).then(|| name.to_string())
+        })
+        .collect()
+}
+
+fn is_assigned(rest: &str) -> bool {
+    let rest = rest.trim_start();
+    let rest = rest.strip_prefix("??").unwrap_or(rest);
+    rest.starts_with('=') && !rest.starts_with("==") && !rest.starts_with("=>")
+}
+
 /// How often `$this->prop` is assigned to in `body`.
 fn assignments(body: &str, prop: &str) -> usize {
     body.match_indices(&format!("$this->{prop}"))
-        .filter(|(at, found)| {
-            let rest = body[at + found.len()..].trim_start();
-            let rest = rest.strip_prefix("??").unwrap_or(rest);
-            rest.starts_with('=') && !rest.starts_with("==") && !rest.starts_with("=>")
-        })
+        .filter(|(at, found)| is_assigned(&body[at + found.len()..]))
         .count()
 }
 
@@ -1308,8 +1465,15 @@ struct Learned {
     returns: HashMap<String, Types>,
     /// Method → the parts of `return [$owner, $event];`.
     tuples: HashMap<String, Vec<Types>>,
+    /// Methods that return something else too.
+    untupled: HashSet<String>,
     /// (class, or file in a Pest test; property) → what is assigned to it.
     props: HashMap<(String, String), Types>,
+}
+
+/// The key that marks a variable taken by reference.
+fn shared(variable: &str) -> String {
+    format!("&{variable}")
 }
 
 /// Follows the types through one file.
@@ -1338,8 +1502,9 @@ struct Reader<'a> {
     learning: Learned,
     /// Every assignment so far in this function.
     assigned: Vec<(String, Types)>,
-    /// The states at each `break` and `continue` of the loop being read.
-    jumps: Vec<Scope>,
+    /// The states at each `break` and `continue` of the loop being read, with how many
+    /// loops each leaves.
+    jumps: Vec<(usize, Scope)>,
     /// Reading a loop only for what it assigns.
     settling: bool,
 }
@@ -1378,7 +1543,7 @@ impl Reader<'_> {
                         .next()
                         .filter(|v| v.starts_with('$'))
                     {
-                        let types = self.project.respelled(self.names.types(written));
+                        let types = self.here(self.names.types(written));
                         self.assign(scope, var, types);
                     }
                 }
@@ -1503,7 +1668,7 @@ impl Reader<'_> {
             "reference_assignment_expression" => {
                 self.walk_children(node, scope);
                 for side in [field("left"), field("right")].into_iter().flatten() {
-                    self.weaken(side, scope);
+                    self.share(side, scope);
                 }
             }
             "global_declaration" => self.forget(node, scope),
@@ -1524,7 +1689,9 @@ impl Reader<'_> {
                 scope.insert(DEAD.to_string(), Vec::new());
             }
             "break_statement" | "continue_statement" => {
-                self.jumps.push(scope.clone());
+                let levels = node.named_child(0).map(|n| text(n, self.src).parse());
+                let levels = levels.and_then(|n| n.ok()).unwrap_or(1);
+                self.jumps.push((levels, scope.clone()));
                 scope.insert(DEAD.to_string(), Vec::new());
             }
             "if_statement" => self.branches(node, scope),
@@ -1568,7 +1735,7 @@ impl Reader<'_> {
             }
             "object_creation_expression" => {
                 for t in self.infer(node, scope) {
-                    self.reaches(&t.class, "__construct");
+                    self.reaches_below(&t, "__construct");
                 }
                 self.walk_children(node, scope);
                 self.by_reference("__construct", node, scope);
@@ -1586,7 +1753,7 @@ impl Reader<'_> {
                         None => self.infer(*class, scope),
                     };
                     for t in of {
-                        self.reaches(&t.class, method);
+                        self.reaches_below(&t, method);
                     }
                 }
                 self.walk_children(node, scope);
@@ -1689,7 +1856,7 @@ impl Reader<'_> {
             self.walk_children(case, &mut state);
             fallen = Some(state);
         }
-        let mut ends = std::mem::replace(&mut self.jumps, outer);
+        let mut ends = self.landed(outer);
         ends.extend(fallen);
         if !has_default {
             ends.push(scope.clone());
@@ -1805,6 +1972,19 @@ impl Reader<'_> {
         self.named.clone().unwrap_or_else(|| self.file.to_string())
     }
 
+    /// The states that leave this loop only; the others go on to the `outer` one.
+    fn landed(&mut self, outer: Vec<(usize, Scope)>) -> Vec<Scope> {
+        let mut here = Vec::new();
+        for (levels, state) in std::mem::replace(&mut self.jumps, outer) {
+            if levels > 1 {
+                self.jumps.push((levels - 1, state));
+            } else {
+                here.push(state);
+            }
+        }
+        here
+    }
+
     fn walk_some(&mut self, node: Option<Node<'_>>, scope: &mut Scope) {
         if let Some(node) = node {
             self.walk(node, scope);
@@ -1812,6 +1992,12 @@ impl Reader<'_> {
     }
 
     fn assign(&mut self, scope: &mut Scope, name: &str, types: Types) {
+        // Another name can change it at any time.
+        let types = if scope.contains_key(&shared(name)) {
+            combine([types, Vec::new()])
+        } else {
+            types
+        };
         self.assigned.push((name.to_string(), types.clone()));
         scope.insert(name.to_string(), types);
     }
@@ -1822,6 +2008,13 @@ impl Reader<'_> {
             let name = text(node, self.src);
             let known = scope.get(name).cloned().unwrap_or_default();
             self.assign(scope, name, combine([known, Vec::new()]));
+        }
+    }
+
+    fn share(&mut self, node: Node<'_>, scope: &mut Scope) {
+        if node.kind() == "variable_name" {
+            self.assign(scope, &shared(text(node, self.src)), Vec::new());
+            self.weaken(node, scope);
         }
     }
 
@@ -1836,6 +2029,15 @@ impl Reader<'_> {
         self.depth += 1;
         if node.kind() == "variable_name" {
             self.assign(scope, text(node, self.src), Vec::new());
+        } else if let Some(prop) = text(node, self.src)
+            .strip_prefix("$this->")
+            .filter(|p| is_name(p))
+        {
+            let key = (self.owner(), prop.to_string());
+            add(
+                self.learning.props.entry(key).or_default(),
+                vec![Type::new(UNKNOWN)],
+            );
         } else if self.depth <= MAX_DEPTH {
             for n in children(node) {
                 self.forget(n, scope);
@@ -1919,7 +2121,7 @@ impl Reader<'_> {
         self.settling = settling;
         let mut end = entry.clone();
         body(self, &mut end);
-        let mut ends = std::mem::replace(&mut self.jumps, outer);
+        let mut ends = self.landed(outer);
         ends.push(end);
         if can_skip {
             ends.push(scope.clone());
@@ -2017,6 +2219,8 @@ impl Reader<'_> {
                     }
                 }
             }
+        } else {
+            self.learning.untupled.insert(self.enclosing.clone());
         }
         let types = self.infer(value, scope);
         let types = if types.is_empty() {
@@ -2035,8 +2239,12 @@ impl Reader<'_> {
             direct.iter().map(|e| self.infer(*e, scope)).collect()
         } else {
             self.called(right, scope)
-                .and_then(|method| self.learned.tuples.get(&method))
-                .cloned()
+                .and_then(|method| {
+                    let parts = self.learned.tuples.get(&method)?.iter().cloned();
+                    let partly = self.learned.untupled.contains(&method);
+                    let unknown = |p| if partly { combine([p, Vec::new()]) } else { p };
+                    Some(parts.map(unknown).collect())
+                })
                 .unwrap_or_default()
         };
         self.forget(left, scope);
@@ -2061,10 +2269,18 @@ impl Reader<'_> {
         }
     }
 
+    /// Declared types as seen from the current code: `self` is this class.
+    fn here(&self, types: Types) -> Types {
+        match self.this().first() {
+            Some(this) => self.bound(&types, this),
+            None => self.project.respelled(types),
+        }
+    }
+
     fn parameters(&self, params: Option<Node<'_>>, doc: &str) -> Vec<(String, Types)> {
         let mut params = param_types(&self.names, params, doc, self.src);
         for (_, types) in &mut params {
-            *types = self.project.respelled(std::mem::take(types));
+            *types = self.here(std::mem::take(types));
         }
         params
     }
@@ -2101,15 +2317,15 @@ impl Reader<'_> {
 
     /// `given`: what the caller passes as the first argument, for an untyped one.
     fn closure(&mut self, node: Node<'_>, scope: &mut Scope, given: Types) {
-        let shared: Vec<Node<'_>> = child(node, "anonymous_function_use_clause")
+        let by_reference: Vec<Node<'_>> = child(node, "anonymous_function_use_clause")
             .map(children)
             .unwrap_or_default()
             .into_iter()
             .filter(|n| n.kind() == "by_ref")
             .filter_map(|n| n.named_child(0))
             .collect();
-        for variable in shared {
-            self.weaken(variable, scope);
+        for variable in by_reference {
+            self.share(variable, scope);
         }
         let mut inner = scope.clone();
         inner.remove(DEAD);
@@ -2141,6 +2357,17 @@ impl Reader<'_> {
                 format!("{declaring}::{method}"),
                 true,
             ));
+        }
+    }
+
+    /// The same, on an object that can be of a subclass.
+    fn reaches_below(&mut self, on: &Type, method: &str) {
+        self.reaches(&on.class, method);
+        if !on.exact {
+            let below = self.project.implementations(&on.class, method);
+            for target in below.unwrap_or_default() {
+                self.extra.push((self.enclosing.clone(), target, true));
+            }
         }
     }
 
@@ -2276,7 +2503,7 @@ impl Reader<'_> {
 
     /// A job runs its `handle`; an event runs its listeners.
     fn dispatched(&mut self, class: &str) {
-        self.reaches(class, "handle");
+        self.reaches_below(&Type::new(class), "handle");
         for listener in self.project.listeners.get(class).into_iter().flatten() {
             self.extra
                 .push((self.enclosing.clone(), listener.clone(), true));
@@ -2289,6 +2516,9 @@ impl Reader<'_> {
         };
         if !matches!(function.kind(), "name" | "qualified_name") {
             self.walk(function, scope);
+            for t in self.infer(function, scope) {
+                self.reaches_below(&t, "__invoke");
+            }
             self.walk_arguments(node, scope, &Vec::new());
             return;
         }
@@ -2509,7 +2739,7 @@ impl Reader<'_> {
                 let key = (owner.clone(), name.to_string());
                 let found = self.learned.props.get(&key).cloned().unwrap_or_default();
                 // A class below or above this one can set it too.
-                let elsewhere = self.project.children.contains_key(&owner)
+                let elsewhere = self.project.set_elsewhere(&owner, name)
                     || self.project.classes.get(&owner).is_some_and(|c| {
                         !c.props.contains_key(name) && self.project.property(&owner, name).is_some()
                     });
@@ -2603,7 +2833,20 @@ impl Reader<'_> {
         }
         self.project
             .property(&on.class, name)
-            .map(|types| self.bound(types, on))
+            .map(|types| {
+                let types = self.bound(types, on);
+                let guessed = |_: &str, c: &Class| c.guessed.contains(name).then_some(());
+                let project = self.project;
+                if project
+                    .find(&on.class, &mut HashSet::new(), &guessed)
+                    .is_some()
+                    && project.set_elsewhere(&on.class, name)
+                {
+                    combine([types, Vec::new()])
+                } else {
+                    types
+                }
+            })
             .unwrap_or_default()
     }
 
@@ -2754,6 +2997,7 @@ impl Reader<'_> {
                 | "append" => {
                     vec![on.clone()]
                 }
+                _ if method.starts_with("get") && method != "get" => Vec::new(),
                 _ => queried(&Type::holding(BUILDER, class), method),
             };
         }
@@ -2761,7 +3005,14 @@ impl Reader<'_> {
             return queried(on, method);
         }
         if on.is_list() {
-            return listed(on, method);
+            let mut out = listed(on, method);
+            if matches!(
+                method,
+                "merge" | "concat" | "push" | "prepend" | "put" | "union" | "replace" | "add"
+            ) {
+                out.push(Type::holding(&on.class, UNKNOWN));
+            }
+            return out;
         }
         Vec::new()
     }
@@ -2789,6 +3040,8 @@ impl Reader<'_> {
             if query.is_query() {
                 match method {
                     _ if MODEL_EVENTS.contains(&method) => out.push(t.clone()),
+                    // Its own method: what it passes is its own business.
+                    _ if self.project.method(&t.class, method).is_some() => {}
                     "each" | "eachById" | "map" => out.extend(query.element()),
                     "chunk" | "chunkById" => {
                         out.extend(query.of.as_deref().map(|of| Type::holding(COLLECTION, of)));
@@ -2828,6 +3081,7 @@ impl Reader<'_> {
             return (vec![original], false);
         }
         let fixed = fixed || on.exact;
+        let named = !project.unnamed.contains(class);
         let below = |mut out: Vec<String>| match project.implementations(class, method) {
             Some(found) => {
                 for f in found {
@@ -2835,7 +3089,7 @@ impl Reader<'_> {
                         out.push(f);
                     }
                 }
-                (out, true)
+                (out, named)
             }
             None => (out, false),
         };
@@ -2864,7 +3118,12 @@ impl Reader<'_> {
             let scope = format!("scope{}", capitalised(method));
             for name in [scope.as_str(), method] {
                 if let Some((declaring, _)) = project.method(model, name) {
-                    return (vec![format!("{declaring}::{name}")], true);
+                    let mut out = vec![format!("{declaring}::{name}")];
+                    let below = project.implementations(model, name);
+                    let all = below.is_some();
+                    out.extend(below.unwrap_or_default());
+                    out.dedup();
+                    return (out, all);
                 }
             }
         }
@@ -2880,17 +3139,20 @@ impl Reader<'_> {
             .any(|m| project.method(class, m).is_some());
         let outside = project.outside(class).map(|c| format!("{c}::{method}"));
         // Nothing in the repository declares it, so there is no contract to go by.
-        let certain = outside.is_some() && !magic;
+        let unmapped = outside
+            .as_ref()
+            .is_some_and(|o| o.contains("\\Facades\\Facade::"));
+        let certain = outside.is_some() && !magic && !unmapped;
         let (targets, all) = if fixed {
             (outside.into_iter().collect(), true)
         } else {
             below(outside.into_iter().collect())
         };
         // `Authenticatable $user` is `App\Models\User` by way of a class in `vendor/`.
-        let hidden = !fixed
-            && !project.classes.contains_key(class)
-            && !on.is_query()
-            && !on.is_list()
+        let hidden = (!fixed || project.is_model(class))
+            && (!project.classes.contains_key(class) || project.is_model(class))
+            && !(on.is_query() || on.is_list() || project.is_model(class))
+                | !QUERY_METHODS.contains(&method)
             && !class.contains("Carbon")
             && !on.is(TEST_RESPONSE)
             && !on.is(LIVEWIRE_TEST)

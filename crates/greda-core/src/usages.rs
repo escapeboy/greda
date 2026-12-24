@@ -48,6 +48,15 @@ pub struct Caller {
     pub calls: Vec<Line>,
 }
 
+/// Calls of the same name that were placed on another class.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Elsewhere {
+    pub target: String,
+    pub callers: usize,
+    /// Whether the repository defines `target`.
+    pub defined: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Callers {
     /// The full name the question resolved to.
@@ -57,6 +66,9 @@ pub struct Callers {
     /// Where the repository does not define `symbol` and nothing calls it by its full
     /// name: calls of a method so named that reach nothing the repository defines.
     pub unplaced: Vec<Caller>,
+    /// Where the other calls of this name went, first the targets that the repository
+    /// does not define: a call that was placed wrongly is in here, never lost.
+    pub elsewhere: Vec<Elsewhere>,
     pub templates: Vec<TemplateLine>,
     pub truncated: bool,
 }
@@ -84,6 +96,7 @@ pub fn callers(
         callers: Vec::new(),
         possible: Vec::new(),
         unplaced: Vec::new(),
+        elsewhere: Vec::new(),
         templates: Vec::new(),
         truncated: walk.truncated,
         symbol,
@@ -111,12 +124,40 @@ pub fn callers(
     {
         out.unplaced = unplaced(conn, &mut files, &out.symbol)?.0;
     }
+    if split {
+        out.elsewhere = elsewhere(conn, &out.symbol)?;
+    }
     if out.symbol.contains("::") {
         let templates = Templates::read(root);
         out.templates = templates.uses(trace::local_name(&out.symbol));
         out.templates.truncate(TEMPLATE_LINES);
     }
     Ok(out)
+}
+
+/// Other targets listed.
+const ELSEWHERE_LISTED: usize = 20;
+
+fn elsewhere(conn: &Connection, symbol: &str) -> Result<Vec<Elsewhere>> {
+    let member = format!("::{}", trace::local_name(symbol));
+    let mut stmt = conn.prepare_cached(
+        "SELECT dst.qname, count(DISTINCT e.src), dst.file != '' FROM nodes dst
+           JOIN edges e ON e.dst = dst.id AND e.edge_type = 'CALLS'
+          WHERE substr(dst.qname, -length(?1)) = ?1
+            AND dst.qname != ?2 AND substr(dst.qname, -length(?2) - 1) != '\\' || ?2
+          GROUP BY dst.id ORDER BY 3, 2 DESC, 1 LIMIT ?3",
+    )?;
+    let rows = stmt.query_map(
+        rusqlite::params![member, symbol, ELSEWHERE_LISTED as i64],
+        |r| {
+            Ok(Elsewhere {
+                target: r.get(0)?,
+                callers: r.get::<_, i64>(1)? as usize,
+                defined: r.get(2)?,
+            })
+        },
+    )?;
+    Ok(rows.collect::<std::result::Result<_, _>>()?)
 }
 
 /// Callers listed for a name that is not defined: one like `get` has thousands.
@@ -335,6 +376,33 @@ mod tests {
         assert_eq!(found("Pay::dispatch($o);", "J\\Pay::handle"), [10]);
         assert_eq!(found("->call('save')", "L\\Form::save"), [10]);
         assert!(found("public function pay() {", "S::pay").is_empty());
+    }
+
+    #[test]
+    fn calls_placed_on_another_class_are_reported() {
+        let store = crate::graph::Store::open_in_memory().unwrap();
+        let mut writer = crate::graph::GraphWriter::new();
+        for (from, to) in [("C::go", "Vendor\\P::run"), ("D::go", "App\\A::run")] {
+            let edge = crate::model::EdgeRecord {
+                src_qname: from.into(),
+                dst_qname: to.into(),
+                edge_type: crate::model::EdgeType::Calls,
+                provenance: Provenance::Typed,
+                confidence: 1.0,
+            };
+            writer
+                .apply(store.conn(), &crate::model::GraphOp::Edge(edge))
+                .unwrap();
+        }
+        writer.finish(store.conn()).unwrap();
+        for symbol in ["App\\A::run", "A::run"] {
+            let found = elsewhere(store.conn(), symbol).unwrap();
+            let targets: Vec<_> = found
+                .iter()
+                .map(|e| (e.target.as_str(), e.callers))
+                .collect();
+            assert_eq!(targets, [("Vendor\\P::run", 1)]);
+        }
     }
 
     #[test]

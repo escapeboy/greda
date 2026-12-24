@@ -522,6 +522,12 @@ pub fn put_callers(
             "The symbol is not defined, but these call a method of this name that the code does not define either. After a rename or removal they are the calls left to change."
         );
     }
+    if !found.elsewhere.is_empty() {
+        out["elsewhere"] = json!(found.elsewhere);
+        out["elsewhere_note"] = json!(
+            "Calls of the same name that were placed on another class. If one of these could be this symbol (a target with `defined: false` is the likeliest), ask for the callers of that target."
+        );
+    }
     if !found.templates.is_empty() {
         out["templates"] = json!(found.templates);
         out["templates_note"] =

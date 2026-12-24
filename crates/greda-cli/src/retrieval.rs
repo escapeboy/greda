@@ -104,6 +104,12 @@ pub fn run_trace(db: &Path, repo: Option<&str>, symbol: &str, mode: &str) -> Res
                 Provenance::Heuristic,
                 LIMIT,
             )?;
+            for e in &found.elsewhere {
+                eprintln!(
+                    "same name, other class: {} ({} callers)",
+                    e.target, e.callers
+                );
+            }
             let certain = found.callers.iter().map(|u| (u, true));
             let hits: Vec<_> = certain
                 .chain(found.possible.iter().map(|u| (u, false)))

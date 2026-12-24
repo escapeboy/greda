@@ -20,25 +20,29 @@ docblocks, `new`, `app(X::class)`, assignments, `instanceof`, `foreach`, enums, 
 Eloquent queries, relations and scopes, facades through the maps of ADR-0009.
 
 - An edge found this way has provenance `typed`, between `facade` and `lsp`.
-- **It says nothing when it does not know.** A receiver without a declared class keeps
+- **It aims to say nothing when it does not know.** A receiver without a declared class keeps
   its bare-name edge, and `greda_trace` reports it apart, as `possible`. So does one
   where only some of the types are known: one branch of an `if`, a variable passed by
   reference, an interface from `vendor/` that a class here may implement indirectly.
 - A call on a class also reaches the methods that override it in the classes below.
   More than 32 of them, and the call is `possible` instead.
 - When every call behind a bare-name edge is answered, that edge is deleted.
+- **A wrong answer stays visible.** No list of rules covers all of PHP, so a call can
+  still be placed on the wrong class. The callers of a symbol therefore come with
+  `elsewhere`: the other classes on which calls of the same name were placed, those the
+  repository does not define first.
 - Laravel calls that are not written as calls are edges too: a dispatched job runs
   `handle`, an event runs its listeners, a Livewire test runs the action it names, and
   `with('items.product')` runs the relation methods.
 - A changed file is read again. When its declarations changed, every file is, and those
-  with another answer are written again. The refreshed graph equals a fresh index.
+  with another answer are written again, as are files that declare the same class.
 - It is part of the default index. `--mode fast` leaves it out.
 
 ## Why this is not the treadmill of ADR-0004
 
 It reads what the code declares and stops there: no generics solver, no inference from
 usage across files, no stubs for the standard library. When a rule is missing, the
-answer is `possible`, not a wrong class.
+answer should be `possible`, not a wrong class.
 
 ## Measured
 
@@ -56,10 +60,18 @@ Two samples of the edges counted as wrong were checked against the source. In 32
 as ordinary calls, all were correct. Of 94 without a call expression, all were relation
 names, relation properties read, or events that reach their listeners.
 
-Full indexing of `laravel/framework` `src` takes about 1.6 times as long as `--mode fast`, and four times the CPU.
+Full indexing of `laravel/framework` `src` takes 1.2 to 1.6 times as long as
+`--mode fast`, and about five times the CPU.
+
+The PHP edges of a refreshed graph were compared with those of a fresh index after 88
+random edits in the four applications and in 14 written cases. They were the same.
 
 ## Costs
 
 1. PHP and Laravel rules to maintain as both change.
 2. Classes in `vendor/` are not read. A method that returns a vendor type ends the chain
    unless a rule covers it.
+3. Known to be missed: a method called in another letter case, a trait method that a
+   subclass renames to override its parent's, `extract()`, variable variables, reflection.
+   A call on a class whose parent in `vendor/` forwards it through `__call` is shown
+   under that parent, in `elsewhere`.

@@ -254,3 +254,32 @@ fn since_covers_committed_changes_and_ignores_unindexed_files() {
         .is_err()
     );
 }
+
+#[test]
+fn a_file_renamed_in_git_still_shows_the_method_it_lost() {
+    let repo = tempfile::tempdir().unwrap();
+    let write = |file: &str, body: &str| std::fs::write(repo.path().join(file), body).unwrap();
+    let class = |method: &str| {
+        format!(
+            "<?php\nclass A {{\n    function one() {{ return 1; }}\n    function two() {{ return 2; }}\n    function {method}() {{}}\n}}\n"
+        )
+    };
+    write("a.php", &class("gone"));
+    write(
+        "b.php",
+        "<?php\nfunction b($a) {\n    return $a->gone();\n}\n",
+    );
+    git(repo.path(), &["init", "-q"]);
+    git(repo.path(), &["add", "."]);
+    git(repo.path(), &["commit", "-qm", "first"]);
+    git(repo.path(), &["mv", "a.php", "moved.php"]);
+    write("moved.php", &class("kept"));
+    git(repo.path(), &["add", "."]);
+
+    let mut store = Store::open_in_memory().unwrap();
+    crate::index::index_project(repo.path(), &mut store).unwrap();
+    let report = compute(repo.path(), &mut store).unwrap();
+    let gone = report.removed.iter().find(|r| r.qname == "A::gone");
+    let gone = gone.unwrap_or_else(|| panic!("{:?}", report.removed));
+    assert_eq!(gone.still_called_from[0].qname, "b");
+}

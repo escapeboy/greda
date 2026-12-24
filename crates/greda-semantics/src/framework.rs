@@ -38,7 +38,9 @@ pub struct FrameworkResolve {
 
 /// Resolve the calls of every PHP file under `root` into `store`.
 pub fn resolve_framework(root: &Path, store: &Store) -> Result<FrameworkResolve> {
-    let done = write_all(store, read_calls(root, &walk_php(root))?)?;
+    let read = read_calls(root, &walk_php(root))?;
+    write_sharing(store, &read)?;
+    let done = write_all(store, read)?;
     greda_core::schema::set_meta(store.conn(), CALLS_RESOLVED, "1")?;
     Ok(done)
 }
@@ -76,7 +78,13 @@ pub fn after_change(root: &Path, store: &mut Store, changed: &[String]) -> Resul
         // is cheap, and only those with another answer are written.
         read_calls(root, &walk_php(root))?
     } else {
-        let paths: Vec<PathBuf> = changed
+        let mut files: Vec<String> = changed.to_vec();
+        for file in changed {
+            files.extend(sharing(store, file)?);
+        }
+        files.sort();
+        files.dedup();
+        let paths: Vec<PathBuf> = files
             .iter()
             .filter(|f| f.ends_with(".php"))
             .filter_map(|f| greda_core::registry::file_in_repo(root, f))
@@ -86,7 +94,14 @@ pub fn after_change(root: &Path, store: &mut Store, changed: &[String]) -> Resul
         }
         read_calls(root, &paths)?
     };
-    let mut stale = HashSet::new();
+    let mut group: Vec<String> = Vec::new();
+    for file in changed {
+        group.extend(sharing(store, file)?);
+    }
+    let mut stale: HashSet<String> = group.into_iter().collect();
+    if declarations {
+        write_sharing(store, &read)?;
+    }
     for r in &read {
         let known = greda_core::schema::get_meta(store.conn(), &calls_key(&r.file))?;
         if is_changed(&r.file) || known.as_ref() != Some(&r.hash) {
@@ -98,12 +113,69 @@ pub fn after_change(root: &Path, store: &mut Store, changed: &[String]) -> Resul
         let routes = read.iter().filter(|r| r.routes.is_some());
         stale.extend(routes.map(|r| r.file.clone()));
     }
+    // Files that declare one name share its node, so they are written together.
+    let mut queue: Vec<String> = stale.iter().cloned().collect();
+    while let Some(file) = queue.pop() {
+        for other in sharing(store, &file)? {
+            if stale.insert(other.clone()) {
+                queue.push(other);
+            }
+        }
+    }
     read.retain(|r| stale.contains(&r.file));
-    let mut dependents: Vec<String> = stale.into_iter().filter(|f| !is_changed(f)).collect();
+    let alone = stale.iter().all(is_changed);
+    let mut dependents: Vec<String> = stale.into_iter().collect();
     dependents.sort();
+    if alone {
+        dependents.clear();
+    }
+    for file in &dependents {
+        store.conn().execute(
+            "DELETE FROM edges WHERE src IN (SELECT id FROM nodes WHERE file = ?1)",
+            [file],
+        )?;
+    }
     // Brings back the edges by bare name that the last pass had answered.
     greda_core::index::reindex_files(root, &dependents, store)?;
     write_all(store, read)?;
+    Ok(())
+}
+
+fn sharing_key(file: &str) -> String {
+    format!("sharing:{file}")
+}
+
+/// The files that declare a class or function `file` declares too.
+fn sharing(store: &Store, file: &str) -> Result<Vec<String>> {
+    let stored = greda_core::schema::get_meta(store.conn(), &sharing_key(file))?;
+    Ok(stored
+        .map(|files| files.lines().map(str::to_string).collect())
+        .unwrap_or_default())
+}
+
+/// `read`: every PHP file.
+fn write_sharing(store: &Store, read: &[Resolved]) -> Result<()> {
+    let mut by_name: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for r in read {
+        for name in &r.declares {
+            by_name.entry(name).or_default().push(&r.file);
+        }
+    }
+    let mut shared: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for files in by_name.values().filter(|f| f.len() > 1) {
+        for file in files {
+            let others = shared.entry(file).or_default();
+            others.extend(files.iter().filter(|f| *f != file));
+        }
+    }
+    store
+        .conn()
+        .execute("DELETE FROM greda_meta WHERE key LIKE 'sharing:%'", [])?;
+    for (file, mut others) in shared {
+        others.sort_unstable();
+        others.dedup();
+        greda_core::schema::set_meta(store.conn(), &sharing_key(file), &others.join("\n"))?;
+    }
     Ok(())
 }
 
@@ -168,6 +240,7 @@ fn read_calls(root: &Path, files: &[PathBuf]) -> Result<Vec<Resolved>> {
                 calls,
                 hash: format!("{:x}", hash.finish()),
                 shape: shape(&src),
+                declares: Project::declared_in(&src),
                 routes: rel
                     .starts_with("routes/")
                     .then(|| String::from_utf8_lossy(&src).into_owned()),
@@ -204,6 +277,7 @@ fn write(store: &Store, read: Vec<Resolved>) -> Result<FrameworkResolve> {
         hash,
         shape,
         routes,
+        declares: _,
     } in read
     {
         // A caller often makes the same call several times.
@@ -257,6 +331,8 @@ struct Resolved {
     /// Of `calls`.
     hash: String,
     shape: String,
+    /// Its classes and functions.
+    declares: Vec<String>,
     /// The source, if it registers routes.
     routes: Option<String>,
 }
@@ -484,6 +560,49 @@ class PostController
         assert_eq!(facade(&store), 2);
         assert!(!refresh(dir.path(), &mut store).unwrap().is_empty());
         assert_eq!(facade(&store), 2, "a refreshed file keeps its facade edges");
+    }
+
+    /// A class in two files is one node, so an edit of one file must not drop the
+    /// edges of the other.
+    #[test]
+    fn files_that_share_a_class_are_refreshed_together() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, body: &str, age: u64| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, format!("<?php\nnamespace App;\n{body}\n")).unwrap();
+            let time = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+            let file = std::fs::File::options().write(true).open(path).unwrap();
+            file.set_modified(time).unwrap();
+        };
+        write("A.php", "class A { function run() {} }", 100);
+        write(
+            "b1.php",
+            "class C { function go(A $a) { $a->run(); } }",
+            100,
+        );
+        write("b2.php", "class C { function go($a) { $a->run(); } }", 100);
+        let mut store = Store::open_in_memory().unwrap();
+        greda_core::index::index_project(dir.path(), &mut store).unwrap();
+        greda_core::index::mark_indexed(
+            store.conn(),
+            std::time::SystemTime::now() - std::time::Duration::from_secs(50),
+        )
+        .unwrap();
+        resolve_framework(dir.path(), &store).unwrap();
+        let calls = |store: &Store| -> Vec<String> {
+            let hits = greda_core::trace::callees(store.conn(), "App\\C::go").unwrap();
+            let mut names: Vec<_> = hits.into_iter().map(|h| h.qname).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(calls(&store), ["App\\A::run", "run"]);
+        write(
+            "b1.php",
+            "class C { function go(A $a) { $a->run(); $x = 1; } }",
+            0,
+        );
+        assert_eq!(refresh(dir.path(), &mut store).unwrap(), ["b1.php"]);
+        assert_eq!(calls(&store), ["App\\A::run", "run"]);
     }
 
     #[test]

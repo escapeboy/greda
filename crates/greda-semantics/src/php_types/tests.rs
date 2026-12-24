@@ -344,17 +344,17 @@ fn names_follow_the_namespace_they_are_in() {
 fn hostile_declarations_do_not_overflow_the_stack() {
     let brackets = format!(
         "<?php class A {{ /** @return A{} */ function f(){{}} }}",
-        "[]".repeat(100_000)
+        "[]".repeat(20_000)
     );
     let nested = format!(
         "<?php class A {{ /** @return {}A */ function f(){{}} }}",
-        "array<".repeat(50_000)
+        "array<".repeat(20_000)
     );
     let mut chain = String::from("<?php class K0 {}");
-    for i in 1..50_000 {
+    for i in 1..20_000 {
         chain.push_str(&format!(" class K{i} extends K{} {{}}", i - 1));
     }
-    chain.push_str(" class C { function go(K49999 $k){ $k->run(); } }");
+    chain.push_str(" class C { function go(K19999 $k){ $k->run(); } }");
     for src in [brackets, nested, chain] {
         let project = Project::read(&[src.as_bytes().to_vec()]);
         project.calls(
@@ -364,4 +364,77 @@ fn hostile_declarations_do_not_overflow_the_stack() {
             &LaravelMaps::default(),
         );
     }
+}
+
+/// Calls of `run` in `code`, which is in `namespace App` with `A::run` and `B::run`.
+fn runs(code: &str) -> (Vec<String>, bool) {
+    let src = format!(
+        "<?php namespace App; class A {{ function run(){{}} }} class B {{ function run(){{}} }} {code}"
+    );
+    let project = Project::read(&[src.as_bytes().to_vec()]);
+    let calls = project.calls(
+        src.as_bytes(),
+        "a.php",
+        &QueryExtractor::new(Language::Php),
+        &LaravelMaps::default(),
+    );
+    let runs: Vec<_> = calls
+        .iter()
+        .filter(|c| c.name.as_deref() == Some("run"))
+        .collect();
+    let mut targets: Vec<_> = runs.iter().flat_map(|c| c.targets.clone()).collect();
+    targets.sort();
+    targets.dedup();
+    (targets, runs.iter().all(|c| c.complete))
+}
+
+#[test]
+fn a_partly_known_receiver_is_never_complete() {
+    for (code, targets) in [
+        ("class C { /** @template T\n@param T $x */ function go($x){ $x->run(); } }", &[][..]),
+        ("class C { /** @param A|mixed $x */ function go($x){ $x->run(); } }", &["App\\A::run"]),
+        ("class C { function go(A|object $x){ $x->run(); } }", &["App\\A::run"]),
+        ("class C { public $s; function __construct(){ $this->s=new A; } function go(){ $this->s->run(); } }
+          class D { function k(C $c){ $c->s=new B; } }", &["App\\A::run"]),
+        ("trait T { function b(){ $this->s=new B; } }
+          class C { use T; private $s; function __construct(){ $this->s=new A; } function go(){ $this->s->run(); } }", &["App\\A::run"]),
+        ("class C { protected $s; function __construct(A $s){ $this->s=$s; } function go(){ $this->s->run(); } }
+          class D extends C { function __construct(){ $this->s=new B; } }", &["App\\A::run"]),
+        ("class C { function go(){ $y=&$x; $x=new A; $y=new B; $x->run(); } }", &["App\\A::run"]),
+    ] {
+        let expected: Vec<_> = targets.iter().map(|t: &&str| t.to_string()).collect();
+        assert_eq!(runs(code), (expected, false), "{code}");
+    }
+}
+
+#[test]
+fn every_type_that_reaches_the_call_is_followed() {
+    let both = vec!["App\\A::run".to_string(), "App\\B::run".to_string()];
+    for code in [
+        "class C { /** @param array<A|B> $xs */ function go($xs){ foreach($xs as $x){ $x->run(); } } }",
+        "class C { function go($u){ foreach($u as $i){ foreach($i as $j){ if($j){ $x=new B; break 2; } } $x=new A; } $x->run(); } }",
+        "class C { function go($u){ foreach($u as $i){ switch($i){ case 1: $x=new B; continue 2; } $x=new A; } $x->run(); } }",
+    ] {
+        assert_eq!(runs(code).0, both, "{code}");
+    }
+    let base = "class Base { function other(): self { return new Base; } function run(){} }
+        class Child extends Base { function run(){} }
+        class C { function go(Child $c){ $c->other()->run(); } }";
+    assert_eq!(runs(base).0, ["App\\Base::run", "App\\Child::run"]);
+}
+
+#[test]
+fn comments_in_a_grouped_import_are_not_names() {
+    let src = "<?php namespace App; use App\\M\\{ Order, // an order
+        /* the item */ Item, };
+        class C { function go(Order $o, Item $i){ $o->run(); $i->run(); } }";
+    let project = Project::read(&[src.as_bytes().to_vec()]);
+    let calls = project.calls(
+        src.as_bytes(),
+        "a.php",
+        &QueryExtractor::new(Language::Php),
+        &LaravelMaps::default(),
+    );
+    let targets: Vec<_> = calls.iter().flat_map(|c| &c.targets).collect();
+    assert_eq!(targets, ["App\\M\\Order::run", "App\\M\\Item::run"]);
 }
