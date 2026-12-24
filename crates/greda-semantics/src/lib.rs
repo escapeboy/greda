@@ -21,6 +21,7 @@ use greda_core::model::EdgeRecord;
 
 pub mod client;
 pub mod framework;
+pub mod hover;
 pub mod jsonrpc;
 pub mod laravel;
 pub mod pool;

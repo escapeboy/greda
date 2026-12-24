@@ -499,11 +499,14 @@ pub fn rel_path(root: &Path, path: &Path) -> String {
 /// Whether `rel` (a [`rel_path`]) is a source file that a full index would
 /// include.
 pub fn is_indexed_path(rel: &str) -> bool {
-    let Some((dir, _)) = rel.rsplit_once('/') else {
-        return Language::from_path(rel).is_some();
-    };
+    let dir = rel.rsplit_once('/').map_or("", |(dir, _)| dir);
+    Language::from_path(rel).is_some() && is_source_dir(dir)
+}
+
+/// Whether a full index descends into `rel` (a [`rel_path`]; empty = the root).
+pub fn is_source_dir(rel: &str) -> bool {
     let mut prefix = String::new();
-    for part in dir.split('/') {
+    for part in rel.split('/').filter(|p| !p.is_empty()) {
         if !prefix.is_empty() {
             prefix.push('/');
         }
@@ -512,7 +515,7 @@ pub fn is_indexed_path(rel: &str) -> bool {
             return false;
         }
     }
-    Language::from_path(rel).is_some()
+    true
 }
 
 fn skip_dir(name: &str, path: &str) -> bool {
@@ -542,7 +545,17 @@ fn map_file(path: &Path) -> Option<Mmap> {
 /// Recursively collect files under `root`, skipping VCS/build/vendor dirs and
 /// dotfiles. Errors on individual entries are skipped, not propagated.
 fn discover(root: &Path) -> Vec<PathBuf> {
+    walk(root).0
+}
+
+/// Every directory a full index descends into, `root` included.
+pub fn source_dirs(root: &Path) -> Vec<PathBuf> {
+    walk(root).1
+}
+
+fn walk(root: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut out = Vec::new();
+    let mut dirs = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -562,8 +575,9 @@ fn discover(root: &Path) -> Vec<PathBuf> {
                 out.push(path);
             }
         }
+        dirs.push(dir);
     }
-    out
+    (out, dirs)
 }
 
 #[cfg(test)]

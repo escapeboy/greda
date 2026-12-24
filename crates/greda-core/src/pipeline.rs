@@ -5,6 +5,7 @@
 //! or the new one, never a half-built one; a failed run leaves the old graph
 //! alone; and nothing from deleted or moved code survives.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -36,15 +37,16 @@ pub fn index_repository(
     progress: Progress<'_>,
     pass: Option<Pass<'_>>,
 ) -> Result<Indexed> {
-    registry::validate_name(name)?;
-    let db = registry::db_path(root, name);
+    let db = registry::checked_db_path(root, name)?;
     let dir = db.parent().expect("db has a parent");
     std::fs::create_dir_all(dir)?;
     // The databases are local; only the exported `.zst` artefact is meant to be
     // committed.
-    let ignore = dir.join(".gitignore");
-    if !ignore.exists() {
-        std::fs::write(&ignore, "*.db\n*.db-*\n*.db.*\n")?;
+    // `create_new` neither overwrites a file nor follows a link.
+    match std::fs::File::create_new(dir.join(".gitignore")) {
+        Ok(mut f) => f.write_all(b"*.db\n*.db-*\n*.db.build-*\n")?,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e.into()),
     }
     remove_abandoned_scratch(dir);
 
@@ -98,10 +100,8 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        for suffix in ["", "-wal", "-shm"] {
-            let mut p = self.0.clone().into_os_string();
-            p.push(suffix);
-            let _ = std::fs::remove_file(p);
+        for suffix in registry::SQLITE_SUFFIXES {
+            let _ = std::fs::remove_file(registry::with_suffix(&self.0, suffix));
         }
     }
 }

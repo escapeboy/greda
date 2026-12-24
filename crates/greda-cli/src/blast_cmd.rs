@@ -17,8 +17,7 @@ pub fn run(repo: &str, project: Option<String>, json_out: bool) -> Result<()> {
         .canonicalize()
         .with_context(|| format!("resolve repo root {repo}"))?;
     let name = project.unwrap_or_else(|| registry::default_name(&root));
-    registry::validate_name(&name)?;
-    let db_path = root.join(".greda").join(format!("{name}.db"));
+    let db_path = registry::checked_db_path(&root, &name)?;
     if !db_path.exists() {
         anyhow::bail!(
             "{} does not exist — run `greda index` first",

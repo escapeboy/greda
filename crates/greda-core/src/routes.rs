@@ -71,11 +71,7 @@ pub fn extract(repo: &Path) -> Result<Vec<RouteEntry>> {
     collect_php_files(&routes_dir, &mut files);
     files.sort();
     for file in files {
-        let rel = file
-            .strip_prefix(repo)
-            .unwrap_or(&file)
-            .to_string_lossy()
-            .into_owned();
+        let rel = crate::index::rel_path(repo, &file);
         let Ok(src) = fs::read_to_string(&file) else {
             continue;
         };
@@ -393,7 +389,7 @@ fn looks_like_db(qname: &str) -> bool {
 /// Whether `file` looks like a test file/directory (case-insensitive path
 /// segment `tests`, or a filename ending `Test.php`) — the "test-dir caller"
 /// half of the `has_test` heuristic.
-fn looks_like_test_path(file: &str) -> bool {
+pub(crate) fn looks_like_test_path(file: &str) -> bool {
     let lower = file.to_ascii_lowercase();
     lower.split('/').any(|seg| seg == "tests" || seg == "test") || lower.ends_with("test.php")
 }

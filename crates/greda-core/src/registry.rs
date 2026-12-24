@@ -67,6 +67,39 @@ pub fn db_path(root: &Path, name: &str) -> PathBuf {
     root.join(".greda").join(format!("{name}.db"))
 }
 
+/// [`db_path`], refusing one that leads out of the repository. A cloned repository
+/// can carry `.greda`, or a file in it, as a symlink to somewhere else, and Greda
+/// writes and deletes there.
+pub fn checked_db_path(root: &Path, name: &str) -> Result<PathBuf> {
+    validate_name(name)?;
+    let db = db_path(root, name);
+    refuse_symlink(db.parent().expect("db has a parent"))?;
+    for suffix in SQLITE_SUFFIXES {
+        refuse_symlink(&with_suffix(&db, suffix))?;
+    }
+    Ok(db)
+}
+
+/// Fail if `path` itself is a symlink. A missing path is fine.
+pub fn refuse_symlink(path: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(Error::InvalidInput(format!(
+            "refusing to use `{}`: it is a symbolic link",
+            path.display()
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// A SQLite database file and its sidecars.
+pub(crate) const SQLITE_SUFFIXES: [&str; 3] = ["", "-wal", "-shm"];
+
+pub(crate) fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut p = path.as_os_str().to_owned();
+    p.push(suffix);
+    p.into()
+}
+
 /// Resolve `path` and check it against `GREDA_ALLOWED_ROOT` (a `PATH`-style
 /// list). Symlinks and `..` are resolved before the check.
 pub fn allowed_repo(path: &Path) -> Result<PathBuf> {
@@ -160,16 +193,14 @@ pub fn list(data_root: &Path) -> Vec<Project> {
 /// touched; the repository is never modified.
 pub fn delete(data_root: &Path, project: &Project) -> Result<()> {
     validate_name(&project.name)?;
-    if project.db != db_path(&project.root, &project.name) {
+    if project.db != checked_db_path(&project.root, &project.name)? {
         return Err(Error::InvalidInput(format!(
             "refusing to delete `{}`: not a Greda graph location",
             project.db.display()
         )));
     }
-    for suffix in ["", "-wal", "-shm"] {
-        let mut file = project.db.clone().into_os_string();
-        file.push(suffix);
-        match std::fs::remove_file(&file) {
+    for suffix in SQLITE_SUFFIXES {
+        match std::fs::remove_file(with_suffix(&project.db, suffix)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
             _ => {}
         }
@@ -256,6 +287,33 @@ mod tests {
         assert!(allowed_under(&outside, jail).is_err());
         assert!(allowed_under(&inside.join("../out"), jail).is_err());
         assert!(allowed_under(&outside, None).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_out_of_the_repo_are_refused() {
+        use std::os::unix::fs::symlink;
+        let outer = tempfile::tempdir().unwrap();
+        let elsewhere = outer.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+
+        let linked_dir = outer.path().join("a");
+        std::fs::create_dir(&linked_dir).unwrap();
+        symlink(&elsewhere, linked_dir.join(".greda")).unwrap();
+        assert!(checked_db_path(&linked_dir, "x").is_err());
+
+        let linked_file = outer.path().join("b");
+        std::fs::create_dir_all(linked_file.join(".greda")).unwrap();
+        assert!(checked_db_path(&linked_file, "x").is_ok());
+        symlink(elsewhere.join("gone"), linked_file.join(".greda/x.db")).unwrap();
+        assert!(checked_db_path(&linked_file, "x").is_err());
+
+        let index = |root: &Path| {
+            crate::pipeline::index_repository(root, "x", &|_, _| {}, None).map(|_| ())
+        };
+        assert!(index(&linked_dir).is_err());
+        assert!(index(&linked_file).is_err());
+        assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
     }
 
     #[test]

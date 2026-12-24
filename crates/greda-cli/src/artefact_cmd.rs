@@ -20,17 +20,21 @@ pub fn export(repo: &str, project: Option<String>, out: Option<String>, level: i
         .canonicalize()
         .with_context(|| format!("resolve repo root {repo}"))?;
     let name = project.unwrap_or_else(|| registry::default_name(&root));
-    registry::validate_name(&name)?;
-    let db_path = root.join(".greda").join(format!("{name}.db"));
+    let db_path = registry::checked_db_path(&root, &name)?;
     if !db_path.exists() {
         anyhow::bail!(
             "{} does not exist — run `greda index` first",
             db_path.display()
         );
     }
-    let out_path = out
-        .map(PathBuf::from)
-        .unwrap_or_else(|| artefact_path(&root));
+    let out_path = match out {
+        Some(out) => PathBuf::from(out),
+        None => {
+            let path = artefact_path(&root);
+            registry::refuse_symlink(&path)?;
+            path
+        }
+    };
 
     let store = Store::open(&db_path)?;
     let nodes = store.node_count()?;
@@ -70,14 +74,13 @@ pub fn import(repo: &str, project: Option<String>, artefact_arg: Option<String>)
         .canonicalize()
         .with_context(|| format!("resolve repo root {repo}"))?;
     let name = project.unwrap_or_else(|| registry::default_name(&root));
-    registry::validate_name(&name)?;
     let in_path = artefact_arg
         .map(PathBuf::from)
         .unwrap_or_else(|| artefact_path(&root));
     if !in_path.exists() {
         anyhow::bail!("artefact not found: {}", in_path.display());
     }
-    let db_path = root.join(".greda").join(format!("{name}.db"));
+    let db_path = registry::checked_db_path(&root, &name)?;
 
     let t = Instant::now();
     let store = artefact::import(&in_path, &db_path)?;

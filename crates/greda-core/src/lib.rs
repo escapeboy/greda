@@ -25,6 +25,7 @@ pub mod routes;
 pub mod schema;
 pub mod search;
 pub mod trace;
+pub mod watch;
 // `semantics` (real-LSP resolution) lives in its own crate, `greda-semantics`,
 // so the referee crate (`greda-bench`) cannot depend on it — the system under
 // test may never produce its own ground truth (M0 integrity boundary, ADR-0004).

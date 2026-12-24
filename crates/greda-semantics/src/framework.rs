@@ -34,13 +34,36 @@ pub struct FrameworkResolve {
 /// from source (no intelephense). Additive: writes `Provenance::Facade` `CALLS`
 /// edges alongside the existing syntactic ones.
 pub fn resolve_framework(root: &Path, store: &Store) -> Result<FrameworkResolve> {
+    let done = resolve_files(root, store, &walk_php(root))?;
+    greda_core::schema::set_meta(store.conn(), META_FRAMEWORK, "1")?;
+    Ok(done)
+}
+
+/// Bring the graph up to date with the source tree ([`greda_core::index::refresh`])
+/// and, if this pass ran on it, redo the pass for the files that changed. Returns
+/// those files.
+pub fn refresh(root: &Path, store: &mut Store) -> Result<Vec<String>> {
+    let changed = greda_core::index::refresh(root, store)?;
+    let php: Vec<PathBuf> = changed
+        .iter()
+        .filter(|f| f.ends_with(".php"))
+        .map(|f| root.join(f))
+        .collect();
+    if !php.is_empty() && greda_core::schema::get_meta(store.conn(), META_FRAMEWORK)?.is_some() {
+        resolve_files(root, store, &php)?;
+    }
+    Ok(changed)
+}
+
+const META_FRAMEWORK: &str = "framework_pass";
+
+fn resolve_files(root: &Path, store: &Store, files: &[PathBuf]) -> Result<FrameworkResolve> {
     let maps = LaravelMaps::build(root);
-    let files = walk_php(root);
 
     let extractor = QueryExtractor::new(Language::Php);
     let mut writer = GraphWriter::default();
     let mut facade_edges = 0usize;
-    for file in &files {
+    for file in files {
         let rel = greda_core::index::rel_path(root, file);
         let Ok(src) = std::fs::read(file) else {
             continue;
@@ -207,5 +230,27 @@ class PostController
             rows.iter()
                 .all(|(src, _)| src == "App\\Http\\Controllers\\PostController::index")
         );
+    }
+
+    #[test]
+    fn refresh_redoes_the_pass_for_changed_files() {
+        let dir = tempfile::tempdir().unwrap();
+        write_fixture(dir.path());
+        let mut store = Store::open_in_memory().unwrap();
+        greda_core::index::index_project(dir.path(), &mut store).unwrap();
+        greda_core::index::mark_indexed(store.conn(), std::time::UNIX_EPOCH).unwrap();
+        resolve_framework(dir.path(), &store).unwrap();
+        let facade = |s: &Store| -> i64 {
+            s.conn()
+                .query_row(
+                    "SELECT count(*) FROM edges WHERE provenance = 'facade'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        assert_eq!(facade(&store), 2);
+        assert!(!refresh(dir.path(), &mut store).unwrap().is_empty());
+        assert_eq!(facade(&store), 2, "a refreshed file keeps its facade edges");
     }
 }

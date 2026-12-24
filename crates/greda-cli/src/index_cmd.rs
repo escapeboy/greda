@@ -73,7 +73,7 @@ pub fn run(
     registry::validate_name(&name)?;
 
     if let Some(file) = incremental {
-        let db_path = registry::db_path(&root, &name);
+        let db_path = registry::checked_db_path(&root, &name)?;
         run_incremental(&root, &db_path, &name, &file, emit)?;
         return Ok(db_path);
     }

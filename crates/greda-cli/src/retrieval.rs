@@ -113,8 +113,7 @@ pub fn db_path(
         .canonicalize()
         .with_context(|| format!("resolve repo root {repo}"))?;
     let name = project.unwrap_or_else(|| registry::default_name(&root));
-    registry::validate_name(&name)?;
-    Ok(registry::db_path(&root, &name))
+    Ok(registry::checked_db_path(&root, &name)?)
 }
 
 /// Open an indexed project's graph. A missing db is an error, not an empty graph.

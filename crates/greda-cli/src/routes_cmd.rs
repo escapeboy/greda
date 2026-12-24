@@ -22,7 +22,7 @@ pub fn run(repo: &str, out: Option<String>) -> Result<()> {
     // graph-derived columns (left at their `false`/`0` defaults). Only when a
     // project db already exists (`greda index` has run) do we open it and walk
     // each handler's call chain.
-    let db_path = registry::db_path(&root, &registry::default_name(&root));
+    let db_path = registry::checked_db_path(&root, &registry::default_name(&root))?;
     if db_path.exists() {
         let store = Store::open(&db_path).with_context(|| format!("open {}", db_path.display()))?;
         for hit in &mut hits {

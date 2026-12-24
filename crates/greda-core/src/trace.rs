@@ -252,6 +252,59 @@ pub fn explain(conn: &Connection, symbol: &str) -> Result<Explanation> {
     })
 }
 
+/// A definition nothing in the graph calls.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Orphan {
+    pub qname: String,
+    pub file: String,
+    pub label: String,
+}
+
+/// Functions and methods nothing calls, ordered by (file, qname).
+///
+/// A call site that names no class counts for every definition with that name, so
+/// this errs towards leaving a dead method out. Tests, magic methods, program
+/// entry points and `entry_points` (e.g. route handlers, by qname or
+/// `Class::method`) are left out too.
+pub fn orphans(
+    conn: &Connection,
+    entry_points: &std::collections::HashSet<String>,
+) -> Result<Vec<Orphan>> {
+    let called: std::collections::HashSet<String> = conn
+        .prepare(
+            "SELECT DISTINCT n.qname FROM edges e JOIN nodes n ON n.id = e.dst
+              WHERE e.edge_type IN ('CALLS', 'HTTP_CALLS', 'ASYNC_CALLS', 'HANDLES')",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    let mut stmt = conn.prepare(
+        "SELECT qname, file, label FROM nodes
+          WHERE file != '' AND label IN ('Method', 'Function') ORDER BY file, qname",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(Orphan {
+            qname: r.get(0)?,
+            file: r.get(1)?,
+            label: r.get(2)?,
+        })
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let o = row?;
+        let local = local_name(&o.qname);
+        let short = o.qname.rsplit('\\').next().unwrap_or(&o.qname);
+        let is_entry = local.starts_with("__")
+            || matches!(local, "main" | "init")
+            || entry_points.contains(&o.qname)
+            || entry_points.contains(short)
+            || crate::routes::looks_like_test_path(&o.file);
+        if !is_entry && !called.contains(&o.qname) && !called.contains(local) {
+            out.push(o);
+        }
+    }
+    Ok(out)
+}
+
 fn row_to_hit(r: &rusqlite::Row) -> rusqlite::Result<TraceHit> {
     Ok(TraceHit {
         qname: r.get(0)?,
@@ -342,5 +395,33 @@ mod tests {
         );
         assert_eq!(run(5, Provenance::Lsp, 9), (vec![b.clone()], false));
         assert_eq!(run(5, Provenance::Heuristic, 1), (vec![b], true));
+    }
+
+    #[test]
+    fn orphans_skip_called_names_and_entry_points() {
+        let defined = [
+            "N\\A::run",
+            "N\\A::used",
+            "N\\A::dead",
+            "N\\A::__construct",
+            "N\\Ctrl::show",
+        ];
+        let g = graph(
+            &[
+                ("N\\A::run", "used", "syntactic"),
+                ("N\\A::dead", "x", "syntactic"),
+                ("N\\A::__construct", "x", "syntactic"),
+                ("N\\Ctrl::show", "run", "syntactic"),
+                ("N\\A::used", "x", "syntactic"),
+            ],
+            &defined,
+        );
+        let routes = std::collections::HashSet::from(["Ctrl::show".to_string()]);
+        let dead: Vec<_> = orphans(g.conn(), &routes)
+            .unwrap()
+            .into_iter()
+            .map(|o| o.qname)
+            .collect();
+        assert_eq!(dead, ["N\\A::dead"]);
     }
 }

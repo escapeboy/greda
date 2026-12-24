@@ -75,6 +75,10 @@ pub fn import(artefact_path: &Path, target_db_path: &Path) -> Result<Store> {
     if let Some(parent) = target_db_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    // A WAL left by the database being replaced would be replayed into the new one.
+    for suffix in crate::registry::SQLITE_SUFFIXES {
+        let _ = std::fs::remove_file(crate::registry::with_suffix(target_db_path, suffix));
+    }
     std::fs::write(target_db_path, &raw)?;
 
     let store = Store::open(target_db_path)?;
