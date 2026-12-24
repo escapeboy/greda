@@ -400,6 +400,11 @@ fn a_partly_known_receiver_is_never_complete() {
           class C { use T; private $s; function __construct(){ $this->s=new A; } function go(){ $this->s->run(); } }", &["App\\A::run"]),
         ("class C { protected $s; function __construct(A $s){ $this->s=$s; } function go(){ $this->s->run(); } }
           class D extends C { function __construct(){ $this->s=new B; } }", &["App\\A::run"]),
+        ("class C { protected $s; function __construct(){ $this->s=new A; } function go(){ $this->s->run(); } } trait U { function b(){ $this->s=new B; } } class D extends C { use U; }", &["App\\A::run"]),
+        ("class C { protected $s; function __construct(){ $this->s=new A; } function go(){ $this->s->run(); } } class D extends C { function __construct(protected $s){} }", &["App\\A::run"]),
+        ("class C { protected $s; function __construct(){ $this->s=new A; } function go(){ $this->s->run(); } } class D extends C { function b(){ [$this->s,$n]=[new B,1]; } }", &["App\\A::run"]),
+        ("trait T { function a(){ $this->s=new A; } function go(){ $this->s->run(); } }
+          class C { use T; function b(){ $this->s=new B; } }", &["App\\A::run"]),
         ("class C { function go(){ $y=&$x; $x=new A; $y=new B; $x->run(); } }", &["App\\A::run"]),
     ] {
         let expected: Vec<_> = targets.iter().map(|t: &&str| t.to_string()).collect();
@@ -411,6 +416,8 @@ fn a_partly_known_receiver_is_never_complete() {
 fn every_type_that_reaches_the_call_is_followed() {
     let both = vec!["App\\A::run".to_string(), "App\\B::run".to_string()];
     for code in [
+        "class C { private $xs; function __construct(){ $this->xs=[new A]; } function b(){ $this->xs[]=new B; }
+          function go(){ foreach($this->xs as $x){ $x->run(); } } }",
         "class C { /** @param array<A|B> $xs */ function go($xs){ foreach($xs as $x){ $x->run(); } } }",
         "class C { function go($u){ foreach($u as $i){ foreach($i as $j){ if($j){ $x=new B; break 2; } } $x=new A; } $x->run(); } }",
         "class C { function go($u){ foreach($u as $i){ switch($i){ case 1: $x=new B; continue 2; } $x=new A; } $x->run(); } }",
@@ -437,4 +444,15 @@ fn comments_in_a_grouped_import_are_not_names() {
     );
     let targets: Vec<_> = calls.iter().flat_map(|c| &c.targets).collect();
     assert_eq!(targets, ["App\\M\\Order::run", "App\\M\\Item::run"]);
+}
+
+#[test]
+fn a_vague_type_does_not_hide_a_better_one() {
+    for code in [
+        "class C { function mk(): object { return new A; } function go(){ $this->mk()->run(); } }",
+        "class C { /** @return mixed */ function mk(){ return new A; } function go(){ $this->mk()->run(); } }",
+        "class C { /** @param mixed $j */ function go(A $j){ $j->run(); } }",
+    ] {
+        assert_eq!(runs(code).0, ["App\\A::run"], "{code}");
+    }
 }

@@ -629,9 +629,14 @@ fn docblock<'a>(node: Node<'_>, src: &'a [u8]) -> &'a str {
 
 /// The declared type and the documented one, which says more when it is there.
 fn declared(names: &Names, node: Option<Node<'_>>, documented: Option<&str>, src: &[u8]) -> Types {
-    let from_doc = documented.map(|d| names.types(d)).unwrap_or_default();
+    // `mixed` or `object` alone says no more than no type at all.
+    let telling = |types: Types| {
+        let known = types.iter().any(|t| !t.is(UNKNOWN));
+        if known { types } else { Vec::new() }
+    };
+    let from_doc = telling(documented.map(|d| names.types(d)).unwrap_or_default());
     if from_doc.is_empty() {
-        node.map(|n| names.types(text(n, src))).unwrap_or_default()
+        telling(node.map(|n| names.types(text(n, src))).unwrap_or_default())
     } else {
         from_doc
     }
@@ -1063,19 +1068,14 @@ impl Project {
 
     /// Whether code outside `class` can assign to its property.
     fn set_elsewhere(&self, class: &str, prop: &str) -> bool {
+        // A subclass or a user of the trait can set it in ways that are not worth listing.
         self.written.contains(prop)
-            || self.classes.iter().any(|(name, c)| {
-                name != class
-                    && c.writes.contains(prop)
-                    && (self.is_a(name, class) || self.is_a(class, name) || self.uses(class, name))
-            })
-    }
-
-    fn uses(&self, class: &str, used: &str) -> bool {
-        self.find(class, &mut HashSet::new(), &|_, c| {
-            c.traits.iter().any(|t| t == used).then_some(())
-        })
-        .is_some()
+            || self.children.contains_key(class)
+            || self
+                .find(class, &mut HashSet::new(), &|name, c| {
+                    (name != class && c.writes.contains(prop)).then_some(())
+                })
+                .is_some()
     }
 
     fn has_scope(&self, scope: &str) -> bool {
@@ -1254,6 +1254,11 @@ fn writes(body: &str, object: &str) -> BTreeSet<String> {
 
 fn is_assigned(rest: &str) -> bool {
     let rest = rest.trim_start();
+    // `$this->all[] = new B`, `$this->all[$key] = new B`.
+    let rest = match rest.strip_prefix('[').and_then(|r| r.split_once(']')) {
+        Some((_, rest)) => rest.trim_start(),
+        None => rest,
+    };
     let rest = rest.strip_prefix("??").unwrap_or(rest);
     rest.starts_with('=') && !rest.starts_with("==") && !rest.starts_with("=>")
 }
@@ -1640,6 +1645,8 @@ impl Reader<'_> {
                             });
                             let before = scope.get(name).cloned().unwrap_or_default();
                             self.assign(scope, name, combine([before, item]));
+                        } else {
+                            self.append(left, right, scope);
                         }
                     }
                     "list_literal" | "array_creation_expression" => {
@@ -2056,6 +2063,29 @@ impl Reader<'_> {
                 }
             }
         }
+    }
+
+    /// `$this->orders[] = $order;`
+    fn append(&mut self, left: Node<'_>, right: Node<'_>, scope: &Scope) {
+        let mut list = left;
+        let mut depth = 0;
+        while list.kind() == "subscript_expression"
+            && let Some(inner) = list.named_child(0)
+        {
+            list = inner;
+            depth += 1;
+        }
+        let Some(prop) = text(list, self.src).strip_prefix("$this->") else {
+            return;
+        };
+        let items = self.infer(right, scope);
+        let types = if depth == 1 && !items.is_empty() {
+            each(&items, |t| vec![Type::holding("array", &t.class)])
+        } else {
+            vec![Type::new(UNKNOWN)]
+        };
+        let key = (self.owner(), prop.to_string());
+        add(self.learning.props.entry(key).or_default(), types);
     }
 
     fn set_property(&mut self, left: Node<'_>, right: Node<'_>, scope: &Scope) {
@@ -2997,7 +3027,9 @@ impl Reader<'_> {
                 | "append" => {
                     vec![on.clone()]
                 }
-                _ if method.starts_with("get") && method != "get" => Vec::new(),
+                _ if method.starts_with("get") && !matches!(method, "get" | "getQuery") => {
+                    Vec::new()
+                }
                 _ => queried(&Type::holding(BUILDER, class), method),
             };
         }

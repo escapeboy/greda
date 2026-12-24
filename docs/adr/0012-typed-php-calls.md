@@ -27,10 +27,12 @@ Eloquent queries, relations and scopes, facades through the maps of ADR-0009.
 - A call on a class also reaches the methods that override it in the classes below.
   More than 32 of them, and the call is `possible` instead.
 - When every call behind a bare-name edge is answered, that edge is deleted.
-- **A wrong answer stays visible.** No list of rules covers all of PHP, so a call can
+- **A call placed wrongly stays visible.** No list of rules covers all of PHP, so a call can
   still be placed on the wrong class. The callers of a symbol therefore come with
   `elsewhere`: the other classes on which calls of the same name were placed, those the
-  repository does not define first.
+  repository does not define first, 20 at most, with the total when there are more. A
+  call that is not written as one (a dispatched job) and whose type is unknown leaves
+  no edge, so it is not there either.
 - Laravel calls that are not written as calls are edges too: a dispatched job runs
   `handle`, an event runs its listeners, a Livewire test runs the action it names, and
   `with('items.product')` runs the relation methods.
@@ -63,7 +65,7 @@ names, relation properties read, or events that reach their listeners.
 Full indexing of `laravel/framework` `src` takes 1.2 to 1.6 times as long as
 `--mode fast`, and about five times the CPU.
 
-The PHP edges of a refreshed graph were compared with those of a fresh index after 36
+The PHP edges of a refreshed graph were compared with those of a fresh index after 35
 random edits in the four applications and in 14 written cases. They were the same.
 
 ## Costs

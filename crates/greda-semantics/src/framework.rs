@@ -78,12 +78,7 @@ pub fn after_change(root: &Path, store: &mut Store, changed: &[String]) -> Resul
         // is cheap, and only those with another answer are written.
         read_calls(root, &walk_php(root))?
     } else {
-        let mut files: Vec<String> = changed.to_vec();
-        for file in changed {
-            files.extend(sharing(store, file)?);
-        }
-        files.sort();
-        files.dedup();
+        let files = with_sharing(store, changed.iter().cloned().collect())?;
         let paths: Vec<PathBuf> = files
             .iter()
             .filter(|f| f.ends_with(".php"))
@@ -94,11 +89,7 @@ pub fn after_change(root: &Path, store: &mut Store, changed: &[String]) -> Resul
         }
         read_calls(root, &paths)?
     };
-    let mut group: Vec<String> = Vec::new();
-    for file in changed {
-        group.extend(sharing(store, file)?);
-    }
-    let mut stale: HashSet<String> = group.into_iter().collect();
+    let mut stale = with_sharing(store, changed.iter().cloned().collect())?;
     if declarations {
         write_sharing(store, &read)?;
     }
@@ -114,14 +105,7 @@ pub fn after_change(root: &Path, store: &mut Store, changed: &[String]) -> Resul
         stale.extend(routes.map(|r| r.file.clone()));
     }
     // Files that declare one name share its node, so they are written together.
-    let mut queue: Vec<String> = stale.iter().cloned().collect();
-    while let Some(file) = queue.pop() {
-        for other in sharing(store, &file)? {
-            if stale.insert(other.clone()) {
-                queue.push(other);
-            }
-        }
-    }
+    let stale = with_sharing(store, stale)?;
     read.retain(|r| stale.contains(&r.file));
     let alone = stale.iter().all(is_changed);
     let mut dependents: Vec<String> = stale.into_iter().collect();
@@ -151,6 +135,19 @@ fn sharing(store: &Store, file: &str) -> Result<Vec<String>> {
     Ok(stored
         .map(|files| files.lines().map(str::to_string).collect())
         .unwrap_or_default())
+}
+
+/// `files`, and all that share a declaration with one of them, directly or not.
+fn with_sharing(store: &Store, mut files: HashSet<String>) -> Result<HashSet<String>> {
+    let mut queue: Vec<String> = files.iter().cloned().collect();
+    while let Some(file) = queue.pop() {
+        for other in sharing(store, &file)? {
+            if files.insert(other.clone()) {
+                queue.push(other);
+            }
+        }
+    }
+    Ok(files)
 }
 
 /// `read`: every PHP file.
@@ -580,7 +577,10 @@ class PostController
             "class C { function go(A $a) { $a->run(); } }",
             100,
         );
-        write("b2.php", "class C { function go($a) { $a->run(); } }", 100);
+        let b2 = "class C { function go($a) { $a->run(); } } class D {}";
+        write("b2.php", b2, 100);
+        let b3 = "class D {} class Solo { function go(A $a) { $a->run(); } }";
+        write("b3.php", b3, 100);
         let mut store = Store::open_in_memory().unwrap();
         greda_core::index::index_project(dir.path(), &mut store).unwrap();
         greda_core::index::mark_indexed(
@@ -603,6 +603,8 @@ class PostController
         );
         assert_eq!(refresh(dir.path(), &mut store).unwrap(), ["b1.php"]);
         assert_eq!(calls(&store), ["App\\A::run", "run"]);
+        let solo = greda_core::trace::callees(store.conn(), "App\\Solo::go").unwrap();
+        assert_eq!(solo[0].qname, "App\\A::run");
     }
 
     #[test]

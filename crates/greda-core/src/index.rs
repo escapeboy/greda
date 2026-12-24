@@ -488,8 +488,9 @@ fn remove_stale(
         )?;
         let stub: Option<i64> = conn
             .query_row(
-                "SELECT id FROM nodes WHERE qname = ?1 AND file = ''",
-                [&qname],
+                // Another definition, or else the stub.
+                "SELECT id FROM nodes WHERE qname = ?1 AND id != ?2 ORDER BY file = '' LIMIT 1",
+                params![qname, id],
                 |r| r.get(0),
             )
             .optional()?;

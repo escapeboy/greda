@@ -524,6 +524,9 @@ pub fn put_callers(
     }
     if !found.elsewhere.is_empty() {
         out["elsewhere"] = json!(found.elsewhere);
+        if found.elsewhere_total > found.elsewhere.len() {
+            out["elsewhere_total"] = json!(found.elsewhere_total);
+        }
         out["elsewhere_note"] = json!(
             "Calls of the same name that were placed on another class. If one of these could be this symbol (a target with `defined: false` is the likeliest), ask for the callers of that target."
         );

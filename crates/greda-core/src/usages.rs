@@ -69,6 +69,7 @@ pub struct Callers {
     /// Where the other calls of this name went, first the targets that the repository
     /// does not define: a call that was placed wrongly is in here, never lost.
     pub elsewhere: Vec<Elsewhere>,
+    pub elsewhere_total: usize,
     pub templates: Vec<TemplateLine>,
     pub truncated: bool,
 }
@@ -97,6 +98,7 @@ pub fn callers(
         possible: Vec::new(),
         unplaced: Vec::new(),
         elsewhere: Vec::new(),
+        elsewhere_total: 0,
         templates: Vec::new(),
         truncated: walk.truncated,
         symbol,
@@ -126,6 +128,8 @@ pub fn callers(
     }
     if split {
         out.elsewhere = elsewhere(conn, &out.symbol)?;
+        out.elsewhere_total = out.elsewhere.len();
+        out.elsewhere.truncate(ELSEWHERE_LISTED);
     }
     if out.symbol.contains("::") {
         let templates = Templates::read(root);
@@ -145,18 +149,15 @@ fn elsewhere(conn: &Connection, symbol: &str) -> Result<Vec<Elsewhere>> {
            JOIN edges e ON e.dst = dst.id AND e.edge_type = 'CALLS'
           WHERE substr(dst.qname, -length(?1)) = ?1
             AND dst.qname != ?2 AND substr(dst.qname, -length(?2) - 1) != '\\' || ?2
-          GROUP BY dst.id ORDER BY 3, 2 DESC, 1 LIMIT ?3",
+          GROUP BY dst.id ORDER BY 3, 2 DESC, 1",
     )?;
-    let rows = stmt.query_map(
-        rusqlite::params![member, symbol, ELSEWHERE_LISTED as i64],
-        |r| {
-            Ok(Elsewhere {
-                target: r.get(0)?,
-                callers: r.get::<_, i64>(1)? as usize,
-                defined: r.get(2)?,
-            })
-        },
-    )?;
+    let rows = stmt.query_map(rusqlite::params![member, symbol], |r| {
+        Ok(Elsewhere {
+            target: r.get(0)?,
+            callers: r.get::<_, i64>(1)? as usize,
+            defined: r.get(2)?,
+        })
+    })?;
     Ok(rows.collect::<std::result::Result<_, _>>()?)
 }
 

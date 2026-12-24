@@ -110,6 +110,9 @@ pub fn run_trace(db: &Path, repo: Option<&str>, symbol: &str, mode: &str) -> Res
                     e.target, e.callers
                 );
             }
+            if found.elsewhere_total > found.elsewhere.len() {
+                eprintln!("{} such classes in all", found.elsewhere_total);
+            }
             let certain = found.callers.iter().map(|u| (u, true));
             let hits: Vec<_> = certain
                 .chain(found.possible.iter().map(|u| (u, false)))

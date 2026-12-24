@@ -218,10 +218,14 @@ impl GraphWriter {
         // fresh instance (every incremental reindex creates one) would
         // otherwise miss the stub-upgrade path above and `INSERT` a second,
         // real-location row alongside the stale stub — splitting the symbol's
-        // identity across two rows. Upgrade the stub in place instead.
+        // identity across two rows. Upgrade the stub in place instead, unless this
+        // file has its row already.
         if let Some(stub_id) = conn
-            .prepare_cached("SELECT id FROM nodes WHERE qname = ?1 AND file = '' LIMIT 1")?
-            .query_row(params![rec.qname], |r| r.get(0))
+            .prepare_cached(
+                "SELECT id FROM nodes WHERE qname = ?1 AND file = ''
+                    AND NOT EXISTS(SELECT 1 FROM nodes WHERE qname = ?1 AND file = ?2) LIMIT 1",
+            )?
+            .query_row(params![rec.qname, rec.file], |r| r.get(0))
             .optional()?
         {
             conn.prepare_cached(
