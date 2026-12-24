@@ -7,12 +7,14 @@
 //! still lives in the OS keychain (ADR-0006); the plist/unit only names the
 //! binary and its args. No `PreToolUse` hook, ever.
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
+#[cfg(target_os = "macos")]
 const LABEL: &str = "net.greda.daemon";
 
 /// Absolute path to the running `greda` binary — what the service will launch.

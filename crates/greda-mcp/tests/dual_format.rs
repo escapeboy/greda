@@ -103,9 +103,7 @@ async fn stateless_tools_list_serves_the_six_tools_without_a_handshake() {
     let (status, response) = post(&body, &as_pairs(&h)).await;
 
     assert_eq!(status, StatusCode::OK);
-    let tools = response["result"]["tools"]
-        .as_array()
-        .expect("tools array");
+    let tools = response["result"]["tools"].as_array().expect("tools array");
     assert_eq!(tools.len(), 6, "exactly six tools");
     assert!(
         tools.iter().any(|t| t["name"] == json!("greda_search")),

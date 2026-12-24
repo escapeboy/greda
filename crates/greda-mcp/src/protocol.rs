@@ -94,9 +94,7 @@ impl RequestMeta {
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             client_info: meta.and_then(|m| m.get(META_CLIENT_INFO)).cloned(),
-            client_capabilities: meta
-                .and_then(|m| m.get(META_CLIENT_CAPABILITIES))
-                .cloned(),
+            client_capabilities: meta.and_then(|m| m.get(META_CLIENT_CAPABILITIES)).cloned(),
         }
     }
 }
@@ -128,7 +126,12 @@ pub fn is_supported_version(version: &str) -> bool {
 }
 
 /// Build a JSON-RPC error response.
-pub fn error_response(id: Value, code: i32, message: impl Into<String>, data: Option<Value>) -> Value {
+pub fn error_response(
+    id: Value,
+    code: i32,
+    message: impl Into<String>,
+    data: Option<Value>,
+) -> Value {
     let mut err = json!({ "code": code, "message": message.into() });
     if let Some(data) = data
         && let Value::Object(ref mut m) = err
@@ -342,7 +345,10 @@ pub fn dispatch(server: &GredaServer, msg: &Value) -> Option<Value> {
 /// Decode the SEP-2243 Base64 sentinel form `=?base64?<b64>?=`, used when a
 /// header value cannot be carried as plain ASCII. Plain values pass through.
 pub fn decode_header_value(raw: &str) -> Option<String> {
-    let Some(inner) = raw.strip_prefix("=?base64?").and_then(|s| s.strip_suffix("?=")) else {
+    let Some(inner) = raw
+        .strip_prefix("=?base64?")
+        .and_then(|s| s.strip_suffix("?="))
+    else {
         return Some(raw.to_owned());
     };
     let bytes = base64_decode(inner)?;
@@ -523,7 +529,10 @@ mod tests {
 
     #[test]
     fn meta_protocol_version_marks_a_request_stateless() {
-        assert!(is_stateless_request(&req("tools/list", meta_params(json!({})))));
+        assert!(is_stateless_request(&req(
+            "tools/list",
+            meta_params(json!({}))
+        )));
         // The same method without the `_meta` carrier is the legacy format.
         assert!(!is_stateless_request(&req("tools/list", json!({}))));
     }
@@ -550,7 +559,10 @@ mod tests {
             Some("Hello, 世界")
         );
         // A plain ASCII value passes through untouched.
-        assert_eq!(decode_header_value("greda_search").as_deref(), Some("greda_search"));
+        assert_eq!(
+            decode_header_value("greda_search").as_deref(),
+            Some("greda_search")
+        );
     }
 
     fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
@@ -615,7 +627,10 @@ mod tests {
 
     #[test]
     fn unknown_version_gets_the_unsupported_error_with_supported_list() {
-        let msg = req("tools/list", json!({ "_meta": { META_PROTOCOL_VERSION: "1999-01-01" } }));
+        let msg = req(
+            "tools/list",
+            json!({ "_meta": { META_PROTOCOL_VERSION: "1999-01-01" } }),
+        );
         let h = headers(&[
             ("mcp-protocol-version", "1999-01-01"),
             ("mcp-method", "tools/list"),

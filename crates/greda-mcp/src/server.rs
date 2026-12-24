@@ -428,8 +428,14 @@ impl GredaServer {
                     ));
                 };
                 let depth = a.depth.unwrap_or(6) as usize;
-                let path = greda_core::trace::paths_between(store.conn(), from, to, depth)
-                    .map_err(|e| McpError::internal_error(format!("paths: {e}"), None))?;
+                let path = greda_core::trace::paths_between(
+                    store.conn(),
+                    from,
+                    to,
+                    depth,
+                    greda_core::model::Provenance::Heuristic,
+                )
+                .map_err(|e| McpError::internal_error(format!("paths: {e}"), None))?;
                 Ok(ok_json(
                     json!({ "from": from, "to": to, "max_depth": depth, "path": path }),
                 ))

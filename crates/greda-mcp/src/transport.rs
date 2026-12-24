@@ -178,11 +178,7 @@ fn json_response(status: StatusCode, body: Value) -> Response {
 /// read or issued (SEP-2567). Anything else (a legacy `initialize` handshake,
 /// an SSE `GET`, a session `DELETE`) falls through to `rmcp` untouched, which is
 /// what keeps 2025-11-25 clients working.
-async fn dual_format(
-    State(server): State<Arc<GredaServer>>,
-    req: Request,
-    next: Next,
-) -> Response {
+async fn dual_format(State(server): State<Arc<GredaServer>>, req: Request, next: Next) -> Response {
     if req.method() != Method::POST {
         return next.run(req).await;
     }
@@ -205,10 +201,14 @@ async fn dual_format(
     // Anything we cannot read as a stateless request is rmcp's to answer,
     // including malformed JSON — it already emits the right JSON-RPC error.
     let Ok(msg) = serde_json::from_slice::<Value>(&bytes) else {
-        return next.run(Request::from_parts(parts, Body::from(bytes))).await;
+        return next
+            .run(Request::from_parts(parts, Body::from(bytes)))
+            .await;
     };
     if !protocol::is_stateless_request(&msg) {
-        return next.run(Request::from_parts(parts, Body::from(bytes))).await;
+        return next
+            .run(Request::from_parts(parts, Body::from(bytes)))
+            .await;
     }
 
     let id = msg.get("id").cloned().unwrap_or(Value::Null);

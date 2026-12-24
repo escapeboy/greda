@@ -48,10 +48,13 @@ pub fn all_templates() -> Vec<ResourceTemplate> {
             .with_title("Symbol card")
             .with_description("Signature, resolved types, body, callers, callees for one symbol.")
             .with_mime_type("application/json"),
-        ResourceTemplate::new("greda://project/{name}/route/{method}/{path}", "route chain")
-            .with_title("Route chain")
-            .with_description("Route → handler → call chain, pre-rendered.")
-            .with_mime_type("application/json"),
+        ResourceTemplate::new(
+            "greda://project/{name}/route/{method}/{path}",
+            "route chain",
+        )
+        .with_title("Route chain")
+        .with_description("Route → handler → call chain, pre-rendered.")
+        .with_mime_type("application/json"),
     ]
 }
 
