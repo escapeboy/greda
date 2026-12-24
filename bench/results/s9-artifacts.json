@@ -1,0 +1,68 @@
+[
+  {
+    "name": "greda-0.1.0-1.aarch64.rpm",
+    "has_checksum": true,
+    "has_signature": true,
+    "has_provenance": true
+  },
+  {
+    "name": "greda-0.1.0-1.x86_64.rpm",
+    "has_checksum": true,
+    "has_signature": true,
+    "has_provenance": true
+  },
+  {
+    "name": "greda-aarch64-apple-darwin",
+    "has_checksum": true,
+    "has_signature": true,
+    "has_provenance": true
+  },
+  {
+    "name": "greda-aarch64-unknown-linux-gnu",
+    "has_checksum": true,
+    "has_signature": true,
+    "has_provenance": true
+  },
+  {
+    "name": "greda-aarch64-unknown-linux-musl",
+    "has_checksum": true,
+    "has_signature": true,
+    "has_provenance": true
+  },
+  {
+    "name": "greda-x86_64-apple-darwin",
+    "has_checksum": true,
+    "has_signature": true,
+    "has_provenance": true
+  },
+  {
+    "name": "greda-x86_64-pc-windows-msvc.exe",
+    "has_checksum": true,
+    "has_signature": true,
+    "has_provenance": true
+  },
+  {
+    "name": "greda-x86_64-unknown-linux-gnu",
+    "has_checksum": true,
+    "has_signature": true,
+    "has_provenance": true
+  },
+  {
+    "name": "greda-x86_64-unknown-linux-musl",
+    "has_checksum": true,
+    "has_signature": true,
+    "has_provenance": true
+  },
+  {
+    "name": "greda_0.1.0_amd64.deb",
+    "has_checksum": true,
+    "has_signature": true,
+    "has_provenance": true
+  },
+  {
+    "name": "greda_0.1.0_arm64.deb",
+    "has_checksum": true,
+    "has_signature": true,
+    "has_provenance": true
+  }
+]
