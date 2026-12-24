@@ -20,6 +20,7 @@
 use greda_core::model::EdgeRecord;
 
 pub mod client;
+pub mod framework;
 pub mod jsonrpc;
 pub mod laravel;
 pub mod pool;

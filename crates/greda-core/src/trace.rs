@@ -12,10 +12,11 @@
 //! the target is class-qualified and matches exactly — the `provenance` field on
 //! every hit tells the caller which tier answered.
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use serde::Serialize;
 
 use crate::error::{Error, Result};
+use crate::model::Provenance;
 
 /// One end of a traced call relationship.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -55,31 +56,138 @@ pub fn callers(conn: &Connection, symbol: &str) -> Result<Vec<TraceHit>> {
     collect(stmt.query_map(rusqlite::params![symbol, local], row_to_hit)?)
 }
 
-/// Callees of `symbol` — distinct targets of an outbound `CALLS` edge from the
-/// node(s) named `symbol` (exact qname, or by local-name suffix so a bare method
-/// name still resolves to its defining node). Ordered by (file, qname).
-pub fn callees(conn: &Connection, symbol: &str) -> Result<Vec<TraceHit>> {
+/// The located definitions `symbol` names: the exact qname; else, for a partly
+/// qualified name (`Ctrl::show`), the qnames ending in it; else every definition
+/// with that local name.
+pub fn definitions(conn: &Connection, symbol: &str) -> Result<Vec<i64>> {
+    let exact = ids(conn, "qname = ?1", symbol)?;
+    if !exact.is_empty() {
+        return Ok(exact);
+    }
+    if symbol.contains("::") {
+        let partial = ids(conn, ENDS_WITH, &format!("\\{symbol}"))?;
+        if !partial.is_empty() {
+            return Ok(partial);
+        }
+    }
     let local = local_name(symbol);
-    let mut stmt = conn.prepare(
-        "SELECT DISTINCT dst.qname, dst.file, e.provenance
-           FROM edges e
-           JOIN nodes src ON src.id = e.src
-           JOIN nodes dst ON dst.id = e.dst
-          WHERE e.edge_type = 'CALLS'
-            AND (src.qname = ?1 OR src.qname LIKE '%::' || ?2)
-          ORDER BY dst.file, dst.qname",
-    )?;
-    collect(stmt.query_map(rusqlite::params![symbol, local], row_to_hit)?)
+    let mut all = ids(conn, "qname = ?1", local)?;
+    all.extend(ids(conn, ENDS_WITH, &format!("::{local}"))?);
+    all.extend(ids(conn, ENDS_WITH, &format!(".{local}"))?);
+    all.extend(ids(conn, ENDS_WITH, &format!("\\{local}"))?);
+    all.sort_unstable();
+    all.dedup();
+    Ok(all)
 }
 
-/// Shortest call path from `from` to `to` (by local-name matching over `CALLS`),
-/// as a list of qnames beginning with `from` and ending at a symbol whose local
+// Not LIKE: `_` is a wildcard there, and common in symbol names.
+const ENDS_WITH: &str = "substr(qname, -length(?1)) = ?1";
+
+fn ids(conn: &Connection, condition: &str, value: &str) -> Result<Vec<i64>> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT id FROM nodes WHERE file != '' AND {condition} ORDER BY id"
+    ))?;
+    let rows = stmt.query_map([value], |r| r.get(0))?;
+    Ok(rows.collect::<std::result::Result<_, _>>()?)
+}
+
+/// Callees of `symbol` — distinct targets of an outbound `CALLS` edge from its
+/// [`definitions`]. Ordered by (file, qname).
+pub fn callees(conn: &Connection, symbol: &str) -> Result<Vec<TraceHit>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT DISTINCT dst.qname, dst.file, e.provenance
+           FROM edges e JOIN nodes dst ON dst.id = e.dst
+          WHERE e.edge_type = 'CALLS' AND e.src = ?1",
+    )?;
+    let mut hits = Vec::new();
+    for id in definitions(conn, symbol)? {
+        hits.extend(collect(stmt.query_map([id], row_to_hit)?)?);
+    }
+    hits.sort_by(|a, b| {
+        (&a.file, &a.qname, &a.provenance).cmp(&(&b.file, &b.qname, &b.provenance))
+    });
+    hits.dedup();
+    Ok(hits)
+}
+
+/// Which way to follow `CALLS` edges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    Callers,
+    Callees,
+}
+
+/// A [`TraceHit`] and how many hops away it was first reached.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct WalkHit {
+    #[serde(flatten)]
+    pub hit: TraceHit,
+    pub depth: usize,
+}
+
+/// A bounded multi-hop trace.
+#[derive(Debug, Clone, Serialize)]
+pub struct Walk {
+    pub hits: Vec<WalkHit>,
+    /// True when `limit` stopped the walk before it was complete.
+    pub truncated: bool,
+}
+
+/// Follow `CALLS` from `symbol` for up to `depth` hops, over edges at `floor` or
+/// better, breadth first. Stops after `limit` hits: bare-name hubs fan out to a
+/// large part of the graph.
+pub fn walk(
+    conn: &Connection,
+    symbol: &str,
+    direction: Direction,
+    depth: usize,
+    floor: Provenance,
+    limit: usize,
+) -> Result<Walk> {
+    let mut seen = std::collections::HashSet::from([symbol.to_string()]);
+    let mut frontier = vec![symbol.to_string()];
+    let mut hits = Vec::new();
+    for level in 1..=depth {
+        let mut next = Vec::new();
+        for name in &frontier {
+            let found = match direction {
+                Direction::Callers => callers(conn, name)?,
+                Direction::Callees => callees(conn, name)?,
+            };
+            for hit in found {
+                if !floor.admits(&hit.provenance) || !seen.insert(hit.qname.clone()) {
+                    continue;
+                }
+                if hits.len() == limit {
+                    return Ok(Walk {
+                        hits,
+                        truncated: true,
+                    });
+                }
+                next.push(hit.qname.clone());
+                hits.push(WalkHit { hit, depth: level });
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        frontier = next;
+    }
+    Ok(Walk {
+        hits,
+        truncated: false,
+    })
+}
+
+/// Shortest call path from `from` to `to` (by local-name matching over `CALLS`
+/// at `floor` or better), as a list of qnames beginning with `from` and ending at a symbol whose local
 /// name is `to`. BFS, bounded by `max_depth` hops. `None` if unreachable.
 pub fn paths_between(
     conn: &Connection,
     from: &str,
     to: &str,
     max_depth: usize,
+    floor: Provenance,
 ) -> Result<Option<Vec<String>>> {
     use std::collections::{HashSet, VecDeque};
     let target = local_name(to);
@@ -94,6 +202,9 @@ pub fn paths_between(
         }
         let tip = path.last().unwrap().clone();
         for hit in callees(conn, &tip)? {
+            if !floor.admits(&hit.provenance) {
+                continue;
+            }
             let ln = local_name(&hit.qname).to_string();
             if ln == target {
                 let mut done = path.clone();
@@ -128,16 +239,10 @@ pub struct Explanation {
 pub fn explain(conn: &Connection, symbol: &str) -> Result<Explanation> {
     let callers = callers(conn, symbol)?;
     let callees = callees(conn, symbol)?;
-    let local = local_name(symbol);
-    let file: String = conn
-        .query_row(
-            "SELECT file FROM nodes WHERE qname = ?1 OR qname LIKE '%::' || ?2 ORDER BY id LIMIT 1",
-            rusqlite::params![symbol, local],
-            |r| r.get::<_, Option<String>>(0),
-        )
-        .optional()?
-        .flatten()
-        .unwrap_or_default();
+    let file: String = match definitions(conn, symbol)?.first() {
+        Some(id) => conn.query_row("SELECT file FROM nodes WHERE id = ?1", [id], |r| r.get(0))?,
+        None => String::new(),
+    };
     Ok(Explanation {
         qname: symbol.to_string(),
         file,
@@ -169,5 +274,73 @@ mod tests {
         assert_eq!(local_name("App\\Svc\\WebPush::sendToUser"), "sendToUser");
         assert_eq!(local_name("sendToUser"), "sendToUser");
         assert_eq!(local_name("Foo::bar.baz"), "baz");
+    }
+
+    fn graph(edges: &[(&str, &str, &str)], defined: &[&str]) -> crate::graph::Store {
+        let store = crate::graph::Store::open_in_memory().unwrap();
+        let conn = store.conn();
+        let node = |q: &str| -> i64 {
+            let file = if defined.contains(&q) { "a.php" } else { "" };
+            conn.execute(
+                "INSERT OR IGNORE INTO nodes(qname, label, file, start_line, end_line)
+                 VALUES (?1, 'Method', ?2, 1, 1)",
+                [q, file],
+            )
+            .unwrap();
+            conn.query_row("SELECT id FROM nodes WHERE qname = ?1", [q], |r| r.get(0))
+                .unwrap()
+        };
+        for (src, dst, provenance) in edges {
+            let (s, d) = (node(src), node(dst));
+            conn.execute(
+                "INSERT INTO edges(src, dst, edge_type, provenance, confidence)
+                 VALUES (?1, ?2, 'CALLS', ?3, 1.0)",
+                rusqlite::params![s, d, provenance],
+            )
+            .unwrap();
+        }
+        store
+    }
+
+    fn names(hits: Vec<TraceHit>) -> Vec<String> {
+        hits.into_iter().map(|h| h.qname).collect()
+    }
+
+    #[test]
+    fn callees_do_not_mix_same_named_methods() {
+        let g = graph(
+            &[
+                ("N\\A::run", "one", "syntactic"),
+                ("N\\B::run", "two", "syntactic"),
+                ("N\\B::getXid", "three", "syntactic"),
+            ],
+            &["N\\A::run", "N\\B::run", "N\\B::getXid"],
+        );
+        let of = |s| names(callees(g.conn(), s).unwrap());
+        assert_eq!(of("N\\A::run"), ["one"]);
+        assert_eq!(of("B::run"), ["two"]);
+        assert_eq!(of("run"), ["one", "two"]);
+        assert!(of("get_id").is_empty());
+    }
+
+    #[test]
+    fn walk_respects_depth_floor_and_limit() {
+        let g = graph(
+            &[("A::a", "B::b", "lsp"), ("B::b", "C::c", "syntactic")],
+            &["A::a", "B::b", "C::c"],
+        );
+        let run = |depth, floor, limit| {
+            let w = walk(g.conn(), "A::a", Direction::Callees, depth, floor, limit).unwrap();
+            let hits: Vec<_> = w.hits.into_iter().map(|h| (h.hit.qname, h.depth)).collect();
+            (hits, w.truncated)
+        };
+        let (b, c) = (("B::b".to_string(), 1), ("C::c".to_string(), 2));
+        assert_eq!(run(1, Provenance::Heuristic, 9), (vec![b.clone()], false));
+        assert_eq!(
+            run(5, Provenance::Heuristic, 9),
+            (vec![b.clone(), c], false)
+        );
+        assert_eq!(run(5, Provenance::Lsp, 9), (vec![b.clone()], false));
+        assert_eq!(run(5, Provenance::Heuristic, 1), (vec![b], true));
     }
 }

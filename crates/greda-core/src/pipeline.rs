@@ -1,0 +1,225 @@
+//! `pipeline` — index one repository end to end and publish the result.
+//!
+//! A full index is built in a scratch database and then copied over the live one
+//! with SQLite's backup API, in a single transaction. Readers see the old graph
+//! or the new one, never a half-built one; a failed run leaves the old graph
+//! alone; and nothing from deleted or moved code survives.
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use crate::error::Result;
+use crate::graph::Store;
+use crate::index::{self, IndexStats};
+use crate::{registry, search};
+
+/// Reports `(files done, files total)` from the worker threads.
+pub type Progress<'a> = &'a (dyn Fn(usize, usize) + Sync);
+
+/// Extra passes run on the new graph before it is published.
+pub type Pass<'a> = &'a dyn Fn(&Store) -> Result<()>;
+
+/// The published result of [`index_repository`].
+#[derive(Debug, Clone)]
+pub struct Indexed {
+    pub db: PathBuf,
+    pub stats: IndexStats,
+    /// Embeddings the previous graph held. They described the old code, so they
+    /// do not carry over.
+    pub embeddings_dropped: i64,
+}
+
+/// Fully index `root` as project `name`, replacing any previous graph.
+pub fn index_repository(
+    root: &Path,
+    name: &str,
+    progress: Progress<'_>,
+    pass: Option<Pass<'_>>,
+) -> Result<Indexed> {
+    registry::validate_name(name)?;
+    let db = registry::db_path(root, name);
+    let dir = db.parent().expect("db has a parent");
+    std::fs::create_dir_all(dir)?;
+    // The databases are local; only the exported `.zst` artefact is meant to be
+    // committed.
+    let ignore = dir.join(".gitignore");
+    if !ignore.exists() {
+        std::fs::write(&ignore, "*.db\n*.db-*\n*.db.*\n")?;
+    }
+    remove_abandoned_scratch(dir);
+
+    let started = SystemTime::now();
+    let scratch = Scratch::new(dir, name);
+    let mut store = Store::open(&scratch.0)?;
+    let mut stats = index::index_project_with(root, &mut store, progress)?;
+    if let Some(pass) = pass {
+        pass(&store)?;
+        crate::graph::derive_test_edges(store.conn())?;
+        stats.nodes = store.node_count()?;
+        stats.edges = store.edge_count()?;
+    }
+    search::populate_fts(store.conn())?;
+    index::mark_indexed(store.conn(), started)?;
+
+    let live = Store::open(&db)?;
+    let embeddings_dropped = embedding_count(&live);
+    let mut dst = live.into_conn();
+    rusqlite::backup::Backup::new(store.conn(), &mut dst)?.run_to_completion(
+        i32::MAX,
+        Duration::from_millis(50),
+        None,
+    )?;
+    Ok(Indexed {
+        db,
+        stats,
+        embeddings_dropped,
+    })
+}
+
+/// Number of stored embeddings.
+pub fn embedding_count(store: &Store) -> i64 {
+    store
+        .conn()
+        .query_row("SELECT count(*) FROM symbol_vec", [], |r| r.get(0))
+        .unwrap_or(0)
+}
+
+/// A scratch database, removed when dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(dir: &Path, name: &str) -> Self {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static SEQ: AtomicU32 = AtomicU32::new(0);
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        Self(dir.join(format!("{name}.db.build-{}-{seq}", std::process::id())))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        for suffix in ["", "-wal", "-shm"] {
+            let mut p = self.0.clone().into_os_string();
+            p.push(suffix);
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+/// Scratch files from a process that was killed mid-index. The age limit keeps a
+/// concurrent run's file safe.
+fn remove_abandoned_scratch(dir: &Path) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age > Duration::from_secs(6 * 3600));
+        if old && entry.file_name().to_string_lossy().contains(".db.build-") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn qnames(db: &Path) -> Vec<String> {
+        let store = Store::open(db).unwrap();
+        let mut st = store
+            .conn()
+            .prepare("SELECT qname FROM nodes WHERE label IN ('Class','Method') AND file != '' ORDER BY qname")
+            .unwrap();
+        st.query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_second_index_replaces_the_first() {
+        let repo = tempfile::tempdir().unwrap();
+        let file = |n: &str| repo.path().join(n);
+        std::fs::write(file("a.php"), "<?php class A { function one() {} }").unwrap();
+        std::fs::write(file("b.php"), "<?php class B { function two() {} }").unwrap();
+        let first = index_repository(repo.path(), "demo", &|_, _| {}, None).unwrap();
+        assert_eq!(qnames(&first.db), ["A", "A::one", "B", "B::two"]);
+
+        std::fs::remove_file(file("b.php")).unwrap();
+        std::fs::write(file("a.php"), "<?php\n\n\nclass A { function three() {} }").unwrap();
+        let second = index_repository(repo.path(), "demo", &|_, _| {}, None).unwrap();
+        assert_eq!(qnames(&second.db), ["A", "A::three"]);
+
+        let left: Vec<String> = std::fs::read_dir(repo.path().join(".greda"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains("build"))
+            .collect();
+        assert!(left.is_empty(), "scratch files left behind: {left:?}");
+    }
+
+    #[test]
+    fn refresh_picks_up_changed_added_and_deleted_files() {
+        let repo = tempfile::tempdir().unwrap();
+        let file = |n: &str| repo.path().join(n);
+        for n in ["A", "B", "C"] {
+            std::fs::write(file(&format!("{n}.php")), format!("<?php class {n} {{}}")).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(30));
+        let db = index_repository(repo.path(), "demo", &|_, _| {}, None)
+            .unwrap()
+            .db;
+        let mut store = Store::open(&db).unwrap();
+        assert_eq!(
+            index::stale_files(repo.path(), &store).unwrap(),
+            Some(vec![])
+        );
+
+        std::thread::sleep(Duration::from_millis(30));
+        std::fs::write(file("A.php"), "<?php class A2 {}").unwrap();
+        std::fs::remove_file(file("B.php")).unwrap();
+        std::fs::write(file("D.php"), "<?php class D {}").unwrap();
+        let touched = index::refresh(repo.path(), &mut store).unwrap();
+        assert_eq!(touched, ["A.php", "B.php", "D.php"]);
+        assert_eq!(qnames(&db), ["A2", "C", "D"]);
+        assert_eq!(
+            index::stale_files(repo.path(), &store).unwrap(),
+            Some(vec![])
+        );
+    }
+
+    #[test]
+    fn a_failed_pass_keeps_the_previous_graph() {
+        let repo = tempfile::tempdir().unwrap();
+        std::fs::write(repo.path().join("a.php"), "<?php class A {}").unwrap();
+        let ok = index_repository(repo.path(), "demo", &|_, _| {}, None).unwrap();
+        std::fs::write(repo.path().join("a.php"), "<?php class Z {}").unwrap();
+        let fail = |_: &Store| Err(crate::Error::NotImplemented("boom"));
+        assert!(index_repository(repo.path(), "demo", &|_, _| {}, Some(&fail)).is_err());
+        assert_eq!(qnames(&ok.db), ["A"]);
+    }
+
+    #[test]
+    fn progress_reaches_the_total() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let repo = tempfile::tempdir().unwrap();
+        for i in 0..5 {
+            std::fs::write(repo.path().join(format!("{i}.php")), "<?php class A {}").unwrap();
+        }
+        let max = AtomicUsize::new(0);
+        index_repository(
+            repo.path(),
+            "demo",
+            &|done, total| {
+                assert_eq!(total, 5);
+                max.fetch_max(done, Ordering::Relaxed);
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(max.into_inner(), 5);
+    }
+}

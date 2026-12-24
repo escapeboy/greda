@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use greda_core::graph::Store;
+use greda_core::registry;
 use greda_core::routes;
 use serde_json::json;
 
@@ -21,11 +22,7 @@ pub fn run(repo: &str, out: Option<String>) -> Result<()> {
     // graph-derived columns (left at their `false`/`0` defaults). Only when a
     // project db already exists (`greda index` has run) do we open it and walk
     // each handler's call chain.
-    let name = root
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "project".to_string());
-    let db_path = root.join(".greda").join(format!("{name}.db"));
+    let db_path = registry::db_path(&root, &registry::default_name(&root));
     if db_path.exists() {
         let store = Store::open(&db_path).with_context(|| format!("open {}", db_path.display()))?;
         for hit in &mut hits {

@@ -35,6 +35,10 @@ pub enum Error {
     #[error("git: {0}")]
     Git(String),
 
+    /// A caller-supplied name, path or option that cannot be accepted.
+    #[error("{0}")]
+    InvalidInput(String),
+
     /// A feature reached that is defined but not yet implemented in this stage.
     #[error("not implemented: {0}")]
     NotImplemented(&'static str),

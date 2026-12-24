@@ -88,6 +88,54 @@ impl Encoder for UnimplementedEncoder {
     }
 }
 
+/// Pick the encoder from the environment (ADR-0010): a remote OpenAI-compatible
+/// endpoint (`GREDA_EMBED_ENDPOINT`) when set, else the local `ort` encoder from
+/// `GREDA_MODEL` + `GREDA_TOKENIZER`, else the default model from the data dir.
+/// `allow_download` permits fetching that model on first use; without it only an
+/// already cached copy is used. `None` means no encoder is available.
+pub fn configured_encoder(allow_download: bool) -> Result<Option<Box<dyn Encoder>>> {
+    #[cfg(feature = "remote-encoder")]
+    if let Ok(endpoint) = std::env::var("GREDA_EMBED_ENDPOINT") {
+        let model = std::env::var("GREDA_EMBED_MODEL")
+            .unwrap_or_else(|_| "jina-embeddings-v2-base-code".to_string());
+        let key = std::env::var("GREDA_EMBED_KEY").ok();
+        // ADR-0010 constraint #3: say exactly what leaves the machine, and where
+        // to, before the first remote embedding.
+        let host = endpoint
+            .split("://")
+            .nth(1)
+            .and_then(|r| r.split('/').next())
+            .unwrap_or(&endpoint);
+        eprintln!(
+            "⚠ ADR-0010 REMOTE ENCODER ENABLED (opt-in). Your code LEAVES THIS MACHINE:\n\
+             \x20  symbol source summaries are sent to {host} (model {model}).\n\
+             \x20  The '100% local, zero telemetry' guarantee applies to the DEFAULT\n\
+             \x20  (local) configuration only. Unset GREDA_EMBED_ENDPOINT to stay local."
+        );
+        return Ok(Some(Box::new(remote_encoder::RemoteEncoder::new(
+            endpoint, model, key,
+        ))));
+    }
+    #[cfg(feature = "ort")]
+    {
+        let explicit = std::env::var_os("GREDA_MODEL")
+            .zip(std::env::var_os("GREDA_TOKENIZER"))
+            .map(|(m, t)| (m.into(), t.into()));
+        let files = match explicit {
+            Some(pair) => Some(pair),
+            None if allow_download => Some(model_cache::resolve_jina()?),
+            None => model_cache::cached_jina(),
+        };
+        if let Some((model, tokenizer)) = files {
+            return Ok(Some(Box::new(ort_encoder::OrtEncoder::from_files(
+                &model, &tokenizer,
+            )?)));
+        }
+    }
+    let _ = allow_download;
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

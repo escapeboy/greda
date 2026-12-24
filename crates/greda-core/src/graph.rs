@@ -46,6 +46,11 @@ impl Store {
         &self.conn
     }
 
+    /// Give up the handle for the raw connection.
+    pub(crate) fn into_conn(self) -> Connection {
+        self.conn
+    }
+
     /// Number of nodes currently stored.
     pub fn node_count(&self) -> Result<i64> {
         Ok(self
@@ -206,6 +211,26 @@ impl GraphWriter {
             ])?;
             self.ids.insert(sym, stub_id);
             return Ok(stub_id);
+        }
+        // The symbol is already indexed in this file: it moved. Keep its row, so
+        // inbound edges from other files stay attached.
+        if let Some(id) = conn
+            .prepare_cached("SELECT id FROM nodes WHERE qname = ?1 AND file = ?2 LIMIT 1")?
+            .query_row(params![rec.qname, rec.file], |r| r.get(0))
+            .optional()?
+        {
+            conn.prepare_cached(
+                "UPDATE OR IGNORE nodes SET label = ?1, start_line = ?2, end_line = ?3
+                 WHERE id = ?4",
+            )?
+            .execute(params![
+                rec.label.as_str(),
+                rec.start_line,
+                rec.end_line,
+                id
+            ])?;
+            self.ids.insert(sym, id);
+            return Ok(id);
         }
         conn.prepare_cached(
             "INSERT OR IGNORE INTO nodes(qname, label, file, start_line, end_line, content_hash)

@@ -8,7 +8,6 @@ mod artefact_cmd;
 mod blast_cmd;
 mod connect;
 mod emit_s4;
-mod framework_cmd;
 mod index_cmd;
 mod resolve_cmd;
 mod retrieval;
@@ -325,18 +324,12 @@ fn main() -> anyhow::Result<()> {
             framework,
         } => {
             let mode = index_cmd::Mode::parse(&mode)?;
-            index_cmd::run(&path, mode, project.clone(), emit, embed, incremental)?;
-            if resolve {
-                let db = retrieval::db_path(None, project.clone(), Some(path.clone()))?;
-                resolve_cmd::run(std::path::Path::new(&path), &db)?;
+            if framework && incremental.is_some() {
+                anyhow::bail!("--framework needs a full index, not --incremental");
             }
-            if framework {
-                let db = retrieval::db_path(None, project, Some(path.clone()))?;
-                let result = framework_cmd::resolve_framework(std::path::Path::new(&path), &db)?;
-                println!(
-                    "greda index --framework: {} facade/eloquent CALLS edge(s) over {} file(s)",
-                    result.facade_edges, result.files
-                );
+            let db = index_cmd::run(&path, mode, project, emit, embed, incremental, framework)?;
+            if resolve {
+                resolve_cmd::run(std::path::Path::new(&path), &db)?;
             }
             Ok(())
         }

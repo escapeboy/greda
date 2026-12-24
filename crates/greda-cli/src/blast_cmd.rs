@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use greda_core::blast;
 use greda_core::graph::Store;
+use greda_core::registry;
 use serde_json::json;
 
 /// `greda blast-radius <repo> [--project name] [--json]` — git diff (working
@@ -15,11 +16,8 @@ pub fn run(repo: &str, project: Option<String>, json_out: bool) -> Result<()> {
     let root = PathBuf::from(repo)
         .canonicalize()
         .with_context(|| format!("resolve repo root {repo}"))?;
-    let name = project.unwrap_or_else(|| {
-        root.file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "project".to_string())
-    });
+    let name = project.unwrap_or_else(|| registry::default_name(&root));
+    registry::validate_name(&name)?;
     let db_path = root.join(".greda").join(format!("{name}.db"));
     if !db_path.exists() {
         anyhow::bail!(

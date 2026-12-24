@@ -31,7 +31,7 @@
 use std::sync::{Condvar, Mutex};
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
@@ -180,7 +180,18 @@ thread_local! {
 
 /// Index every supported source file under `root` into `store`, streaming.
 pub fn index_project(root: &Path, store: &mut Store) -> Result<IndexStats> {
+    index_project_with(root, store, &|_, _| {})
+}
+
+/// [`index_project`], reporting `(files done, files total)` as it goes.
+pub fn index_project_with(
+    root: &Path,
+    store: &mut Store,
+    progress: &(dyn Fn(usize, usize) + Sync),
+) -> Result<IndexStats> {
     let files = discover(root);
+    let total = files.len();
+    let done = std::sync::atomic::AtomicUsize::new(0);
     let registry = Registry::new();
     // Admission control for term-2 memory (see module docs). One shared budget of
     // concurrent source bytes; each worker holds ~its file's bytes while parsing +
@@ -214,6 +225,10 @@ pub fn index_project(root: &Path, store: &mut Store) -> Result<IndexStats> {
         });
 
         files.par_iter().for_each_with(tx.clone(), |tx, path| {
+            progress(
+                done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
+                total,
+            );
             let len = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
             let charge = charge_for(len);
             // A single file whose charge exceeds the whole budget cannot fit in
@@ -260,60 +275,196 @@ pub struct IncrementalStats {
 }
 
 /// Re-parse and re-index exactly one file already present in `store` — the O(1)
-/// incremental path (build-plan S6: "byte-range incremental reparse... graph
-/// updated in < 1 s").
+/// incremental path (build-plan S6: "graph updated in < 1 s").
 ///
-/// Every outgoing edge the file previously contributed is dropped and replaced
-/// by a fresh extraction: `DELETE FROM edges WHERE src IN (nodes of this file)`.
-/// That includes the file's own `DEFINES`/`IMPORTS` edges (the `File` node's
-/// row has `file = rel_file` too, so it is covered by the same predicate).
-/// Definition nodes are never deleted by id — only *upserted* (per
-/// [`GraphWriter::upsert_node`]), so a `CASCADE` from an unrelated file's
-/// inbound edge into one of this file's symbols never fires. A symbol whose
-/// declaration moves within the file gets a fresh row (new `start_line`); its
-/// old row becomes an inert stub with no outgoing edges rather than being
-/// deleted — trading perfect tombstone cleanup for never losing another file's
-/// inbound edge, which is the property `blast_radius` depends on.
+/// The file's outgoing edges are dropped and replaced by a fresh extraction. A
+/// symbol that is still there keeps its row (only its location is updated), so
+/// inbound edges from other files stay attached. A symbol that is gone is
+/// removed, or turned back into a stub if something still refers to it.
 pub fn reindex_file(root: &Path, rel_file: &str, store: &mut Store) -> Result<IncrementalStats> {
-    store.conn().execute(
-        "DELETE FROM edges WHERE src IN (SELECT id FROM nodes WHERE file = ?1)",
-        [rel_file],
-    )?;
+    reindex_files(root, &[rel_file.to_string()], store)
+}
 
-    if let Some(lang) = Language::from_path(rel_file) {
-        let path = root.join(rel_file);
-        if let Some(mmap) = map_file(&path) {
-            let src: &[u8] = &mmap;
-            let mut parser = Parser::new();
-            parser
-                .set_language(&lang.grammar())
-                .expect("grammar loads for a supported language");
-            if let Some(tree) = parser.parse(src, None) {
-                let extractor = QueryExtractor::new(lang);
-                let mut writer = GraphWriter::new();
-                for op in extractor.extract(&tree, src, rel_file) {
-                    writer.apply(store.conn(), &op)?;
-                }
-                writer.finish(store.conn())?;
-            }
-        }
-        // File missing / unreadable / unparsable: its edges stay deleted above
-        // (a real deletion or an unusable edit), definitions remain as stubs.
+/// [`reindex_file`] over several files, deriving the test edges once.
+pub fn reindex_files(
+    root: &Path,
+    rel_files: &[String],
+    store: &mut Store,
+) -> Result<IncrementalStats> {
+    for rel_file in rel_files {
+        replace_file(root, rel_file, store.conn())?;
     }
-
     crate::graph::derive_test_edges(store.conn())?;
     Ok(IncrementalStats {
-        files_touched: 1,
+        files_touched: rel_files.len(),
         nodes: store.node_count()?,
         edges: store.edge_count()?,
     })
 }
 
+fn replace_file(root: &Path, rel_file: &str, conn: &rusqlite::Connection) -> Result<()> {
+    conn.execute(
+        "DELETE FROM edges WHERE src IN (SELECT id FROM nodes WHERE file = ?1)",
+        [rel_file],
+    )?;
+    // Missing, unreadable or unparsable: no ops, so everything it defined goes.
+    let ops = parse_one(root, rel_file).unwrap_or_default();
+    let defined: HashSet<&str> = ops
+        .iter()
+        .filter_map(|op| match op {
+            GraphOp::Node(n) => Some(n.qname.as_str()),
+            GraphOp::Edge(_) => None,
+        })
+        .collect();
+    let mut writer = GraphWriter::new();
+    for op in &ops {
+        writer.apply(conn, op)?;
+    }
+    writer.finish(conn)?;
+    remove_stale(conn, rel_file, &defined)?;
+    crate::search::refresh_fts(conn, rel_file)
+}
+
+/// Files the graph is out of date with: changed since it was indexed, added, or
+/// gone. Returns `None` for a graph that does not record when it was indexed.
+pub fn stale_files(root: &Path, store: &Store) -> Result<Option<Vec<String>>> {
+    let Some(indexed_at) =
+        crate::schema::get_meta(store.conn(), INDEXED_AT_MS)?.and_then(|v| v.parse::<u128>().ok())
+    else {
+        return Ok(None);
+    };
+    let known: HashSet<String> = store
+        .conn()
+        .prepare("SELECT DISTINCT file FROM nodes WHERE file != ''")?
+        .query_map([], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    let mut stale = Vec::new();
+    let mut present = HashSet::new();
+    for path in discover(root) {
+        let rel = rel_path(root, &path);
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_millis());
+        // An unknown file older than the index was seen and yielded nothing
+        // (empty or oversized); only a newer one is news. A file moved into place
+        // keeps its old mtime, so its change time counts too where there is one.
+        if modified > indexed_at || (!known.contains(&rel) && changed_ms(&meta) > indexed_at) {
+            stale.push(rel.clone());
+        }
+        present.insert(rel);
+    }
+    stale.extend(known.into_iter().filter(|f| !present.contains(f)));
+    stale.sort();
+    Ok(Some(stale))
+}
+
+#[cfg(unix)]
+fn changed_ms(meta: &std::fs::Metadata) -> u128 {
+    use std::os::unix::fs::MetadataExt;
+    (meta.ctime().max(0) as u128) * 1000 + (meta.ctime_nsec().max(0) as u128) / 1_000_000
+}
+
+#[cfg(not(unix))]
+fn changed_ms(meta: &std::fs::Metadata) -> u128 {
+    meta.created()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis())
+}
+
+/// Record that the graph reflects the source as of `started`.
+pub fn mark_indexed(conn: &rusqlite::Connection, started: std::time::SystemTime) -> Result<()> {
+    let since_epoch = started
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    crate::schema::set_meta(conn, "indexed_at", &since_epoch.as_secs().to_string())?;
+    crate::schema::set_meta(conn, INDEXED_AT_MS, &since_epoch.as_millis().to_string())
+}
+
+/// Bring the graph up to date with every [`stale_files`] entry. Returns them.
+pub fn refresh(root: &Path, store: &mut Store) -> Result<Vec<String>> {
+    let started = std::time::SystemTime::now();
+    let stale = stale_files(root, store)?.unwrap_or_default();
+    if !stale.is_empty() {
+        reindex_files(root, &stale, store)?;
+        mark_indexed(store.conn(), started)?;
+    }
+    Ok(stale)
+}
+
+const INDEXED_AT_MS: &str = "indexed_at_ms";
+
+fn parse_one(root: &Path, rel_file: &str) -> Option<Vec<GraphOp>> {
+    let lang = Language::from_path(rel_file)?;
+    let mmap = map_file(&root.join(rel_file))?;
+    let src: &[u8] = &mmap;
+    let mut parser = Parser::new();
+    parser
+        .set_language(&lang.grammar())
+        .expect("grammar loads for a supported language");
+    let tree = parser.parse(src, None)?;
+    Some(QueryExtractor::new(lang).extract(&tree, src, rel_file))
+}
+
+/// Drop the nodes of `rel_file` that its current source no longer defines.
+fn remove_stale(
+    conn: &rusqlite::Connection,
+    rel_file: &str,
+    defined: &HashSet<&str>,
+) -> Result<()> {
+    use rusqlite::{OptionalExtension, params};
+    let rows: Vec<(i64, String)> = conn
+        .prepare("SELECT id, qname FROM nodes WHERE file = ?1")?
+        .query_map([rel_file], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    for (id, qname) in rows {
+        if defined.contains(qname.as_str()) {
+            continue;
+        }
+        conn.execute("DELETE FROM symbols_fts WHERE rowid = ?1", [id])?;
+        conn.execute("DELETE FROM symbol_vec WHERE symbol_id = ?1", [id])?;
+        let referenced: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM edges WHERE dst = ?1)",
+            [id],
+            |r| r.get(0),
+        )?;
+        let stub: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM nodes WHERE qname = ?1 AND file = ''",
+                [&qname],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match stub {
+            None if referenced => {
+                conn.execute(
+                    "UPDATE nodes SET file = '', start_line = 0, end_line = 0 WHERE id = ?1",
+                    [id],
+                )?;
+            }
+            stub => {
+                if let Some(stub) = stub {
+                    conn.execute(
+                        "UPDATE OR IGNORE edges SET dst = ?1 WHERE dst = ?2",
+                        params![stub, id],
+                    )?;
+                }
+                conn.execute("DELETE FROM nodes WHERE id = ?1", [id])?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// mmap, parse and extract a single file. `None` if the language is unknown, the
 /// file is empty/unreadable, or parsing fails — such files are skipped, not fatal.
 fn extract_file(registry: &Registry, root: &Path, path: &Path) -> Option<Vec<GraphOp>> {
-    let rel = path.strip_prefix(root).unwrap_or(path);
-    let rel = rel.to_string_lossy();
+    let rel = rel_path(root, path);
     let lang = Language::from_path(&rel)?;
 
     let mmap = map_file(path)?;
@@ -331,6 +482,43 @@ fn extract_file(registry: &Registry, root: &Path, path: &Path) -> Option<Vec<Gra
         let tree = parser.parse(src, None)?;
         Some(extractor.extract(&tree, src, &rel))
     })
+}
+
+/// `path` relative to `root`, always with `/` separators, so a graph means the
+/// same on every platform.
+pub fn rel_path(root: &Path, path: &Path) -> String {
+    let rel = path.strip_prefix(root).unwrap_or(path);
+    let rel = rel.to_string_lossy();
+    if cfg!(windows) {
+        rel.replace('\\', "/")
+    } else {
+        rel.into_owned()
+    }
+}
+
+/// Whether `rel` (a [`rel_path`]) is a source file that a full index would
+/// include.
+pub fn is_indexed_path(rel: &str) -> bool {
+    let Some((dir, _)) = rel.rsplit_once('/') else {
+        return Language::from_path(rel).is_some();
+    };
+    let mut prefix = String::new();
+    for part in dir.split('/') {
+        if !prefix.is_empty() {
+            prefix.push('/');
+        }
+        prefix.push_str(part);
+        if skip_dir(part, &prefix) {
+            return false;
+        }
+    }
+    Language::from_path(rel).is_some()
+}
+
+fn skip_dir(name: &str, path: &str) -> bool {
+    name.starts_with('.')
+        || SKIP_DIRS.contains(&name)
+        || SKIP_PATH_SUFFIXES.iter().any(|s| path.ends_with(s))
 }
 
 /// mmap a file read-only. `None` for empty or unreadable files.
@@ -366,11 +554,7 @@ fn discover(root: &Path) -> Vec<PathBuf> {
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if ft.is_dir() {
-                if name.starts_with('.') || SKIP_DIRS.contains(&name.as_ref()) {
-                    continue;
-                }
-                let tail = path.to_string_lossy();
-                if SKIP_PATH_SUFFIXES.iter().any(|s| tail.ends_with(s)) {
+                if skip_dir(&name, &rel_path(root, &path)) {
                     continue;
                 }
                 stack.push(path);

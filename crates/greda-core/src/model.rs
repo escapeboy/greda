@@ -42,6 +42,23 @@ impl Provenance {
             Provenance::Runtime => "runtime",
         }
     }
+
+    /// Inverse of [`Provenance::as_str`].
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "heuristic" => Provenance::Heuristic,
+            "syntactic" => Provenance::Syntactic,
+            "facade" => Provenance::Facade,
+            "lsp" => Provenance::Lsp,
+            "runtime" => Provenance::Runtime,
+            _ => return None,
+        })
+    }
+
+    /// Whether a stored provenance string is at least as trustworthy as `self`.
+    pub fn admits(self, stored: &str) -> bool {
+        Self::parse(stored).is_some_and(|p| p >= self)
+    }
 }
 
 /// Node labels — the kinds of thing that live in the graph.

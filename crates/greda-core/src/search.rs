@@ -61,6 +61,20 @@ pub fn populate_fts(conn: &Connection) -> Result<usize> {
     Ok(n)
 }
 
+/// Refresh the BM25 rows of one file after an incremental reindex.
+pub fn refresh_fts(conn: &Connection, file: &str) -> Result<()> {
+    conn.execute(
+        "DELETE FROM symbols_fts WHERE rowid IN (SELECT id FROM nodes WHERE file = ?1)",
+        [file],
+    )?;
+    conn.execute(
+        "INSERT INTO symbols_fts(rowid, qname, file)
+         SELECT id, qname, file FROM nodes WHERE file = ?1 AND qname NOT LIKE '%/%'",
+        [file],
+    )?;
+    Ok(())
+}
+
 /// Embed every located symbol's SOURCE SUMMARY (its definition span read from the
 /// checkout — signature + head of the body, not just the name) and store the vector.
 /// Feeding real code, not qnames, is what makes the vector signal semantic rather
