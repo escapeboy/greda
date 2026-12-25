@@ -24,6 +24,12 @@ final class AdminClient: ObservableObject {
     /// behind the Overview + Architecture views. Independent of the rooted
     /// call-chain subgraph, so re-rooting the canvas leaves it unchanged.
     @Published var moduleGraph: ModuleGraph?
+    /// The modules opened in the Overview, outermost first, and the inside of the
+    /// last one: nil while it loads.
+    @Published private(set) var modulePath: [String] = []
+    @Published private(set) var inside: ModuleGraph?
+    /// The module that could not be opened by the last click.
+    @Published private(set) var failedModule: String?
     @Published var status: String = ""
 
     /// The db + repo behind the currently-loaded graph — nil for the bundled
@@ -36,7 +42,7 @@ final class AdminClient: ObservableObject {
     /// Root qnames visited before the current one, oldest first — `goBack()`
     /// pops the last entry and re-roots there. Cheap breadcrumb, no full
     /// history stack of positions/edges.
-    @Published private(set) var breadcrumb: [String] = []
+    @Published private(set) var breadcrumb: [(qname: String, id: Int)] = []
 
     /// Symbol search (Task #3 — `greda search`, the way to jump to ANY symbol).
     @Published var searchResults: [SearchHit] = []
@@ -210,6 +216,9 @@ final class AdminClient: ObservableObject {
         positions = loaded.positions
         coverage = loaded.coverage
         moduleGraph = loaded.moduleGraph
+        modulePath = []
+        inside = nil
+        failedModule = nil
         currentProjectName = name
         currentDbPath = dbPath
         currentRepoURL = repoURL
@@ -221,6 +230,49 @@ final class AdminClient: ObservableObject {
         await fetchRoutes(bin: bin, repoURL: repoURL)
     }
 
+    // MARK: - The inside of a module (Overview)
+
+    /// Opens `path`, whose last element is a module, folder or file. An empty path
+    /// is the Overview itself.
+    func openModule(_ path: [String]) async {
+        guard let dbPath = currentDbPath else { return }
+        modulePath = path
+        inside = nil
+        failedModule = nil
+        guard let last = path.last else { return }
+        let bin = Self.resolveGredaBinary()
+        let repoURL = currentRepoURL
+        let graph = await Task.detached {
+            let scoped = repoURL?.startAccessingSecurityScopedResource() ?? false
+            defer { if scoped { repoURL?.stopAccessingSecurityScopedResource() } }
+            return Self.runModule(bin: bin, dbPath: dbPath, path: last)
+        }.value
+        // Another module or project may have been opened meanwhile.
+        guard modulePath == path, currentDbPath == dbPath else { return }
+        if let graph {
+            inside = graph
+        } else {
+            let parent = Array(path.dropLast())
+            await openModule(parent)
+            if modulePath == parent, currentDbPath == dbPath { failedModule = last }
+        }
+    }
+
+    /// Runs `greda module` and decodes its stdout JSON doc.
+    nonisolated private static func runModule(bin: String, dbPath: String, path: String) -> ModuleGraph? {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: bin)
+        proc.arguments = ["module", "--db", dbPath, "--", path]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = FileHandle.nullDevice
+        guard (try? proc.run()) != nil else { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0 else { return nil }
+        return try? JSONDecoder().decode(ModuleGraph.self, from: data)
+    }
+
     // MARK: - Navigable re-root (Task #2)
 
     /// Re-roots the canvas at `qname` by re-running `ui-export --root=<qname>`
@@ -228,19 +280,19 @@ final class AdminClient: ObservableObject {
     /// same shape `loadProject` publishes, so the canvas/inspector/provenance
     /// bar all reflect the new root. No-op (with a status message) when no
     /// live db is tracked (the bundled koel-app fixture has none).
-    func loadSymbol(_ qname: String, pushBreadcrumb: Bool = true) async {
+    func loadSymbol(_ qname: String, id: Int? = nil, pushBreadcrumb: Bool = true) async {
         guard let dbPath = currentDbPath else {
             status = "Can't navigate — \(currentProjectName) has no live index (add/index a project first)"
             return
         }
-        let previousRoot = subgraph?.root
+        let previousRoot = subgraph.flatMap { s in s.root.map { (qname: $0, id: s.root_id) } }
         status = "Focusing on \(qname)…"
         let bin = Self.resolveGredaBinary()
         let repoURL = currentRepoURL
         let loaded = await Task.detached {
             let scoped = repoURL?.startAccessingSecurityScopedResource() ?? false
             defer { if scoped { repoURL?.stopAccessingSecurityScopedResource() } }
-            return Self.runUiExportAtDb(bin: bin, dbPath: dbPath, root: qname)
+            return Self.runUiExportAtDb(bin: bin, dbPath: dbPath, root: qname, rootId: id)
         }.value
         guard let loaded else {
             status = "`\(qname)` not found in \(currentProjectName)'s graph"
@@ -259,7 +311,7 @@ final class AdminClient: ObservableObject {
     /// Pop the breadcrumb and re-root at the previous symbol.
     func goBack() async {
         guard let previous = breadcrumb.popLast() else { return }
-        await loadSymbol(previous, pushBreadcrumb: false)
+        await loadSymbol(previous.qname, id: previous.id, pushBreadcrumb: false)
     }
 
     // MARK: - On-demand scoped LSP resolution (Phase 2)
@@ -287,7 +339,7 @@ final class AdminClient: ObservableObject {
 
         // Re-root at the same symbol so `ui-export` picks up the freshly written
         // lsp edges (pushBreadcrumb: false — resolving isn't a navigation step).
-        await loadSymbol(qname, pushBreadcrumb: false)
+        await loadSymbol(qname, id: subgraph?.root == qname ? subgraph?.root_id : nil, pushBreadcrumb: false)
 
         if let r = result {
             status = r.lsp_available
@@ -453,7 +505,7 @@ final class AdminClient: ObservableObject {
     /// three artefacts. `root` re-roots the extracted subgraph at that qname
     /// (nil = the engine's default highest-degree hub). Caller is responsible
     /// for any security-scoped resource access this db path requires.
-    nonisolated private static func runUiExportAtDb(bin: String, dbPath: String, root: String?) -> LoadedGraph? {
+    nonisolated private static func runUiExportAtDb(bin: String, dbPath: String, root: String?, rootId: Int? = nil) -> LoadedGraph? {
         guard FileManager.default.fileExists(atPath: dbPath) else { return nil }
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("greda-ui-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
@@ -468,6 +520,7 @@ final class AdminClient: ObservableObject {
                     "--positions", pos.path, "--coverage", cov.path,
                     "--architecture", arch.path, "--max-nodes", "500"]
         if let root { args += ["--root", root] }
+        if let rootId { args += ["--root-id", String(rootId)] }
         proc.arguments = args
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice

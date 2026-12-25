@@ -9,6 +9,7 @@ mod blast_cmd;
 mod connect;
 mod emit_s4;
 mod index_cmd;
+mod module_cmd;
 mod resolve_cmd;
 mod retrieval;
 mod routes_cmd;
@@ -253,12 +254,24 @@ enum Cmd {
         /// Root symbol qname to centre the call chain on (default: highest-degree hub).
         #[arg(long)]
         root: Option<String>,
+        /// Which node is meant if several share the name in `--root`.
+        #[arg(long, requires = "root")]
+        root_id: Option<i64>,
         /// Cap on nodes in the extracted subgraph (BFS from the root).
         #[arg(long, default_value_t = 500)]
         max_nodes: usize,
         /// Community-detection resolution γ (higher → more, smaller communities).
         #[arg(long, default_value_t = 1.0)]
         resolution: f64,
+    },
+    /// The inside of one module of the app's Overview as JSON: its folders and files, or the
+    /// symbols of a file, with the links between them and those that leave it.
+    Module {
+        /// A module, folder or file as the graph names it, e.g. `app/Services`.
+        path: String,
+        /// Path to the project graph db (e.g. `<repo>/.greda/<project>.db`).
+        #[arg(long)]
+        db: String,
     },
     /// Statically extract Laravel routes from `<repo>/routes/**/*.php`
     /// (`Route::get|post|put|patch|delete|any|match` + `resource`/`apiResource`).
@@ -439,6 +452,7 @@ fn main() -> anyhow::Result<()> {
             coverage,
             architecture,
             root,
+            root_id,
             max_nodes,
             resolution,
         } => ui_export::run(
@@ -448,9 +462,11 @@ fn main() -> anyhow::Result<()> {
             coverage,
             architecture,
             root,
+            root_id,
             max_nodes,
             resolution,
         ),
+        Cmd::Module { path, db } => module_cmd::run(&db, &path),
         Cmd::Routes { repo, out } => routes_cmd::run(&repo, out),
         Cmd::EmitS4 => emit_s4::run(),
         Cmd::Serve { http } => serve(http),

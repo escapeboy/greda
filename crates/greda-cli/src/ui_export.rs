@@ -88,7 +88,11 @@ fn bucket_key(file: &str) -> String {
 /// adding bucket->hub edges). Returns the buckets created (for the JSON
 /// fixture's `kind`/`count`/`label`/`members`) plus each clustered hub's
 /// original caller count (for its `inbound_total`).
+///
+/// The root and its direct neighbours are what the view is about, so they stay
+/// nodes of their own; only the callers of a root that is a hub are clustered.
 fn cluster_high_fanin(
+    root: i64,
     nodes: &mut BTreeMap<i64, NodeInfo>,
     edges: &mut Vec<(i64, i64, String)>,
 ) -> (Vec<Bucket>, BTreeMap<i64, usize>) {
@@ -105,6 +109,23 @@ fn cluster_high_fanin(
         return (Vec::new(), BTreeMap::new());
     }
 
+    let mut near_root = BTreeSet::from([root]);
+    for &(src, dst, _) in edges.iter() {
+        if src == root {
+            near_root.insert(dst);
+        } else if dst == root {
+            near_root.insert(src);
+        }
+    }
+    if hub_ids.contains(&root) {
+        for &(src, dst, _) in edges.iter() {
+            if dst == root {
+                near_root.remove(&src);
+            }
+        }
+        near_root.insert(root);
+    }
+
     // Every non-hub caller of a hub is bucketed by its containing directory —
     // one bucket per directory (not per hub × directory): a caller commonly
     // calls several over-threshold helpers (`create()`, `factory()`,
@@ -114,7 +135,7 @@ fn cluster_high_fanin(
     let mut caller_hubs: BTreeMap<i64, BTreeSet<i64>> = BTreeMap::new();
     let mut hub_totals: BTreeMap<i64, usize> = BTreeMap::new();
     for (src, dst, _) in edges.iter() {
-        if hub_ids.contains(dst) && !hub_ids.contains(src) {
+        if hub_ids.contains(dst) && !hub_ids.contains(src) && !near_root.contains(src) {
             caller_hubs.entry(*src).or_default().insert(*dst);
             *hub_totals.entry(*dst).or_insert(0) += 1;
         }
@@ -123,19 +144,23 @@ fn cluster_high_fanin(
         return (Vec::new(), BTreeMap::new());
     }
 
-    let mut grouped: BTreeMap<String, Vec<i64>> = BTreeMap::new();
-    for &caller in caller_hubs.keys() {
+    // Callers of the root get buckets of their own, so that those count nothing else.
+    let mut grouped: BTreeMap<(String, bool), Vec<i64>> = BTreeMap::new();
+    for (&caller, hubs) in &caller_hubs {
         let key = nodes
             .get(&caller)
             .map(|n| bucket_key(&n.file))
             .unwrap_or_else(|| "(external)".to_string());
-        grouped.entry(key).or_default().push(caller);
+        grouped
+            .entry((key, hubs.contains(&root)))
+            .or_default()
+            .push(caller);
     }
 
     let mut buckets = Vec::with_capacity(grouped.len());
     let mut bucket_edges: BTreeSet<(i64, i64)> = BTreeSet::new();
     let mut next_id = -1i64;
-    for (key, mut members) in grouped {
+    for ((key, _), mut members) in grouped {
         members.sort_unstable();
         members.dedup();
         let id = next_id;
@@ -197,6 +222,9 @@ struct WirePos {
     y: f32,
 }
 
+/// The edges that make one part of the code depend on another, for an SQL `IN`.
+pub(crate) const LINK_EDGES: &str = "'CALLS', 'IMPORTS', 'HANDLES', 'INHERITS', 'IMPLEMENTS'";
+
 /// Max modules kept in the architecture graph (widest by symbol count). Keeps
 /// the "project from above" legible — dozens of module nodes, never thousands
 /// of symbol nodes (the hairball we reject). The rest are summarised by the
@@ -207,7 +235,7 @@ const MAX_ARCH_MODULES: usize = 40;
 /// Files at the top share `(root)`; external symbols collapse to `(external)`.
 /// Directory-based (not namespace-based) so it works for any language, and matches how
 /// a developer thinks about "the Services folder calls the Models folder".
-fn module_key(file: &str, levels: usize) -> String {
+pub(crate) fn module_key(file: &str, levels: usize) -> String {
     if file.is_empty() {
         return "(external)".to_string();
     }
@@ -304,10 +332,10 @@ fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<se
     // A call is often known by a bare name only, which says nothing about modules.
     // An import names the class, so it is what shows the structure.
     {
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare(&format!(
             "SELECT e.src, e.dst FROM edges e JOIN nodes d ON d.id = e.dst
-              WHERE d.file != '' AND e.edge_type IN ('IMPORTS', 'HANDLES', 'INHERITS', 'IMPLEMENTS')",
-        )?;
+              WHERE d.file != '' AND e.edge_type != 'CALLS' AND e.edge_type IN ({LINK_EDGES})"
+        ))?;
         let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
         for row in rows {
             let (src, dst) = row?;
@@ -359,13 +387,13 @@ fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<se
     // so clicking a module in the UI can re-root the call-chain there (a module
     // is a directory, not a callable — this is the bridge into the call graph).
     // Ties break by qname for determinism.
-    let mut entry: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    let mut entry: BTreeMap<String, (usize, String, i64)> = BTreeMap::new();
     for (id, m) in &node_module {
         let deg = degree.get(id).copied().unwrap_or(0);
         let qn = node_qname.get(id).cloned().unwrap_or_default();
-        let slot = entry.entry(m.clone()).or_insert((0, String::new()));
+        let slot = entry.entry(m.clone()).or_insert((0, String::new(), *id));
         if deg > slot.0 || (deg == slot.0 && (slot.1.is_empty() || qn < slot.1)) {
-            *slot = (deg, qn);
+            *slot = (deg, qn, *id);
         }
     }
 
@@ -436,7 +464,8 @@ fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<se
                 "symbols": symbols.get(m).copied().unwrap_or(0),
                 "files": files.get(m).map(|s| s.len()).unwrap_or(0),
                 "internal_calls": internal.get(m).copied().unwrap_or(0),
-                "entry": entry.get(m).map(|(_, q)| q.as_str()).filter(|q| !q.is_empty()),
+                "entry": entry.get(m).map(|(_, q, _)| q.as_str()).filter(|q| !q.is_empty()),
+                "entry_id": entry.get(m).map(|(_, _, id)| id),
                 "community": module_community.get(m),
                 "x": x,
                 "y": y,
@@ -487,6 +516,17 @@ fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<se
     }))
 }
 
+/// The node of `qname`. Functions of different files can share a name, so `id` says which
+/// one is meant; an id that has another name by now is ignored.
+pub(crate) fn root_node(conn: &rusqlite::Connection, qname: &str, id: Option<i64>) -> Result<i64> {
+    conn.query_row(
+        "SELECT id FROM nodes WHERE qname = ?1 ORDER BY id IS NOT ?2, id LIMIT 1",
+        rusqlite::params![qname, id],
+        |r| r.get(0),
+    )
+    .with_context(|| format!("root qname `{qname}` not found in db"))
+}
+
 /// Extract the subgraph and emit both the fixture and the native positions.
 #[allow(clippy::too_many_arguments)]
 pub fn run(
@@ -496,6 +536,7 @@ pub fn run(
     coverage_out: Option<String>,
     architecture_out: Option<String>,
     root: Option<String>,
+    root_id: Option<i64>,
     max_nodes: usize,
     resolution: f64,
 ) -> Result<()> {
@@ -551,13 +592,7 @@ pub fn run(
     // the most useful "what calls this and what does it call" centre). Ties break
     // by ascending id so the selection is deterministic.
     let root_id = match &root {
-        Some(qname) => conn
-            .query_row(
-                "SELECT id FROM nodes WHERE qname = ?1 ORDER BY id LIMIT 1",
-                [qname],
-                |r| r.get::<_, i64>(0),
-            )
-            .with_context(|| format!("root qname `{qname}` not found in db"))?,
+        Some(qname) => root_node(conn, qname, root_id)?,
         None => *adj
             .iter()
             // `is_null` has more callers than anything, and says nothing about the project.
@@ -615,7 +650,7 @@ pub fn run(
     // nodes before layout runs (see module docs). `hub_totals` is each clustered
     // hub's original caller count, so the UI can show "298 callers → N buckets"
     // instead of just the bucket count.
-    let (buckets, hub_totals) = cluster_high_fanin(&mut nodes, &mut kept);
+    let (buckets, hub_totals) = cluster_high_fanin(root_id, &mut nodes, &mut kept);
     let bucket_info: BTreeMap<i64, &Bucket> = buckets.iter().map(|b| (b.id, b)).collect();
 
     // --- Shared subgraph fixture (the layout INPUT, read by both renderers) ---
@@ -772,6 +807,30 @@ mod tests {
         ] {
             assert_eq!(module_key(file, 2), module);
         }
+    }
+
+    /// 0 is called by 1 to 40, and node 50 calls 0, 51 and is called by 52.
+    #[test]
+    fn the_root_and_its_neighbours_are_not_clustered() {
+        let cluster = |root| {
+            let mut nodes: BTreeMap<i64, NodeInfo> = (0..=40)
+                .chain(50..=52)
+                .map(|id| {
+                    let (qname, file) = (format!("n{id}"), format!("app/{id}.php"));
+                    (id, NodeInfo { qname, file })
+                })
+                .collect();
+            let mut edges: Vec<_> = (1..=40)
+                .map(|caller| (caller, 0))
+                .chain([(50, 0), (50, 51), (51, 0), (52, 50), (52, 0)])
+                .map(|(a, b)| (a, b, "typed".to_string()))
+                .collect();
+            let (buckets, _) = cluster_high_fanin(root, &mut nodes, &mut edges);
+            let left: Vec<i64> = nodes.into_keys().filter(|&id| id >= 0).collect();
+            (left, buckets.iter().map(|b| b.members.len()).sum::<usize>())
+        };
+        assert_eq!(cluster(50), (vec![0, 50, 51, 52], 40));
+        assert_eq!(cluster(0), (vec![0], 43));
     }
 
     #[test]
