@@ -45,6 +45,7 @@ struct GredaApp: App {
                 .background(ThemeColor.background)
         }
         .windowResizability(.contentMinSize)
+        .commands { UpdateCommands() }
 
         // The Connect-an-agent pane also lives in Settings (⌘,).
         Settings {
