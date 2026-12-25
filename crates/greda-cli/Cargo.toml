@@ -24,6 +24,10 @@ clap.workspace = true
 greda-mcp = { path = "../greda-mcp" }
 tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "signal"] }
 
+# musl's own allocator makes the parallel index several times slower.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = { version = "0.1", default-features = false, features = ["override"] }
+
 [dev-dependencies]
 tempfile = "3.27.0"
 
