@@ -54,12 +54,6 @@
     "has_provenance": true
   },
   {
-    "name": "greda.rb",
-    "has_checksum": false,
-    "has_signature": false,
-    "has_provenance": false
-  },
-  {
     "name": "greda_0.1.1_amd64.deb",
     "has_checksum": true,
     "has_signature": true,
