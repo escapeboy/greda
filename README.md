@@ -9,16 +9,20 @@ app.
 > **греда** — носещият елемент, който пренася товар през отвор.
 > Fleet: **Lattice** → **Greda** → **Svod**.
 
-Status: **0.1.1.** The engine, CLI, MCP server and Mac app work. Languages: PHP
+Status: **0.1.2.** The engine, CLI, MCP server and Mac app work. Languages: PHP
 (with Blade and Laravel), TypeScript, TSX, Python, Go.
 
 ## Install
 
-The [0.1.1 release](https://github.com/escapeboy/greda/releases/tag/v0.1.1) has the
-CLI for macOS, Linux and Windows, and `.deb` and `.rpm` packages. Every binary and
-package has a checksum, a cosign signature and SLSA provenance. The macOS files are
-not notarised by Apple, so a copy downloaded with a browser is blocked on first
-launch; one downloaded with `curl` runs. The Mac app is built from source.
+**Mac app** (Apple Silicon, macOS 14 or newer): download
+[Greda-0.1.2.dmg](https://github.com/escapeboy/greda/releases/download/v0.1.2/Greda-0.1.2.dmg)
+and drag Greda to Applications. It is notarised by Apple and updates itself.
+
+**Command line:** the [0.1.2 release](https://github.com/escapeboy/greda/releases/tag/v0.1.2)
+has it for macOS, Linux and Windows, with `.deb` and `.rpm` packages. Every such binary and
+package has a checksum, a cosign signature and SLSA provenance. The macOS command line
+files are not notarised, so a copy downloaded with a browser is blocked on first launch;
+one downloaded with `curl` runs.
 
 ## Use
 
@@ -110,7 +114,7 @@ cargo run -p greda-bench -- gate S0                       # stage exit gate
 Gates are code, not judgement: a stage closes only when
 `cargo run -p greda-bench -- gate S<n>` exits 0. S1–S8 score recorded measurements
 in `bench/results/`; they do not repeat them. S9 scores the files of the
-0.1.1 release. See [the build plan](docs/plans/build-plan.md).
+0.1.2 release. See [the build plan](docs/plans/build-plan.md).
 
 ## License
 
