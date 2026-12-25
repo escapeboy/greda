@@ -27,7 +27,8 @@ products="$(swift build -c release --package-path "$root/greda-ui-macos" --show-
 engine="${CARGO_TARGET_DIR:-$root/target}/release/greda"
 
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
+cp "$root/macos/Greda.icns" "$app/Contents/Resources/"
 cp "$products/greda-ui-macos" "$engine" "$app/Contents/MacOS/"
 cp -R "$products/Sparkle.framework" "$app/Contents/Frameworks/"
 install_name_tool -add_rpath "@executable_path/../Frameworks" "$app/Contents/MacOS/greda-ui-macos"
@@ -43,6 +44,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key><string>greda-ui-macos</string>
+    <key>CFBundleIconFile</key><string>Greda</string>
     <key>CFBundleIdentifier</key><string>net.karlovo.greda</string>
     <key>CFBundleName</key><string>Greda</string>
     <key>CFBundlePackageType</key><string>APPL</string>
