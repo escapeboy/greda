@@ -1584,6 +1584,7 @@ impl Reader<'_> {
                 let outer = self.named.replace(class.clone());
                 let unnamed = std::mem::take(&mut self.unnamed);
                 self.inside(Some(class.clone()), class, |r| {
+                    r.signature(node);
                     if let Some(body) = node.child_by_field_name("body") {
                         r.walk_children(body, &mut Scope::new());
                     }
@@ -1641,6 +1642,7 @@ impl Reader<'_> {
                 }
                 inner.extend(params);
                 self.inside(self.class.clone(), enclosing, |r| {
+                    r.signature(node);
                     if let Some(body) = node.child_by_field_name("body") {
                         r.walk(body, &mut inner);
                     }
@@ -1706,6 +1708,7 @@ impl Reader<'_> {
             "global_declaration" => self.forget(node, scope),
             "function_static_declaration" => {
                 for v in children(node) {
+                    self.walk_children(v, scope);
                     self.forget_all(v.child_by_field_name("name"), scope);
                 }
             }
@@ -2395,6 +2398,15 @@ impl Reader<'_> {
         self.enclosing = enclosing;
     }
 
+    /// Default values and attributes: `#[Limit(Plan::MAX)]`, `$size = Page::SIZE`.
+    fn signature(&mut self, node: Node<'_>) {
+        for part in ["attributes", "parameters"] {
+            if let Some(part) = node.child_by_field_name(part) {
+                self.walk(part, &mut Scope::new());
+            }
+        }
+    }
+
     /// `given`: what the caller passes as the first argument, for an untyped one.
     fn closure(&mut self, node: Node<'_>, scope: &mut Scope, given: Types) {
         let by_reference: Vec<Node<'_>> = child(node, "anonymous_function_use_clause")
@@ -2422,6 +2434,7 @@ impl Reader<'_> {
             let in_closure = std::mem::replace(&mut self.in_closure, true);
             let assigned = std::mem::take(&mut self.assigned);
             let jumps = std::mem::take(&mut self.jumps);
+            self.signature(node);
             self.walk(body, &mut inner);
             self.jumps = jumps;
             self.assigned = assigned;

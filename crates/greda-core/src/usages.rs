@@ -1009,11 +1009,12 @@ impl Templates {
         let Some((_, short)) = qname.rsplit_once('\\') else {
             return Vec::new();
         };
-        let full = regex::escape(qname);
-        let imported = Regex::new(&format!(r"\b{full}\b")).expect("escaped name");
+        // Not `Vendor\App\Prices`, nor `App\Prices\Item`.
+        let full = format!(r"(?:^|[^\w\\]|[^\w]\\){}", regex::escape(qname));
+        let imported = Regex::new(&format!(r"{full}(?:[^\w\\]|$)")).expect("escaped name");
         let short = regex::escape(short);
         let used = Regex::new(&format!(
-            r"\b{full}\b|(?:^|[^\\\w$]){short}::|\bnew\s+{short}\b"
+            r"{full}(?:[^\w\\]|$)|(?:^|[^\\\w$]){short}::|\bnew\s+{short}\b"
         ))
         .expect("escaped name");
         let mut out = Vec::new();
@@ -1095,7 +1096,7 @@ mod tests {
     #[test]
     fn a_class_is_found_where_its_constants_are_read() {
         let dir = tempfile::tempdir().unwrap();
-        let view = "@php use App\\Prices; @endphp\n{{-- see Prices --}}\n{{ Prices::ANNUAL }}\n{{ $Prices::X }}\n";
+        let view = "@php use App\\Prices; @endphp\n{{-- see Prices --}}\n{{ Prices::ANNUAL }}\n{{ $Prices::X }}\n{{ \\Vendor\\App\\Prices::X . App\\Prices\\Item::X . \\App\\PricesList::X }}\n{{ \\App\\Prices::X }}\n";
         std::fs::write(dir.path().join("a.blade.php"), view).unwrap();
         let other = "@php use Shop\\Prices; @endphp\n{{ Prices::ANNUAL }}\n";
         std::fs::write(dir.path().join("b.blade.php"), other).unwrap();
@@ -1104,7 +1105,10 @@ mod tests {
             .iter()
             .map(|u| (u.file.as_str(), u.line.line))
             .collect();
-        assert_eq!(uses, [("a.blade.php", 1), ("a.blade.php", 3)]);
+        assert_eq!(
+            uses,
+            [("a.blade.php", 1), ("a.blade.php", 3), ("a.blade.php", 6)]
+        );
         assert_eq!(found("$a = 1;\nPrices::ANNUAL;", "App\\Prices"), [11]);
     }
 

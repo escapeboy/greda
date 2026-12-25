@@ -522,3 +522,38 @@ fn a_relation_read_on_an_unknown_object_is_possible() {
             .all(|t| t != "customer")
     );
 }
+
+#[test]
+fn constants_in_a_signature_are_read() {
+    let src = r#"<?php
+namespace App\Http;
+use App\Status;
+class Page {
+    public function by_default($s = Status::Paid) {}
+    #[Shown(Status::Paid)]
+    public function by_attribute() {}
+    public function in_closure() { return fn ($s = Status::Paid) => 1; }
+    public function in_static() { static $s = Status::Paid; }
+    public function by_type(Status $s) {}
+}
+"#;
+    let project = Project::read(&[APP, src].map(|s| s.as_bytes().to_vec()));
+    let extractor = QueryExtractor::new(Language::Php);
+    let calls = project.calls(
+        src.as_bytes(),
+        "app/Page.php",
+        &extractor,
+        &LaravelMaps::default(),
+    );
+    let mut readers: Vec<_> = calls
+        .iter()
+        .filter(|c| c.targets == ["App\\Status"])
+        .map(|c| c.src.rsplit("::").next().unwrap())
+        .collect();
+    readers.sort_unstable();
+    readers.dedup();
+    assert_eq!(
+        readers,
+        ["by_attribute", "by_default", "in_closure", "in_static"]
+    );
+}
