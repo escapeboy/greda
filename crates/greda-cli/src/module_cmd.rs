@@ -184,9 +184,14 @@ fn inside(conn: &rusqlite::Connection, path: &str) -> Result<Value> {
         *same_name.entry(item.name.clone()).or_default() += 1;
     }
     for item in items.values_mut().filter(|i| same_name[&i.name] > 1) {
-        if let Some((class, method)) = item.path.rsplit_once("::") {
-            let class = class.rsplit('\\').next().unwrap_or(class);
-            item.name = format!("{class}::{method}");
+        // `App\One::go` in PHP, `One.go` in Python and TypeScript.
+        let class_at = item.path.strip_suffix(&item.name).and_then(|owner| {
+            let class = owner.trim_end_matches([':', '.']);
+            let start = class.rfind(['\\', ':', '.']).map_or(0, |i| i + 1);
+            (class.len() < owner.len()).then_some(start)
+        });
+        if let Some(start) = class_at {
+            item.name = item.path[start..].to_string();
         }
     }
     for (key, n) in internal {
@@ -413,10 +418,26 @@ mod tests {
                 "c.php",
                 "<?php class One { function go() {} } class Two { function go() {} }",
             ),
+            (
+                "d.py",
+                "class One:\n    def go(self):\n        pass\n\nclass Two:\n    def go(self):\n        pass\n",
+            ),
+            ("e.ts", "class One { go() {} }\nclass Two { go() {} }\n"),
         ]);
         let names = names(&inside(store.conn(), "c.php").unwrap());
         assert!(names.contains(&("method".into(), "One::go".into())));
         assert!(names.contains(&("method".into(), "Two::go".into())));
+        for file in ["d.py", "e.ts"] {
+            let graph = inside(store.conn(), file).unwrap();
+            let mut names: Vec<_> = graph["modules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| m["name"].as_str().unwrap())
+                .collect();
+            names.sort();
+            assert_eq!(names, ["One", "One.go", "Two", "Two.go"], "{file}");
+        }
 
         for file in ["a.py", "b.py"] {
             let graph = inside(store.conn(), file).unwrap();

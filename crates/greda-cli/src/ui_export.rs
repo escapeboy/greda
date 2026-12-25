@@ -517,7 +517,7 @@ fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<se
 }
 
 /// The node of `qname`. Functions of different files can share a name, so `id` says which
-/// one is meant; an id from before a reindex is ignored.
+/// one is meant; an id that has another name by now is ignored.
 pub(crate) fn root_node(conn: &rusqlite::Connection, qname: &str, id: Option<i64>) -> Result<i64> {
     conn.query_row(
         "SELECT id FROM nodes WHERE qname = ?1 ORDER BY id IS NOT ?2, id LIMIT 1",

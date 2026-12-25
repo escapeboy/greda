@@ -218,7 +218,7 @@ struct OverviewView: View {
                              users.filter { ModuleGroup.of($0.name) != .tests } + users.filter { ModuleGroup.of($0.name) == .tests })
                     Text("Outside \(path.last ?? ""). "
                          + (graph.modules.contains(where: \.opens) ? "Double-click a card to open it. " : "")
-                         + (alone.isEmpty || edges.isEmpty ? "" : "The cards at the bottom have no links in here. ")
+                         + (alone.isEmpty || edges.isEmpty ? "" : "The cards at the bottom have no links to the others. ")
                          + (graph.overflow > 0 ? "\(graph.overflow) less connected items are not shown." : ""))
                         .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary).lineLimit(2)
                 }
