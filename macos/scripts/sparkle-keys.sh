@@ -7,6 +7,9 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 key_file="${SPARKLE_KEY_FILE:-$HOME/.config/greda-release/sparkle_ed25519.key}"
+pinned="$root/macos/sparkle-public-key.txt"
+# A second key would sign updates that installed apps refuse.
+[ ! -e "$pinned" ] || { echo "ERROR: the key exists already ($pinned); restore its private part to $key_file from the password manager" >&2; exit 1; }
 [ ! -e "$key_file" ] || { echo "ERROR: $key_file exists already" >&2; exit 1; }
 umask 077
 mkdir -p "$(dirname "$key_file")"
@@ -21,5 +24,5 @@ print(key.publicKey.rawRepresentation.base64EncodedString())
 SWIFT
 )"
 umask 022
-echo "$public" > "$root/macos/sparkle-public-key.txt"
+echo "$public" > "$pinned"
 echo "public key: $public"

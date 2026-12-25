@@ -32,6 +32,9 @@ public="$(tr -d '[:space:]' < "$root/macos/sparkle-public-key.txt")"
 ! grep -q "<sparkle:shortVersionString>$version<" "$appcast" || die "appcast.xml already has $version"
 identity="$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)"
 [ -n "$identity" ] || die "no Developer ID identity in the keychain"
+if [ "${PUBLISH:-0}" = 1 ]; then
+  gh release view "v$version" -R escapeboy/greda >/dev/null || die "there is no release v$version to upload to"
+fi
 
 MAC_SIGN_IDENTITY="$identity" SPARKLE_PUBLIC_ED_KEY="$public" "$root/macos/scripts/build-app.sh" "$out"
 
@@ -48,11 +51,15 @@ xcrun notarytool submit "$dmg" --key "$NOTARY_KEY_FILE" --key-id "$NOTARY_KEY_ID
 xcrun stapler staple "$dmg"
 spctl -a -t open --context context:primary-signature -v "$dmg"
 
-"$root/macos/scripts/appcast-item.sh" "$dmg" "$url" "$key_file" "$appcast"
+cp "$appcast" "$out/appcast.xml"
+"$root/macos/scripts/appcast-item.sh" "$dmg" "$url" "$key_file" "$out/appcast.xml"
 
 if [ "${PUBLISH:-0}" = 1 ]; then
+  # The appcast in the repository changes last, so that it never names a file that is not there.
   gh release upload "v$version" "$dmg" -R escapeboy/greda
-  curl -sfIL -o /dev/null "$url" || die "$url does not answer"
+  curl -sfL -o "$stage/published.dmg" "$url" || die "$url does not answer"
+  cmp "$stage/published.dmg" "$dmg" || die "$url is not the file that was signed"
+  cp "$out/appcast.xml" "$appcast"
   echo "Uploaded. Merge appcast.xml into main to offer the update."
 else
   echo "Not published. DMG: $dmg"

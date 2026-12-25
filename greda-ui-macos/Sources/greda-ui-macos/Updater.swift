@@ -26,12 +26,16 @@ final class Updater: ObservableObject {
 
     func checkForUpdates() { controller.updater.checkForUpdates() }
 
+    /// Off means no request at all until the user asks for one.
     var automaticallyUpdates: Bool {
-        get { isConfigured && controller.updater.automaticallyDownloadsUpdates }
+        get {
+            isConfigured && controller.updater.automaticallyChecksForUpdates
+                && controller.updater.automaticallyDownloadsUpdates
+        }
         set {
             guard isConfigured else { return }
             objectWillChange.send()
-            if newValue { controller.updater.automaticallyChecksForUpdates = true }
+            controller.updater.automaticallyChecksForUpdates = newValue
             controller.updater.automaticallyDownloadsUpdates = newValue
         }
     }

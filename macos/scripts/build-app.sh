@@ -17,6 +17,7 @@ key="${SPARKLE_PUBLIC_ED_KEY:-}"
 feed="${GREDA_FEED_URL:-https://raw.githubusercontent.com/escapeboy/greda/main/appcast.xml}"
 IFS=. read -r major minor patch <<< "$version"
 # Sparkle compares this number, so it has to grow with every release.
+[[ "$minor" -lt 100 && "$patch" -lt 100 ]] || { echo "ERROR: no build number for $version" >&2; exit 1; }
 build=$((major * 10000 + minor * 100 + patch))
 app="$out/Greda.app"
 

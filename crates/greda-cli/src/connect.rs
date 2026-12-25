@@ -5,7 +5,7 @@
 //! `--write` prints a diff first and only then touches the file. No `curl | bash`,
 //! no `PreToolUse` hooks, no auto-detection of eleven agents.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Map, Value, json};
@@ -119,6 +119,39 @@ pub fn print_json(agent: &str) -> Result<()> {
     Ok(())
 }
 
+/// The config in `text`, `None` if there is nothing in it. An error for one that a merge
+/// would lose something from.
+fn mergeable(text: &str, servers_key: &str) -> Result<Option<Value>> {
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+    let config: Value = serde_json::from_str(text).context("it is not plain JSON")?;
+    let servers = config.as_object().context("it is not a JSON object")?;
+    if servers.get(servers_key).is_some_and(|s| !s.is_object()) {
+        bail!("`{servers_key}` in it is not an object");
+    }
+    Ok(Some(config))
+}
+
+/// Write beside the file and rename, so that a full disk does not leave it empty.
+fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
+    // A linked config stays a link.
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut beside = path.clone().into_os_string();
+    beside.push(".greda-new");
+    let beside = PathBuf::from(beside);
+    let written = std::fs::write(&beside, text)
+        .and_then(|()| match std::fs::metadata(&path) {
+            Ok(old) => std::fs::set_permissions(&beside, old.permissions()),
+            Err(_) => Ok(()),
+        })
+        .and_then(|()| std::fs::rename(&beside, &path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&beside);
+    }
+    written
+}
+
 /// `--write`: print a diff against the current file, then write the merge.
 pub fn write(agent: &str) -> Result<()> {
     let spec = spec_for(agent)?;
@@ -131,20 +164,14 @@ pub fn write(agent: &str) -> Result<()> {
     }
     let path = PathBuf::from(spec.path);
     let current_text = std::fs::read_to_string(&path).ok();
-    // Merging into a file that cannot be read would drop everything in it.
-    let current: Option<Value> = match &current_text {
-        Some(text) => Some(
-            serde_json::from_str(text)
-                .ok()
-                .filter(Value::is_object)
-                .with_context(|| {
-                    format!(
-                        "{} is not plain JSON, so it was left alone. \
-                         Use --print and paste the entry yourself.",
-                        spec.path
-                    )
-                })?,
-        ),
+    let current = match &current_text {
+        Some(text) => mergeable(text, spec.servers_key).with_context(|| {
+            format!(
+                "{} is not a config Greda can add to, so it was left alone. \
+                 Use --print and paste the entry yourself.",
+                spec.path
+            )
+        })?,
         None if path.exists() => bail!("cannot read {}, so it was left alone", spec.path),
         None => None,
     };
@@ -162,7 +189,7 @@ pub fn write(agent: &str) -> Result<()> {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("creating {}", parent.display()))?;
     }
-    std::fs::write(&path, &new_text).with_context(|| format!("writing {}", path.display()))?;
+    replace_file(&path, &new_text).with_context(|| format!("writing {}", path.display()))?;
     println!("\nwrote {}", spec.path);
     Ok(())
 }

@@ -59,7 +59,7 @@ matters.
 (macOS 14+, Xcode command line tools).
 
 A released copy updates itself: every four hours it asks GitHub for `appcast.xml`, and it
-installs a newer version when you quit. It sends nothing about you or your code. Turn it
+installs a newer version when you quit. It sends nothing about you or your code. Turn both
 off with *Greda → Update Automatically*, or look at once with *Check for Updates…*. A copy
 you build yourself does not update. How to release one: [macos/README.md](macos/README.md#release-an-app-update).
 
