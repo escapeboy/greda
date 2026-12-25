@@ -9,12 +9,12 @@ app.
 > **греда** — носещият елемент, който пренася товар през отвор.
 > Fleet: **Lattice** → **Greda** → **Svod**.
 
-Status: **0.1.0.** The engine, CLI, MCP server and Mac app work. Languages: PHP
+Status: **0.1.1.** The engine, CLI, MCP server and Mac app work. Languages: PHP
 (with Blade and Laravel), TypeScript, TSX, Python, Go.
 
 ## Install
 
-The [0.1.0 release](https://github.com/escapeboy/greda/releases/tag/v0.1.0) has the
+The [0.1.1 release](https://github.com/escapeboy/greda/releases/tag/v0.1.1) has the
 CLI for macOS, Linux and Windows, and `.deb` and `.rpm` packages. Every binary and
 package has a checksum, a cosign signature and SLSA provenance. The macOS files are
 not notarised by Apple, so a copy downloaded with a browser is blocked on first
@@ -105,7 +105,7 @@ cargo run -p greda-bench -- gate S0                       # stage exit gate
 Gates are code, not judgement: a stage closes only when
 `cargo run -p greda-bench -- gate S<n>` exits 0. S1–S8 score recorded measurements
 in `bench/results/`; they do not repeat them. S9 scores the files of the
-0.1.0 release. See [the build plan](docs/plans/build-plan.md).
+0.1.1 release. See [the build plan](docs/plans/build-plan.md).
 
 ## License
 

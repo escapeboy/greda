@@ -1,12 +1,12 @@
 [
   {
-    "name": "greda-0.1.0-1.aarch64.rpm",
+    "name": "greda-0.1.1-1.aarch64.rpm",
     "has_checksum": true,
     "has_signature": true,
     "has_provenance": true
   },
   {
-    "name": "greda-0.1.0-1.x86_64.rpm",
+    "name": "greda-0.1.1-1.x86_64.rpm",
     "has_checksum": true,
     "has_signature": true,
     "has_provenance": true
@@ -54,13 +54,13 @@
     "has_provenance": true
   },
   {
-    "name": "greda_0.1.0_amd64.deb",
+    "name": "greda_0.1.1_amd64.deb",
     "has_checksum": true,
     "has_signature": true,
     "has_provenance": true
   },
   {
-    "name": "greda_0.1.0_arm64.deb",
+    "name": "greda_0.1.1_arm64.deb",
     "has_checksum": true,
     "has_signature": true,
     "has_provenance": true
