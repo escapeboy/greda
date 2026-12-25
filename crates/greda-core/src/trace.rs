@@ -82,8 +82,13 @@ pub fn in_file<'s>(conn: &Connection, symbol: &'s str) -> Result<Option<(&'s str
 /// name alone would find another file's.
 pub fn in_wrong_file(conn: &Connection, symbol: &str) -> Result<bool> {
     let file = symbol.split_once("::").map_or("", |(file, _)| file);
-    // No PHP name has a dot in it.
-    Ok(file.contains('.') && in_file(conn, symbol)?.is_none())
+    // A dot is only in the names of methods of anonymous PHP classes: `a.php::up` is a
+    // whole name.
+    Ok(file.contains('.')
+        && in_file(conn, symbol)?.is_none()
+        && !conn
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM nodes WHERE qname = ?1)")?
+            .query_row([symbol], |r| r.get(0))?)
 }
 
 /// Whether `name` is `file::name`, or a name defined outside PHP.

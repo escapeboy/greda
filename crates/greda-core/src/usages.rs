@@ -1173,6 +1173,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_method_of_an_anonymous_class_is_found_by_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let class = "<?php\nreturn new class {\n    function up() { $this->parts(); }\n    function parts() {}\n};\n";
+        std::fs::write(dir.path().join("one.php"), class).unwrap();
+        let mut store = crate::graph::Store::open_in_memory().unwrap();
+        crate::index::index_project(dir.path(), &mut store).unwrap();
+        let conn = store.conn();
+        assert_eq!(trace::definitions(conn, "one.php::parts").unwrap().len(), 1);
+        for name in ["one.php::parts", "parts"] {
+            let hits = trace::callers(conn, name).unwrap();
+            assert_eq!(hits.len(), 1, "{name}");
+            assert_eq!(hits[0].qname, "one.php::up");
+        }
+        assert!(
+            trace::definitions(conn, "two.php::parts")
+                .unwrap()
+                .is_empty()
+        );
+    }
+
     fn asked(files: &[(&str, &str)], symbol: &str) -> (Vec<String>, Vec<String>) {
         let dir = tempfile::tempdir().unwrap();
         for (file, body) in files {

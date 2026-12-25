@@ -341,7 +341,7 @@ final class AdminClient: ObservableObject {
         // Re-root at the same symbol so `ui-export` picks up the freshly written
         // lsp edges (pushBreadcrumb: false — resolving isn't a navigation step).
         // Not when another symbol was opened meanwhile.
-        guard let rootId, subgraph?.root_id == rootId else { return }
+        guard let rootId, subgraph?.root_id == rootId, currentDbPath == dbPath else { return }
         await loadSymbol(qname, id: rootId, pushBreadcrumb: false)
 
         if let r = result {
