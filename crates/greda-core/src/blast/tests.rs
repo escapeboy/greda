@@ -429,6 +429,13 @@ fn a_replaced_function_is_not_covered() {
         "@patch('app.client.get')\ndef test_a(got):\n    client.get('/')\n",
         "def test_a(monkeypatch):\n    monkeypatch.setattr(client, 'get', None)\n    client.get('/')\n",
         "def test_a():\n    client.get = MagicMock()\n    client.get('/')\n",
+        "x = client = make()\n\ndef test_a():\n    client.get('/')\n",
+        "app, *client = make()\n\ndef test_a():\n    client.get('/')\n",
+        "try:\n    app, client = make()\nexcept E:\n    pass\n\ndef test_a():\n    client.get('/')\n",
+        "with make() as client:\n    pass\n\ndef test_a():\n    client.get('/')\n",
+        "for client in make():\n    pass\n\ndef test_a():\n    client.get('/')\n",
+        "T = 'app.client.get'\n\n@patch(T)\ndef test_a(got):\n    client.get('/')\n",
+        "@patch.multiple('app.client', get=DEFAULT)\ndef test_a(got):\n    client.get('/')\n",
     ] {
         let body = format!("from app import client\n\n{before}");
         let found = covers("app/client.py", get, "tests/test_a.py", &body, "get");
@@ -448,6 +455,10 @@ fn a_replaced_function_is_not_covered() {
     for (mock, sure) in [
         ("vi.mock('./api')\n", false),
         ("jest.mock<typeof import('./api')>('./api')\n", false),
+        (
+            "jest.mock<\n  typeof Api\n>('./api', () => make<Api>('fake'))\n",
+            false,
+        ),
         ("vi.mock('./mail')\n", true),
     ] {
         let body = format!(
@@ -456,4 +467,14 @@ fn a_replaced_function_is_not_covered() {
         let found = covers("src/api.ts", save, "src/api.test.ts", &body, "save");
         assert_eq!(found.0 == names(&["testSave"]), sure, "{body} {found:?}");
     }
+
+    let conftest = "import pytest\n\n@pytest.fixture(autouse=True)\ndef no_net(monkeypatch):\n    monkeypatch.setattr('app.client.get', None)\n";
+    let test = "from app import client\n\ndef test_a():\n    client.get('/')\n";
+    let files = [
+        ("app/client.py", get),
+        ("tests/conftest.py", conftest),
+        ("tests/unit/test_a.py", test),
+    ];
+    let found = tests_of(&files, "app/client.py", "get");
+    assert_eq!(found, (names(&[]), names(&["test_a"])));
 }

@@ -220,6 +220,8 @@ struct Parsed {
     imports: Vec<Import>,
     /// See [`code_lines`]. Without the imports.
     code: Vec<String>,
+    /// The lines of `code` outside functions and classes, for names bound for the whole file.
+    top: Vec<String>,
     /// Names it puts something else in place of: `charge` for `patch("shop.charge")`.
     replaced: Vec<String>,
     /// Modules it puts something else in place of: `vi.mock("./api")`.
@@ -260,7 +262,7 @@ impl Uses {
                 r"(?:^|[^\w$.]){name}(?:\s*[^\w\s(.]|\s+[\w(]|\s*$)"
             )),
             at_the_top: regex(format!(
-                r"^(?:(?:export\s+)?(?:const|let|var)\s+)?(?:[\w(*][\w\s,(*]*,\s*)?\(?{name}\b(?:\s*:|[\s\w,)*]*=[^=])|^\s*global\s(?:.*\W)?{name}\b"
+                r"^(?:(?:export\s+)?(?:const|let|var)\s+)?(?:[\w(*][\w\s,(*]*,\s*|(?:\w+\s*=\s*)+)?[(*]*{name}\b(?:\s*:|[\s\w,)*]*=[^=])|^(?:async\s+)?(?:with\s.*\sas|for)\s(?:[^:]*\W)?{name}\b.*:|^\s*global\s(?:.*\W)?{name}\b"
             )),
         }
     }
@@ -281,17 +283,41 @@ impl<'a> Files<'a> {
             return parsed.clone();
         }
         let text = self.get(file).join("\n");
+        let code: Vec<String> = code_lines(&without_imports(&text)).collect();
+        let mut replaced = replaced(&text);
+        if file.ends_with(".py") {
+            // What a `conftest.py` patches, it patches for the tests beside and below it.
+            let mut dir = dir_of(file);
+            loop {
+                let conftest = match dir {
+                    "" => "conftest.py".to_string(),
+                    _ => format!("{dir}/conftest.py"),
+                };
+                replaced.extend(self::replaced(&self.get(&conftest).join("\n")));
+                if dir.is_empty() {
+                    break;
+                }
+                dir = dir_of(dir);
+            }
+        }
+        let modules = PY_MOCK.captures_iter(&text).map(|c| Import {
+            module: c[1].replace('.', "/"),
+            from: Root::Unknown,
+            bound: None,
+            names: Vec::new(),
+        });
         let parsed = Rc::new(Parsed {
             imports: imports(file, &text),
-            code: code_lines(&without_imports(&text)).collect(),
-            replaced: REPLACED
-                .captures_iter(&text)
-                .filter_map(|c| c.iter().skip(1).flatten().next())
-                .map(|name| local_part(name.as_str()).to_string())
-                .collect(),
+            top: match file.ends_with(".py") {
+                true => python_top(&code),
+                false => code.clone(),
+            },
+            code,
+            replaced,
             mocked: JS_MOCK
                 .captures_iter(&text)
                 .map(|c| js_import(file, &c[1], ""))
+                .chain(modules)
                 .collect(),
         });
         self.parsed.insert(file.to_string(), parsed.clone());
@@ -409,7 +435,7 @@ impl<'a> Files<'a> {
             let other = |l: &str| uses.other.is_match(l);
             (caller == file && parsed.code.iter().any(|l| other(l)))
                 || (body.contains(used) && code_lines(&body).any(|l| other(&l)))
-                || parsed.code.iter().any(|l| uses.at_the_top.is_match(l))
+                || parsed.top.iter().any(|l| uses.at_the_top.is_match(l))
                 || parsed.replaced.iter().any(|n| n == used)
                 || parsed.sources(used) > 1
         };
@@ -671,9 +697,57 @@ static REPLACED: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 static JS_MOCK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"\b(?:vi|jest)\.(?:mock|doMock|unstable_mockModule)(?:<.*>)?\(\s*(?:import\(\s*)?['"]([^'"]+)['"]"#)
+    Regex::new(r#"\b(?:vi|jest)\.(?:mock|doMock|unstable_mockModule)(?:<[\s\S]{0,400}?>)?\(\s*(?:import\(\s*)?['"]([^'"]+)['"]"#)
         .unwrap()
 });
+
+static PY_MOCK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"\bpatch\.multiple\(\s*['"]([\w.]+)['"]"#).unwrap());
+
+/// See [`Parsed::replaced`].
+fn replaced(text: &str) -> Vec<String> {
+    static BY_VARIABLE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\bpatch\(\s*[A-Za-z_]\w*\s*[,)]").unwrap());
+    static PATH: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"['"](?:\w+\.)+(\w+)['"]"#).unwrap());
+    let mut names: Vec<String> = REPLACED
+        .captures_iter(text)
+        .filter_map(|c| c.iter().skip(1).flatten().next())
+        .map(|name| local_part(name.as_str()).to_string())
+        .collect();
+    // `patch(TARGET)`: any path in the file can be the target.
+    if BY_VARIABLE.is_match(text) {
+        names.extend(PATH.captures_iter(text).map(|c| c[1].to_string()));
+    }
+    names
+}
+
+/// See [`Parsed::top`]. Lines in an `if` or `try` lose their indentation, and those that
+/// continue a call are left out.
+fn python_top(code: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let (mut open, mut in_block) = (0i32, false);
+    for l in code.iter().filter(|l| !l.trim().is_empty()) {
+        if l.starts_with(|c: char| c.is_alphabetic() || c == '_' || c == '@') {
+            open = 0;
+            in_block = ["def ", "async def ", "class ", "@"]
+                .iter()
+                .any(|b| l.starts_with(b));
+        }
+        let l = l.trim_start();
+        if (open <= 0 && !in_block) || l.starts_with("global ") {
+            out.push(l.to_string());
+        }
+        for c in l.chars() {
+            match c {
+                '(' | '[' | '{' => open += 1,
+                ')' | ']' | '}' => open -= 1,
+                _ => {}
+            }
+        }
+    }
+    out
+}
 
 /// The part after the last dot.
 fn local_part(name: &str) -> &str {
@@ -927,12 +1001,27 @@ impl Templates {
     }
 }
 
-/// `text` with only the lines that have PHP code in a string.
+/// `text` with only the lines of PHP code in strings: from a `<?php` that does not open the
+/// file to its `?>`.
 fn generated_code(text: &str) -> String {
-    static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"["'].*<\?(?:php|=)"#).unwrap());
-    let lines = text.lines().map(|l| if CODE.is_match(l) { l } else { "" });
+    let mut left = 0;
+    let lines = text.lines().enumerate().map(|(i, l)| {
+        let start = l.find("<?php").or_else(|| l.find("<?="));
+        if start.is_some() && i > 0 {
+            left = GENERATED_LINES;
+        }
+        let inside = left > 0;
+        left = match l.rfind("?>") {
+            Some(end) if start.is_none_or(|start| end > start) => 0,
+            _ => left.saturating_sub(1),
+        };
+        if inside { l } else { "" }
+    });
     lines.collect::<Vec<_>>().join("\n")
 }
+
+/// Where the `?>` is not found, the code is taken to be no longer than this.
+const GENERATED_LINES: usize = 10;
 
 const SKIP: &[&str] = &[".git", "node_modules", "vendor", "storage", ".greda"];
 
@@ -974,6 +1063,10 @@ mod tests {
             .map(|u| (u.file.as_str(), u.line.line))
             .collect();
         assert_eq!(uses, [("P.php", 4)]);
+        let longer = "<?php\nBlade::directive('money', fn ($e) => <<<PHP\n    <?php\n        echo Money::format($e);\n    ?>\nPHP);\nBlade::directive('day', fn ($e) => '<?php echo ' .\n    'Day::format($e); ?>');\nLog::format(1);\n";
+        std::fs::write(dir.path().join("P.php"), longer).unwrap();
+        let uses = Templates::read(dir.path()).uses("format");
+        assert_eq!(uses.iter().map(|u| u.line.line).collect::<Vec<_>>(), [4, 8]);
     }
 
     #[test]
