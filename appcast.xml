@@ -5,5 +5,13 @@
     <link>https://raw.githubusercontent.com/escapeboy/greda/main/appcast.xml</link>
     <description>Updates of Greda for macOS</description>
     <language>en</language>
+    <item>
+      <title>Greda 0.1.2</title>
+      <sparkle:version>102</sparkle:version>
+      <sparkle:shortVersionString>0.1.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <pubDate>Fri, 25 Dec 2026 13:42:49 +0000</pubDate>
+      <enclosure url="https://github.com/escapeboy/greda/releases/download/v0.1.2/Greda-0.1.2.dmg" sparkle:edSignature="UQ18WFKRWJQu0i68zIsl6b0fQAR5vIGBhl7JUt4StDUVfM9ovZgeUR/evh9iSNSddQcXe+TDawxLHJF0RBSwDA==" length="21579842" type="application/octet-stream" />
+    </item>
   </channel>
 </rss>
