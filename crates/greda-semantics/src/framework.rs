@@ -424,9 +424,12 @@ fn write_routes(writer: &mut GraphWriter, store: &Store, src: &str, file: &str) 
 
 const SKIP: &[&str] = &[".git", "node_modules", "vendor", "target", ".greda"];
 
-/// PHP files under `root`, skipping vendored / VCS / build directories.
+/// The PHP files the index reads. Others, such as compiled Blade views, would only add
+/// callers that are not source.
 pub fn walk_php(root: &Path) -> Vec<PathBuf> {
-    greda_core::index::php_files(root, SKIP)
+    let mut files = greda_core::index::php_files(root, SKIP);
+    files.retain(|f| greda_core::index::is_indexed_path(&greda_core::index::rel_path(root, f)));
+    files
 }
 
 #[cfg(test)]
@@ -535,6 +538,28 @@ class PostController
             rows.iter()
                 .all(|(src, _)| src == "App\\Http\\Controllers\\PostController::index")
         );
+    }
+
+    #[test]
+    fn a_compiled_view_is_not_a_caller() {
+        let dir = tempfile::tempdir().unwrap();
+        write_fixture(dir.path());
+        for generated in ["storage/framework/views", "bootstrap/cache"] {
+            let at = dir.path().join(generated);
+            std::fs::create_dir_all(&at).unwrap();
+            std::fs::write(at.join("a.php"), "<?php \\App\\Models\\Post::create([]);\n").unwrap();
+        }
+        let store = Store::open_in_memory().unwrap();
+        resolve_framework(dir.path(), &store).unwrap();
+        let generated: i64 = store
+            .conn()
+            .query_row(
+                "SELECT count(*) FROM nodes WHERE qname LIKE '%a.php'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(generated, 0);
     }
 
     #[test]
