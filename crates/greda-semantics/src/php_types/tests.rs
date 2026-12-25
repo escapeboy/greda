@@ -55,6 +55,13 @@ interface Logger { public function write(): void; }
 /// `source → target` for each call `body` makes, in a method that has `$pay` (a `Pay`),
 /// `$gateway` (a `Gateway`) and `$unknown`.
 fn targets(body: &str) -> Vec<String> {
+    let (project, mut out) = all_targets(body);
+    out.retain(|t| project.declares(t));
+    out
+}
+
+/// The same with whatever is not a method of these classes.
+fn all_targets(body: &str) -> (Project, Vec<String>) {
     let src = format!(
         "<?php\nnamespace App\\Http;\nuse App\\{{Pay, Order, Status, SendMail, Item}};\nuse App\\Contracts\\Gateway;\n\
          class Page {{\n  private Pay $pay;\n  public function show(Pay $pay, Gateway $gateway, $unknown) {{\n{body}\n  }}\n\
@@ -72,11 +79,10 @@ fn targets(body: &str) -> Vec<String> {
         .into_iter()
         .filter(|c| c.src == "App\\Http\\Page::show")
         .flat_map(|c| c.targets)
-        .filter(|t| project.declares(t))
         .collect();
     out.sort();
     out.dedup();
-    out
+    (project, out)
 }
 
 #[test]
@@ -472,4 +478,47 @@ fn a_method_is_found_in_any_letter_case() {
     targets.sort();
     assert_eq!(targets, ["App\\A::run", "App\\B::go"]);
     assert!(calls.iter().all(|c| c.complete));
+}
+
+#[test]
+fn a_class_is_used_through_its_constants_and_its_name() {
+    for body in [
+        "Status::Paid;",
+        "f(SendMail::class);",
+        "new SendMail();",
+        "SendMail::$queue;",
+    ] {
+        let class = if body.contains("Status") {
+            "App\\Status"
+        } else {
+            "App\\SendMail"
+        };
+        assert!(
+            all_targets(body).1.contains(&class.into()),
+            "{body}: {:?}",
+            all_targets(body).1
+        );
+    }
+    // It has a constructor, which is what runs.
+    assert_eq!(all_targets("new Pay($o);").1, ["App\\Pay::__construct"]);
+    // Its own constants, and a class from elsewhere.
+    assert!(
+        all_targets("self::A; static::B; Page::C; \\Other\\Lib::D;")
+            .1
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_relation_read_on_an_unknown_object_is_possible() {
+    assert_eq!(all_targets("$unknown->customer->name;").1, ["customer"]);
+    assert_eq!(all_targets("$unknown?->customer;").1, ["customer"]);
+    assert!(all_targets("$unknown->total;").1.is_empty());
+    // `Item` is known, and has no such relation.
+    assert!(
+        all_targets("(new Item)->customer;")
+            .1
+            .iter()
+            .all(|t| t != "customer")
+    );
 }

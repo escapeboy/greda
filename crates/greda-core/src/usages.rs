@@ -141,9 +141,13 @@ pub fn callers(
         out.elsewhere_total = out.elsewhere.len();
         out.elsewhere.truncate(ELSEWHERE_LISTED);
     }
-    if member {
+    let class = !member && !in_file && out.symbol.contains('\\');
+    if member || class {
         let templates = Templates::read(root);
-        out.templates = templates.uses(trace::local_name(&out.symbol));
+        out.templates = match class {
+            true => templates.uses_class(&out.symbol),
+            false => templates.uses(trace::local_name(&out.symbol)),
+        };
         out.templates_total = out.templates.len();
         out.templates.truncate(TEMPLATE_LINES);
     }
@@ -893,6 +897,13 @@ fn imports(file: &str, text: &str) -> Vec<Import> {
 
 /// Lines of `span` (which starts at line `first`) that call `callee`.
 fn naming(span: &[String], first: usize, callee: &str) -> Vec<Line> {
+    if !callee.contains("::")
+        && let Some((_, class)) = callee.rsplit_once('\\')
+    {
+        let named = Regex::new(&format!(r"\b{}\b", regex::escape(class))).expect("escaped name");
+        let lines = span.iter().enumerate().filter(|(_, l)| named.is_match(l));
+        return lines.take(LINES).map(|(i, l)| line(first + i, l)).collect();
+    }
     let method = trace::local_name(callee);
     let class = callee.rsplit_once("::").map_or("", |(class, _)| class);
     let short = regex::escape(class.rsplit('\\').next().unwrap_or(class));
@@ -993,6 +1004,30 @@ impl Templates {
         out
     }
 
+    /// Lines that use the class `qname`, in the views that name it in full.
+    pub fn uses_class(&self, qname: &str) -> Vec<TemplateLine> {
+        let Some((_, short)) = qname.rsplit_once('\\') else {
+            return Vec::new();
+        };
+        let full = regex::escape(qname);
+        let imported = Regex::new(&format!(r"\b{full}\b")).expect("escaped name");
+        let short = regex::escape(short);
+        let used = Regex::new(&format!(
+            r"\b{full}\b|(?:^|[^\\\w$]){short}::|\bnew\s+{short}\b"
+        ))
+        .expect("escaped name");
+        let mut out = Vec::new();
+        for (file, text) in self.0.iter().filter(|(_, text)| imported.is_match(text)) {
+            for (i, l) in text.lines().enumerate().filter(|(_, l)| used.is_match(l)) {
+                out.push(TemplateLine {
+                    file: file.clone(),
+                    line: line(i + 1, l),
+                });
+            }
+        }
+        out
+    }
+
     /// Every identifier written in a view.
     pub fn words(&self) -> impl Iterator<Item = &str> {
         self.0.iter().flat_map(|(_, text)| {
@@ -1055,6 +1090,22 @@ mod tests {
         assert_eq!(found("->call('save')", "L\\Form::save"), [10]);
         assert_eq!(found("$a = 1;\n$b->Pay();", "S::pay"), [11]);
         assert!(found("public function pay() {", "S::pay").is_empty());
+    }
+
+    #[test]
+    fn a_class_is_found_where_its_constants_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let view = "@php use App\\Prices; @endphp\n{{-- see Prices --}}\n{{ Prices::ANNUAL }}\n{{ $Prices::X }}\n";
+        std::fs::write(dir.path().join("a.blade.php"), view).unwrap();
+        let other = "@php use Shop\\Prices; @endphp\n{{ Prices::ANNUAL }}\n";
+        std::fs::write(dir.path().join("b.blade.php"), other).unwrap();
+        let uses = Templates::read(dir.path()).uses_class("App\\Prices");
+        let uses: Vec<_> = uses
+            .iter()
+            .map(|u| (u.file.as_str(), u.line.line))
+            .collect();
+        assert_eq!(uses, [("a.blade.php", 1), ("a.blade.php", 3)]);
+        assert_eq!(found("$a = 1;\nPrices::ANNUAL;", "App\\Prices"), [11]);
     }
 
     #[test]

@@ -300,6 +300,8 @@ pub struct Project {
     unnamed: BTreeSet<String>,
     /// `scopeActive`, for every query scope.
     scopes: HashSet<String>,
+    /// The name of every Eloquent relation.
+    relations: HashSet<String>,
     /// Method names by their lower case.
     methods: HashMap<String, BTreeSet<String>>,
     children: HashMap<String, Vec<String>>,
@@ -758,8 +760,15 @@ impl Project {
                 .or_default()
                 .extend(&m.refs);
         }
-        let names = self.classes.values().flat_map(|c| c.methods.keys());
-        for name in names {
+        let methods = self.classes.values().flat_map(|c| &c.methods);
+        for (name, method) in methods {
+            if method
+                .returns
+                .iter()
+                .any(|t| t.class.starts_with(RELATIONS))
+            {
+                self.relations.insert(name.clone());
+            }
             if name.starts_with("scope") {
                 self.scopes.insert(name.clone());
             }
@@ -1747,7 +1756,16 @@ impl Reader<'_> {
                 self.walk_children(node, scope);
                 if let (Some(object), Some(name)) = (field("object"), field("name")) {
                     let name = text(name, self.src);
-                    for t in self.infer(object, scope) {
+                    let on = self.infer(object, scope);
+                    let unknown = on.is_empty() || on.iter().any(|t| t.is(UNKNOWN));
+                    if unknown
+                        && text(object, self.src) != "$this"
+                        && self.project.relations.contains(name)
+                    {
+                        self.extra
+                            .push((self.enclosing.clone(), name.to_string(), false));
+                    }
+                    for t in on {
                         if self.project.property(&t.class, name).is_none()
                             && self.project.is_relation(&t.class, name)
                         {
@@ -1756,9 +1774,23 @@ impl Reader<'_> {
                     }
                 }
             }
+            // `Status::Paid`, `Prices::ANNUAL`, `Page::class`, `Cache::$items`.
+            "class_constant_access_expression" | "scoped_property_access_expression" => {
+                let class = field("scope").or_else(|| node.named_child(0));
+                for t in class
+                    .map(|c| self.class_reference(c, scope))
+                    .unwrap_or_default()
+                {
+                    self.uses_class(&t.class);
+                }
+                self.walk_children(node, scope);
+            }
             "object_creation_expression" => {
                 for t in self.infer(node, scope) {
                     self.reaches_below(&t, "__construct");
+                    if self.project.method(&t.class, "__construct").is_none() {
+                        self.uses_class(&t.class);
+                    }
                 }
                 self.walk_children(node, scope);
                 self.by_reference("__construct", node, scope);
@@ -2405,6 +2437,14 @@ impl Reader<'_> {
                 format!("{declaring}::{method}"),
                 true,
             ));
+        }
+    }
+
+    /// Record that the code names `class`, unless it is inside it.
+    fn uses_class(&mut self, class: &str) {
+        if self.project.classes.contains_key(class) && self.owner() != class {
+            self.extra
+                .push((self.enclosing.clone(), class.to_string(), true));
         }
     }
 
