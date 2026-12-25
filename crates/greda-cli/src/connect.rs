@@ -137,15 +137,27 @@ fn mergeable(text: &str, servers_key: &str) -> Result<Option<Value>> {
 fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
     // A linked config stays a link.
     let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let old = std::fs::metadata(&path).ok().map(|m| m.permissions());
+    if old.as_ref().is_some_and(|p| p.readonly()) {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
     let mut beside = path.clone().into_os_string();
-    beside.push(".greda-new");
+    beside.push(format!(".greda-{}", std::process::id()));
     let beside = PathBuf::from(beside);
-    let written = std::fs::write(&beside, text)
-        .and_then(|()| match std::fs::metadata(&path) {
-            Ok(old) => std::fs::set_permissions(&beside, old.permissions()),
-            Err(_) => Ok(()),
-        })
-        .and_then(|()| std::fs::rename(&beside, &path));
+    // `create_new` fails on whatever has that name already. A cloned repository could hold a
+    // link there that leads out of it.
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if old.is_some() {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    let mut file = options.open(&beside)?;
+    let written = std::io::Write::write_all(&mut file, text.as_bytes())
+        .and_then(|()| old.map_or(Ok(()), |old| file.set_permissions(old)))
+        .and_then(|()| file.sync_all());
+    drop(file);
+    let written = written.and_then(|()| std::fs::rename(&beside, &path));
     if written.is_err() {
         let _ = std::fs::remove_file(&beside);
     }
@@ -244,6 +256,31 @@ mod tests {
         assert_eq!(doc["mcpServers"]["other"]["command"], "x");
         assert!(doc["mcpServers"]["greda"].is_object());
         assert_eq!(doc["unrelated"], 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_a_config_does_not_follow_a_planted_link() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("profile");
+        std::fs::write(&outside, "mine").unwrap();
+        let config = dir.path().join("mcp.json");
+        std::fs::write(&config, "{}").unwrap();
+        std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o640)).unwrap();
+        replace_file(&config, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), "new");
+        let mode = std::fs::metadata(&config).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+
+        let planted = dir
+            .path()
+            .join(format!("mcp.json.greda-{}", std::process::id()));
+        symlink(&outside, &planted).unwrap();
+        assert!(replace_file(&config, "newer").is_err());
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "mine");
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), "new");
+        assert!(planted.is_symlink());
     }
 
     #[test]
