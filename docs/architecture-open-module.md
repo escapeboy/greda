@@ -24,9 +24,9 @@ project closes them. A late answer for a level that is no longer open is dropped
 ## Tasks
 - [x] T1 `greda module` for folders, files and `(root)`, with tests {verified}
 - [x] T2 Open a module from the Overview and go back by the path above the map {verified}
-- [x] T3 Files show their symbols; a symbol opens its call chain
+- [x] T3 Files show their symbols; a symbol opens its call chain {verified}
 - [x] T4 Links that leave the module, and the number of hidden items {verified}
-- [x] T5 A picture of an open module (`GREDA_MODULE`) and a run of the real view with clicks
+- [x] T5 A picture of an open module (`GREDA_MODULE`) and a run of the real view with clicks {verified}
 - [x] T6 App icon {verified}
 - [x] T7 Version 0.1.3 {verified}
 - [x] T8 The call chain of a method that calls a popular one shows that method, not the callers of the other {added} {verified}
