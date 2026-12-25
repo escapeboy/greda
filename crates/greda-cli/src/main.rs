@@ -9,6 +9,7 @@ mod blast_cmd;
 mod connect;
 mod emit_s4;
 mod index_cmd;
+mod module_cmd;
 mod resolve_cmd;
 mod retrieval;
 mod routes_cmd;
@@ -260,6 +261,15 @@ enum Cmd {
         #[arg(long, default_value_t = 1.0)]
         resolution: f64,
     },
+    /// The inside of one module of the app's Overview as JSON: its folders and files, or the
+    /// symbols of a file, with the links between them and those that leave it.
+    Module {
+        /// A module, folder or file as the graph names it, e.g. `app/Services`.
+        path: String,
+        /// Path to the project graph db (e.g. `<repo>/.greda/<project>.db`).
+        #[arg(long)]
+        db: String,
+    },
     /// Statically extract Laravel routes from `<repo>/routes/**/*.php`
     /// (`Route::get|post|put|patch|delete|any|match` + `resource`/`apiResource`).
     /// Text-scan, not framework execution — routes registered dynamically are
@@ -451,6 +461,7 @@ fn main() -> anyhow::Result<()> {
             max_nodes,
             resolution,
         ),
+        Cmd::Module { path, db } => module_cmd::run(&db, &path),
         Cmd::Routes { repo, out } => routes_cmd::run(&repo, out),
         Cmd::EmitS4 => emit_s4::run(),
         Cmd::Serve { http } => serve(http),

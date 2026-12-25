@@ -8,6 +8,8 @@ import AppKit
 //                  ("syminfo" is a verification-only inspector preview, not part of "all")
 //   GREDA_OUT    = output directory
 //   GREDA_REPO   = repo root holding web/ + bench/results/ exports
+//   GREDA_MODULE = for the overview: an open module, as "<path>=<file that `greda module` wrote>",
+//                  with ">" between the levels of the path
 //   GREDA_SELECT = module to select in the Overview, e.g. app/Http
 //   GREDA_SCHEME = dark (default) | light — lets the light palette (Tokens.swift)
 //                  be checked headlessly; ux-design.md requires both correct.
@@ -194,12 +196,27 @@ private struct WindowFrame: View {
         .overlay(RoundedRectangle(cornerRadius: Radii.control).strokeBorder(ThemeColor.borderSubtle, lineWidth: 1))
     }
 
+    private var moduleFile: ([String], ModuleGraph)? {
+        guard let parts = ProcessInfo.processInfo.environment["GREDA_MODULE"]?.split(separator: "="), parts.count == 2,
+              let json = try? Data(contentsOf: URL(fileURLWithPath: String(parts[1]))),
+              let graph = try? JSONDecoder().decode(ModuleGraph.self, from: json) else { return nil }
+        return (parts[0].split(separator: ">").map(String.init), graph)
+    }
+
     // Window 1280×820: content height = 820 − 44 toolbar − 1 divider; center width =
     // 1280 − 260 sidebar − 300 inspector − 2 dividers.
     private var centerSize: CGSize { CGSize(width: 718, height: 775) }
 
     @ViewBuilder private var center: some View {
         switch mode {
+        case .overview where moduleFile != nil:
+            if let (path, graph) = moduleFile {
+                OverviewView(graph: graph, onOpenModule: { _ in },
+                             selectedModuleId: graph.modules.first {
+                                 $0.name == ProcessInfo.processInfo.environment["GREDA_SELECT"]
+                             }?.id,
+                             path: path, onOpenPath: { _ in }, snapshotSize: centerSize)
+            }
         case .overview:
             OverviewView(graph: data.moduleGraph ?? ModuleGraph(modules: [], edges: [], overflow: 0, communities: nil, community_count: nil, indexed_at: nil),
                          selectedModuleId: data.moduleGraph?.modules.first {

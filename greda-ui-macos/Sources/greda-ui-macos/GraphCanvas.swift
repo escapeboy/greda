@@ -157,7 +157,11 @@ struct GraphCanvas: View {
 
     // MARK: high-fan-in detection + bucket rows
 
-    private var bucketNodes: [SubgraphNode] { nodes.filter { $0.isBucket } }
+    /// The buckets that call the root; others call another symbol nearby.
+    private var bucketNodes: [SubgraphNode] {
+        let callers = Set(edges.filter { $0.dst == rootId }.map(\.src))
+        return nodes.filter { $0.isBucket && callers.contains($0.id) }
+    }
 
     /// The root's original inbound-caller count when known (the hub carries it),
     /// else the sum of bucket counts as a floor.

@@ -56,6 +56,11 @@ struct OverviewView: View {
     /// Select a module, or nothing.
     var onSelectModule: ((ModuleNode?) -> Void)? = nil
     var selectedModuleId: Int? = nil
+    /// The open modules, outermost first; empty for the project itself. `graph` is
+    /// then the inside of the last one.
+    var path: [String] = []
+    var isLoading = false
+    var onOpenPath: (([String]) -> Void)? = nil
     var snapshotSize: CGSize? = nil
 
     @Environment(\.isSnapshot) private var isSnapshot
@@ -64,16 +69,19 @@ struct OverviewView: View {
     @State private var hidden: Set<ModuleGroup> = [.tests]
     @State private var hovered: Int?
 
-    private static let card = CGSize(width: 148, height: 48)
     private static let gap: CGFloat = 14
     private static let margin: CGFloat = 20
+
+    /// Names of files and methods are longer than those of modules.
+    private var card: CGSize { CGSize(width: path.isEmpty ? 148 : 190, height: 48) }
 
     private var groups: [ModuleGroup] {
         let present = Set(graph.modules.filter { !$0.isExternal }.map { ModuleGroup.of($0.name) })
         return ModuleGroup.allCases.filter { present.contains($0) }
     }
     private var shown: [ModuleNode] {
-        graph.modules.filter { !$0.isExternal && !hidden.contains(ModuleGroup.of($0.name)) }
+        guard path.isEmpty else { return graph.modules }
+        return graph.modules.filter { !$0.isExternal && !hidden.contains(ModuleGroup.of($0.name)) }
     }
     private var edges: [ModuleEdge] {
         let ids = Set(shown.map(\.id))
@@ -83,20 +91,28 @@ struct OverviewView: View {
     var body: some View {
         let edges = self.edges
         let linked = Set(edges.flatMap { [$0.from, $0.to] })
-        let mapped = shown.filter { linked.contains($0.id) }
+        // Inside a module, a card without links is still a way further in.
+        let mapped = path.isEmpty && !linked.isEmpty ? shown.filter { linked.contains($0.id) } : shown
         let alone = shown.filter { !linked.contains($0.id) }
         VStack(alignment: .leading, spacing: 0) {
-            header(modules: shown.count, dependencies: edges.count)
+            if path.isEmpty {
+                header(modules: shown.count, dependencies: edges.count)
+            } else {
+                pathHeader(items: shown.count, links: edges.count)
+            }
             Divider()
-            if mapped.isEmpty {
-                Text(shown.isEmpty ? "No modules match the filters." : "No dependencies between modules were found.")
+            if isLoading {
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if mapped.isEmpty {
+                Text(!path.isEmpty ? "No classes or functions in this file."
+                     : "No modules match the filters.")
                     .font(Typography.callout).foregroundStyle(ThemeColor.textTertiary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if isSnapshot, let size = snapshotSize {
-                map(mapped, edges, in: CGSize(width: size.width, height: size.height - 150))
+                map(mapped, edges, linked, in: CGSize(width: size.width, height: size.height - 150))
             } else {
                 GeometryReader { geo in
-                    ScrollView(.vertical) { map(mapped, edges, in: geo.size) }
+                    ScrollView(.vertical) { map(mapped, edges, linked, in: geo.size) }.id(path)
                 }
             }
             Divider()
@@ -134,26 +150,89 @@ struct OverviewView: View {
         .background(ThemeColor.background)
     }
 
+    private func pathHeader(items: Int, links: Int) -> some View {
+        HStack(spacing: Spacing.xs) {
+            crumb("Overview", opens: [])
+            ForEach(path.indices, id: \.self) { i in
+                Image(systemName: "chevron.right").font(Typography.caption2)
+                    .foregroundStyle(ThemeColor.textTertiary).accessibilityHidden(true)
+                // The first level is a whole module name; a deeper one adds its last part.
+                let name = i == 0 ? path[i] : path[i].split(separator: "/").last.map(String.init) ?? path[i]
+                if i == path.count - 1 {
+                    Text(name).font(Typography.headline).foregroundStyle(ThemeColor.textPrimary)
+                } else {
+                    crumb(name, opens: Array(path[...i]))
+                }
+            }
+            Spacer(minLength: Spacing.sm)
+            if !isLoading {
+                Text("\(items) \(items == 1 ? "item" : "items") · \(links) \(links == 1 ? "link" : "links")")
+                    .font(Typography.caption).foregroundStyle(ThemeColor.textSecondary).fixedSize()
+            }
+        }
+        .lineLimit(1).truncationMode(.middle)
+        .padding(.horizontal, Spacing.lg).padding(.vertical, Spacing.sm)
+        .background(ThemeColor.background)
+    }
+
+    private func crumb(_ name: String, opens target: [String]) -> some View {
+        Button(name) { onOpenPath?(target) }
+            .buttonStyle(.plain).font(Typography.callout).foregroundStyle(ThemeColor.accent)
+            .accessibilityHint("Goes back to this level")
+    }
+
+    /// What `m` opens as, or nil if it does not open.
+    private func target(_ m: ModuleNode) -> [String]? {
+        onOpenPath != nil && m.opens ? path + [m.path ?? m.name] : nil
+    }
+
     private func footer(edges: [ModuleEdge], alone: [ModuleNode]) -> some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
             if let m = shown.first(where: { $0.id == selectedModuleId }) {
                 HStack {
                     Text(m.name).font(Typography.headline).foregroundStyle(ThemeColor.textPrimary)
-                    Text("\(m.symbols) symbols").font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
+                    Text(path.isEmpty || m.opens ? "\(m.symbols) symbols" : m.kind ?? "").font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
                     Spacer()
+                    if let next = target(m) {
+                        Button(m.kind.map { "Open \($0)" } ?? "Open module") { onOpenPath?(next) }.controlSize(.small)
+                    }
                     if let entry = m.entry, let onOpenModule {
                         Button("Open call chain") { onOpenModule(entry) }.controlSize(.small)
                     }
                 }
                 relation("Uses", ThemeColor.accent, edges.filter { $0.from == m.id }.map { ($0.to, $0.weight) })
                 relation("Used by", ThemeColor.warning, edges.filter { $0.to == m.id }.map { ($0.from, $0.weight) })
+            } else if !path.isEmpty {
+                if !isLoading {
+                    relation("Uses", ThemeColor.accent, graph.uses ?? [])
+                    // Tests use nearly everything, so they come after the code.
+                    let users = graph.used_by ?? []
+                    relation("Used by", ThemeColor.warning,
+                             users.filter { ModuleGroup.of($0.name) != .tests } + users.filter { ModuleGroup.of($0.name) == .tests })
+                    Text("Outside \(path.last ?? ""). "
+                         + (graph.modules.contains(where: \.opens) ? "Double-click a card to open it. " : "")
+                         + (alone.isEmpty || edges.isEmpty ? "" : "The cards at the bottom have no links in here. ")
+                         + (graph.overflow > 0 ? "\(graph.overflow) less connected items are not shown." : ""))
+                        .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary).lineLimit(2)
+                }
             } else {
-                Text("Arrows go from a module to what it uses. Click a module to see its dependencies.")
+                Text("Arrows go from a module to what it uses. Click a module to see its dependencies"
+                     + (onOpenPath == nil ? "." : ", double-click to open it."))
                     .font(Typography.caption).foregroundStyle(ThemeColor.textSecondary)
                 if !alone.isEmpty || graph.overflow > 0 {
                     let names = alone.isEmpty ? "" : "No dependencies found: " + alone.map(\.name).joined(separator: ", ") + ". "
-                    Text(names + (graph.overflow > 0 ? "\(graph.overflow) smaller modules are not shown." : ""))
-                        .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary).lineLimit(2)
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(names + (graph.overflow > 0 ? "\(graph.overflow) smaller modules are not shown." : ""))
+                            .font(Typography.caption).foregroundStyle(ThemeColor.textTertiary).lineLimit(2)
+                        // They have no card on the map to double-click.
+                        if onOpenPath != nil, !edges.isEmpty, !alone.isEmpty {
+                            Spacer()
+                            Menu("Open") {
+                                ForEach(alone) { m in Button(m.name) { onOpenPath?([m.name]) } }
+                            }
+                            .controlSize(.small).fixedSize()
+                        }
+                    }
                 }
             }
         }
@@ -164,8 +243,12 @@ struct OverviewView: View {
 
     private func relation(_ title: String, _ color: Color, _ others: [(id: Int, weight: Int)]) -> some View {
         let names = Dictionary(uniqueKeysWithValues: graph.modules.map { ($0.id, $0.name) })
-        let list = others.sorted { ($1.weight, $0.id) < ($0.weight, $1.id) }
-            .map { "\(names[$0.id] ?? "?") \($0.weight)" }.joined(separator: " · ")
+        return relation(title, color, others.sorted { ($1.weight, $0.id) < ($0.weight, $1.id) }
+            .map { ModuleLink(name: names[$0.id] ?? "?", weight: $0.weight) })
+    }
+
+    private func relation(_ title: String, _ color: Color, _ others: [ModuleLink]) -> some View {
+        let list = others.map { "\($0.name) \($0.weight)" }.joined(separator: " · ")
         return HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
             Circle().fill(color).frame(width: 7, height: 7)
             Text(title).foregroundStyle(ThemeColor.textSecondary)
@@ -177,10 +260,10 @@ struct OverviewView: View {
     // MARK: map
 
     /// The centre of every card. A layer wider than the window takes several rows.
-    private func place(_ modules: [ModuleNode], in size: CGSize) -> (centres: [Int: CGPoint], height: CGFloat, step: CGFloat) {
-        let stride = Self.card.width + Self.gap
+    private func place(_ modules: [ModuleNode], _ linked: Set<Int>, in size: CGSize) -> (centres: [Int: CGPoint], height: CGFloat, step: CGFloat) {
+        let stride = card.width + Self.gap
         let perRow = max(1, Int((size.width - 2 * Self.margin + Self.gap) / stride))
-        let layers = Dictionary(grouping: modules) { $0.layer ?? 0 }
+        let layers = Dictionary(grouping: modules) { linked.contains($0.id) ? $0.layer ?? 0 : -1 }
         var rows: [[ModuleNode]] = []
         for layer in layers.keys.sorted(by: >) {
             let members = layers[layer]!.sorted { ($0.order ?? $0.id) < ($1.order ?? $1.id) }
@@ -190,24 +273,24 @@ struct OverviewView: View {
                 rows.append(Array(members[start..<min(start + length, members.count)]))
             }
         }
-        let free = size.height - 2 * Self.margin - CGFloat(rows.count) * Self.card.height
+        let free = size.height - 2 * Self.margin - CGFloat(rows.count) * card.height
         let space = min(max(free / CGFloat(max(rows.count - 1, 1)), 34), 96)
-        let used = CGFloat(rows.count) * Self.card.height + CGFloat(rows.count - 1) * space
+        let used = CGFloat(rows.count) * card.height + CGFloat(rows.count - 1) * space
         let top = max((size.height - used) / 2, Self.margin)
         var centres: [Int: CGPoint] = [:]
         for (r, row) in rows.enumerated() {
             let width = CGFloat(row.count) * stride - Self.gap
             for (c, module) in row.enumerated() {
                 centres[module.id] = CGPoint(
-                    x: (size.width - width) / 2 + CGFloat(c) * stride + Self.card.width / 2,
-                    y: top + CGFloat(r) * (Self.card.height + space) + Self.card.height / 2)
+                    x: (size.width - width) / 2 + CGFloat(c) * stride + card.width / 2,
+                    y: top + CGFloat(r) * (card.height + space) + card.height / 2)
             }
         }
-        return (centres, max(size.height, used + 2 * Self.margin), Self.card.height + space)
+        return (centres, max(size.height, used + 2 * Self.margin), card.height + space)
     }
 
-    private func map(_ modules: [ModuleNode], _ edges: [ModuleEdge], in size: CGSize) -> some View {
-        let (centres, height, step) = place(modules, in: size)
+    private func map(_ modules: [ModuleNode], _ edges: [ModuleEdge], _ linked: Set<Int>, in size: CGSize) -> some View {
+        let (centres, height, step) = place(modules, linked, in: size)
         let focus = [hovered, selectedModuleId].compactMap { $0 }.first { centres[$0] != nil }
         let near = Set(edges.filter { $0.from == focus || $0.to == focus }.flatMap { [$0.from, $0.to] })
         return ZStack(alignment: .topLeading) {
@@ -241,8 +324,8 @@ struct OverviewView: View {
 
     private func draw(_ ctx: GraphicsContext, from a: CGPoint, to b: CGPoint, color: Color, width: Double) {
         let down: CGFloat = b.y > a.y ? 1 : -1
-        let start = CGPoint(x: a.x, y: a.y + down * Self.card.height / 2)
-        let tip = CGPoint(x: b.x, y: b.y - down * Self.card.height / 2 - down * 2)
+        let start = CGPoint(x: a.x, y: a.y + down * card.height / 2)
+        let tip = CGPoint(x: b.x, y: b.y - down * card.height / 2 - down * 2)
         let end = CGPoint(x: tip.x, y: tip.y - down * 5)
         let bend = max(abs(end.y - start.y) / 2, 18) * down
         var line = Path()
@@ -259,14 +342,20 @@ struct OverviewView: View {
     }
 
     private func card(_ m: ModuleNode, dimmed: Bool) -> some View {
-        let parts = m.name.split(separator: "/").map(String.init)
-        let detail = "\(m.files) \(m.files == 1 ? "file" : "files")"
+        let file = m.kind == "file" ? URL(fileURLWithPath: m.name) : nil
+        let parts = path.isEmpty ? m.name.split(separator: "/").map(String.init)
+            : [file?.deletingPathExtension().lastPathComponent ?? m.name]
+        let detail = switch m.kind {
+        case nil, "folder": "\(m.files) \(m.files == 1 ? "file" : "files")"
+        case "file": "\(file?.pathExtension ?? "") · \(m.symbols) \(m.symbols == 1 ? "symbol" : "symbols")"
+        case let kind?: kind
+        }
         let selected = m.id == selectedModuleId
         return Button {
             onSelectModule?(selected ? nil : m)
         } label: {
             HStack(spacing: Spacing.sm) {
-                RoundedRectangle(cornerRadius: 2).fill(ModuleGroup.of(m.name).color).frame(width: 4)
+                RoundedRectangle(cornerRadius: 2).fill(ModuleGroup.of(path.first ?? m.name).color).frame(width: 4)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(parts.last ?? m.name).font(Typography.headline)
                         .foregroundStyle(ThemeColor.textPrimary)
@@ -275,9 +364,12 @@ struct OverviewView: View {
                 }
                 .lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
+                if m.kind == "folder" {
+                    Image(systemName: "folder").font(Typography.caption).foregroundStyle(ThemeColor.textTertiary)
+                }
             }
             .padding(Spacing.sm)
-            .frame(width: Self.card.width, height: Self.card.height)
+            .frame(width: card.width, height: card.height)
             .background(selected ? ThemeColor.surfaceSelected : ThemeColor.surfaceRaised,
                         in: RoundedRectangle(cornerRadius: Radii.md))
             .overlay(RoundedRectangle(cornerRadius: Radii.md)
@@ -287,10 +379,15 @@ struct OverviewView: View {
             .background(ThemeColor.canvasSurface, in: RoundedRectangle(cornerRadius: Radii.md))
         }
         .buttonStyle(.plain)
+        .simultaneousGesture(TapGesture(count: 2).onEnded {
+            if let next = target(m) { onOpenPath?(next) }
+        })
+        .help(path.isEmpty ? m.name : m.path ?? m.name)
         .onHover { inside in
             if inside { hovered = m.id } else if hovered == m.id { hovered = nil }
         }
         .accessibilityLabel("\(m.name), \(m.symbols) symbols, \(detail)")
         .accessibilityHint("Shows what this module uses and what uses it")
+        .accessibilityAction(named: "Open") { if let next = target(m) { onOpenPath?(next) } }
     }
 }

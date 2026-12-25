@@ -69,6 +69,8 @@ struct ContentView: View {
     @State private var mode: ViewMode
     @State private var selected: SelectedSymbol?
     @State private var selectedModuleId: Int?
+    /// The selected card inside an open module.
+    @State private var selectedItemId: Int?
     @State private var traceCounts: (callers: Int, callees: Int)?
     @State private var isLoadingTrace = false
     @State private var showConnect: Bool
@@ -129,6 +131,7 @@ struct ContentView: View {
         // the shipped app — this lets the window follow the system appearance.
         .animation(Motion.pane, value: mode)
         .onChange(of: client.currentProjectName) { selectedModuleId = nil }
+        .onChange(of: client.modulePath) { selectedItemId = nil }
         .onChange(of: client.subgraph?.root_id) { _, newRootId in
             // Every fresh load (initial fixture, "View" a project, or a re-root
             // via focus/search) selects the new root — the inspector always
@@ -237,10 +240,18 @@ struct ContentView: View {
             emptyView
         } else if mode == .overview {
             OverviewView(
-                graph: client.moduleGraph ?? ModuleGraph(modules: [], edges: [], overflow: 0, communities: nil, community_count: nil, indexed_at: nil),
+                graph: (client.modulePath.isEmpty ? client.moduleGraph : client.inside)
+                    ?? ModuleGraph(modules: [], edges: [], overflow: 0, communities: nil, community_count: nil, indexed_at: nil),
                 onOpenModule: { entry in openInCallChain(entry) },
-                onSelectModule: { m in selectedModuleId = m?.id },
-                selectedModuleId: selectedModuleId)
+                onSelectModule: { m in
+                    if client.modulePath.isEmpty { selectedModuleId = m?.id } else { selectedItemId = m?.id }
+                },
+                selectedModuleId: client.modulePath.isEmpty ? selectedModuleId : selectedItemId,
+                path: client.modulePath,
+                isLoading: !client.modulePath.isEmpty && client.inside == nil,
+                onOpenPath: client.currentDbPath == nil ? nil : { path in
+                    Task { await client.openModule(path) }
+                })
         } else if mode == .architecture {
             ArchitectureView(
                 graph: client.moduleGraph,

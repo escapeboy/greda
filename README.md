@@ -16,7 +16,8 @@ Status: **0.1.2.** The engine, CLI, MCP server and Mac app work. Languages: PHP
 
 **Mac app** (Apple Silicon, macOS 14 or newer): download
 [Greda-0.1.2.dmg](https://github.com/escapeboy/greda/releases/download/v0.1.2/Greda-0.1.2.dmg)
-and drag Greda to Applications. It is notarised by Apple and updates itself.
+and drag Greda to Applications. It is notarised by Apple and updates itself. Add a repository with +; in the
+Overview, double-click a module to see what is inside and how it is connected.
 
 **Command line:** the [0.1.2 release](https://github.com/escapeboy/greda/releases/tag/v0.1.2)
 has it for macOS, Linux and Windows, with `.deb` and `.rpm` packages. Every such binary and

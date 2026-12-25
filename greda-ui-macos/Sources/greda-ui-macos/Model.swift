@@ -173,6 +173,12 @@ struct ModuleNode: Decodable, Identifiable {
     /// Row in the Overview map, 0 at the bottom, and the place in that row.
     let layer: Int?
     let order: Int?
+    /// Only inside an open module (`greda module`): what the item is (`folder`,
+    /// `file`, or the label of a symbol) and what to open it with.
+    let kind: String?
+    let path: String?
+
+    var opens: Bool { kind == nil || kind == "folder" || kind == "file" }
 
     /// The synthetic bucket for calls whose target has no indexed file —
     /// third-party or (on a syntactic-only index) unresolved. Rendered
@@ -198,6 +204,12 @@ struct CommunityInfo: Decodable, Identifiable {
     let god_node: String
 }
 
+/// Code outside an open module that it uses, or that uses it.
+struct ModuleLink: Decodable {
+    let name: String
+    let weight: Int
+}
+
 struct ModuleGraph: Decodable {
     let modules: [ModuleNode]
     let edges: [ModuleEdge]
@@ -212,6 +224,9 @@ struct ModuleGraph: Decodable {
     /// dot (fresh/amber/stale). Absent on older fixtures, in which case
     /// freshness reports `.unknown` rather than a fabricated "fresh".
     let indexed_at: Int?
+    /// Only for the inside of a module.
+    var uses: [ModuleLink]? = nil
+    var used_by: [ModuleLink]? = nil
 }
 
 /// Result of `greda resolve <symbol>` — the on-demand scoped LSP pass
