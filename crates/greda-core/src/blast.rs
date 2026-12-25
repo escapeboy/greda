@@ -29,7 +29,8 @@ use crate::model::Provenance;
 pub struct SymbolImpact {
     pub qname: String,
     pub file: String,
-    /// Distinct callers (inbound `CALLS`, any provenance).
+    /// Distinct callers (inbound `CALLS`, any provenance). For a PHP class: whatever
+    /// outside it uses it or one of its members.
     pub inbound_calls: u64,
     /// Further callers of a method with this name, on an object of unknown class.
     #[serde(skip_serializing_if = "is_zero")]
@@ -283,7 +284,7 @@ fn count(callers: &[Inbound], apart: bool) -> (u64, u64) {
 fn template_uses(templates: &crate::usages::Templates, qname: &str) -> u64 {
     match qname.rsplit_once("::") {
         Some((_, method)) => templates.uses(method).len() as u64,
-        None => 0,
+        None => templates.uses_class(qname).len() as u64,
     }
 }
 
@@ -371,7 +372,7 @@ fn symbols_touching(
     let mut seen = std::collections::HashSet::new();
     let mut stmt = conn.prepare(
         "SELECT qname, start_line, end_line FROM nodes
-         WHERE file = ?1 AND label IN ('Function', 'Method', 'Class')
+         WHERE file = ?1 AND label IN ('Function', 'Method', 'Class', 'Enum')
            AND NOT (end_line < ?2 OR start_line > ?3)
          ORDER BY (end_line - start_line) ASC",
     )?;
@@ -450,11 +451,14 @@ fn inbound(
     floor: Provenance,
 ) -> Result<Vec<Inbound>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT DISTINCT e.src, src.qname, e.provenance, dst.qname = ?1, src.file,
+        "SELECT DISTINCT e.src, src.qname, e.provenance, dst.qname != ?2 OR ?1 = ?2, src.file,
                 e.confidence > 0.5, e.confidence < 1 FROM edges e
          JOIN nodes dst ON dst.id = e.dst
          JOIN nodes src ON src.id = e.src
-         WHERE dst.qname IN (?1, ?2) AND e.edge_type = ?3",
+         WHERE e.edge_type = ?3 AND (dst.qname IN (?1, ?2)
+            -- The members of a class; `;` follows `:`.
+            OR (dst.qname > ?1 || '::' AND dst.qname < ?1 || ':;'
+                AND NOT (src.qname > ?1 || '::' AND src.qname < ?1 || ':;')))",
     )?;
     let rows = stmt.query_map(rusqlite::params![qname, local, edge_type], |r| {
         Ok((
@@ -489,7 +493,10 @@ fn inbound(
 fn sentence_for(symbols: &[SymbolImpact]) -> String {
     let total = symbols.len();
     let covered: Vec<&SymbolImpact> = symbols.iter().filter(|s| s.is_covered()).collect();
-    let uncovered: Vec<&SymbolImpact> = symbols.iter().filter(|s| !s.is_covered()).collect();
+    let (tests, uncovered): (Vec<&SymbolImpact>, Vec<&SymbolImpact>) = symbols
+        .iter()
+        .filter(|s| !s.is_covered())
+        .partition(|s| crate::routes::looks_like_test_path(&s.file));
 
     let distinct_tests: std::collections::BTreeSet<&str> = covered
         .iter()
@@ -505,8 +512,13 @@ fn sentence_for(symbols: &[SymbolImpact]) -> String {
         test_s = if distinct_tests.len() == 1 { "" } else { "s" },
     );
 
+    match tests.len() {
+        0 => {}
+        1 => sentence.push_str(" 1 is test code."),
+        n => sentence.push_str(&format!(" {n} are test code.")),
+    }
     if uncovered.is_empty() {
-        if total > 0 {
+        if !covered.is_empty() && tests.is_empty() {
             sentence.push_str(" All changed symbols have test coverage.");
         }
     } else {

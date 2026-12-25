@@ -479,3 +479,70 @@ fn a_replaced_function_is_not_covered() {
     let found = tests_of(&files, "app/client.py", "get");
     assert_eq!(found, (names(&[]), names(&["test_a"])));
 }
+
+#[test]
+fn a_class_counts_what_uses_it_or_its_members() {
+    let store = Store::open_in_memory().unwrap();
+    node(
+        &store,
+        "App\\Prices",
+        NodeLabel::Class,
+        "app/Prices.php",
+        1,
+        20,
+    );
+    node(
+        &store,
+        "App\\Prices::of",
+        NodeLabel::Method,
+        "app/Prices.php",
+        5,
+        9,
+    );
+    node(
+        &store,
+        "App\\PricesList::of",
+        NodeLabel::Method,
+        "app/PricesList.php",
+        5,
+        9,
+    );
+    for (src, dst) in [
+        ("App\\Page::show", "App\\Prices"),
+        ("App\\Cart::sum", "App\\Prices::of"),
+        ("App\\Prices::all", "App\\Prices::of"),
+        ("App\\Other::run", "App\\PricesList::of"),
+    ] {
+        edge(&store, src, dst, EdgeType::Calls);
+    }
+    let found = inbound(
+        store.conn(),
+        "App\\Prices",
+        "App\\Prices",
+        "CALLS",
+        Provenance::Heuristic,
+    )
+    .unwrap();
+    let mut names: Vec<_> = found.iter().map(|c| c.qname.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["App\\Cart::sum", "App\\Page::show"]);
+    assert!(found.iter().all(|c| c.exact));
+}
+
+#[test]
+fn changed_tests_are_not_called_uncovered() {
+    let change = |qname: &str, file: &str| SymbolImpact {
+        qname: qname.into(),
+        file: file.into(),
+        ..SymbolImpact::default()
+    };
+    let symbols = [
+        change("App\\A::run", "app/A.php"),
+        change("Tests\\ATest", "tests/ATest.php"),
+    ];
+    assert_eq!(
+        sentence_for(&symbols),
+        "2 symbols changed. 0 are covered by 0 tests. 1 is test code. \
+         `App\\A::run` has no coverage at all and 0 inbound call sites."
+    );
+}

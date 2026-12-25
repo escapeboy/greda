@@ -386,7 +386,7 @@ const FILE_TIME_LAG: std::time::Duration = std::time::Duration::from_millis(20);
 
 /// What the extraction writes. Raise it when a graph of an earlier version would answer
 /// differently from a new one: such a graph is then brought up to date whole.
-const GRAPH_FORMAT: &str = "2";
+const GRAPH_FORMAT: &str = "3";
 const GRAPH_FORMAT_KEY: &str = "graph_format";
 
 /// Whether an earlier version of Greda wrote this graph. Not for one with edges from a

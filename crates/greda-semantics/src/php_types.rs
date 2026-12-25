@@ -300,6 +300,8 @@ pub struct Project {
     unnamed: BTreeSet<String>,
     /// `scopeActive`, for every query scope.
     scopes: HashSet<String>,
+    /// The name of every Eloquent relation.
+    relations: HashSet<String>,
     /// Method names by their lower case.
     methods: HashMap<String, BTreeSet<String>>,
     children: HashMap<String, Vec<String>>,
@@ -758,8 +760,15 @@ impl Project {
                 .or_default()
                 .extend(&m.refs);
         }
-        let names = self.classes.values().flat_map(|c| c.methods.keys());
-        for name in names {
+        let methods = self.classes.values().flat_map(|c| &c.methods);
+        for (name, method) in methods {
+            if method
+                .returns
+                .iter()
+                .any(|t| t.class.starts_with(RELATIONS))
+            {
+                self.relations.insert(name.clone());
+            }
             if name.starts_with("scope") {
                 self.scopes.insert(name.clone());
             }
@@ -1575,6 +1584,7 @@ impl Reader<'_> {
                 let outer = self.named.replace(class.clone());
                 let unnamed = std::mem::take(&mut self.unnamed);
                 self.inside(Some(class.clone()), class, |r| {
+                    r.signature(node);
                     if let Some(body) = node.child_by_field_name("body") {
                         r.walk_children(body, &mut Scope::new());
                     }
@@ -1632,6 +1642,7 @@ impl Reader<'_> {
                 }
                 inner.extend(params);
                 self.inside(self.class.clone(), enclosing, |r| {
+                    r.signature(node);
                     if let Some(body) = node.child_by_field_name("body") {
                         r.walk(body, &mut inner);
                     }
@@ -1697,6 +1708,7 @@ impl Reader<'_> {
             "global_declaration" => self.forget(node, scope),
             "function_static_declaration" => {
                 for v in children(node) {
+                    self.walk_children(v, scope);
                     self.forget_all(v.child_by_field_name("name"), scope);
                 }
             }
@@ -1747,7 +1759,16 @@ impl Reader<'_> {
                 self.walk_children(node, scope);
                 if let (Some(object), Some(name)) = (field("object"), field("name")) {
                     let name = text(name, self.src);
-                    for t in self.infer(object, scope) {
+                    let on = self.infer(object, scope);
+                    let unknown = on.is_empty() || on.iter().any(|t| t.is(UNKNOWN));
+                    if unknown
+                        && text(object, self.src) != "$this"
+                        && self.project.relations.contains(name)
+                    {
+                        self.extra
+                            .push((self.enclosing.clone(), name.to_string(), false));
+                    }
+                    for t in on {
                         if self.project.property(&t.class, name).is_none()
                             && self.project.is_relation(&t.class, name)
                         {
@@ -1756,9 +1777,23 @@ impl Reader<'_> {
                     }
                 }
             }
+            // `Status::Paid`, `Prices::ANNUAL`, `Page::class`, `Cache::$items`.
+            "class_constant_access_expression" | "scoped_property_access_expression" => {
+                let class = field("scope").or_else(|| node.named_child(0));
+                for t in class
+                    .map(|c| self.class_reference(c, scope))
+                    .unwrap_or_default()
+                {
+                    self.uses_class(&t.class);
+                }
+                self.walk_children(node, scope);
+            }
             "object_creation_expression" => {
                 for t in self.infer(node, scope) {
                     self.reaches_below(&t, "__construct");
+                    if self.project.method(&t.class, "__construct").is_none() {
+                        self.uses_class(&t.class);
+                    }
                 }
                 self.walk_children(node, scope);
                 self.by_reference("__construct", node, scope);
@@ -2363,6 +2398,15 @@ impl Reader<'_> {
         self.enclosing = enclosing;
     }
 
+    /// Default values and attributes: `#[Limit(Plan::MAX)]`, `$size = Page::SIZE`.
+    fn signature(&mut self, node: Node<'_>) {
+        for part in ["attributes", "parameters"] {
+            if let Some(part) = node.child_by_field_name(part) {
+                self.walk(part, &mut Scope::new());
+            }
+        }
+    }
+
     /// `given`: what the caller passes as the first argument, for an untyped one.
     fn closure(&mut self, node: Node<'_>, scope: &mut Scope, given: Types) {
         let by_reference: Vec<Node<'_>> = child(node, "anonymous_function_use_clause")
@@ -2390,6 +2434,7 @@ impl Reader<'_> {
             let in_closure = std::mem::replace(&mut self.in_closure, true);
             let assigned = std::mem::take(&mut self.assigned);
             let jumps = std::mem::take(&mut self.jumps);
+            self.signature(node);
             self.walk(body, &mut inner);
             self.jumps = jumps;
             self.assigned = assigned;
@@ -2405,6 +2450,14 @@ impl Reader<'_> {
                 format!("{declaring}::{method}"),
                 true,
             ));
+        }
+    }
+
+    /// Record that the code names `class`, unless it is inside it.
+    fn uses_class(&mut self, class: &str) {
+        if self.project.classes.contains_key(class) && self.owner() != class {
+            self.extra
+                .push((self.enclosing.clone(), class.to_string(), true));
         }
     }
 
