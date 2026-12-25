@@ -29,36 +29,39 @@ struct AgentConfig: Identifiable {
     /// The exact preview `greda connect <agent> --print` shows: the Greda MCP entry
     /// nested under this agent's servers key. stdio transport, so no secret is ever
     /// written into the file (the HTTP daemon's Bearer token stays in the keystore).
-    var previewText: String {
+    @MainActor var previewText: String {
         writable ? jsonPreview : tomlPreview
     }
 
     var isJSON: Bool { writable }
 
-    private var jsonPreview: String {
+    @MainActor private var jsonPreview: String {
         """
         {
           "\(serversKey)": {
             "greda": {
-              "command": "greda",
-              "args": ["serve", "--stdio"]
+              "command": "\(Self.command)",
+              "args": ["serve"]
             }
           }
         }
         """
     }
 
-    private var tomlPreview: String {
+    @MainActor private var tomlPreview: String {
         """
         [\(serversKey).greda]
-        command = "greda"
-        args = ["serve", "--stdio"]
+        command = "\(Self.command)"
+        args = ["serve"]
         """
     }
 
     /// The Greda server entry as a Foundation object, for merging into an existing
     /// document on write (mirrors connect.rs `greda_server_entry`).
-    static var serverEntry: [String: Any] {
-        ["command": "greda", "args": ["serve", "--stdio"]]
+    @MainActor static var serverEntry: [String: Any] {
+        ["command": command, "args": ["serve"]]
     }
+
+    /// The full path: the engine inside the app is not on the agent's PATH.
+    @MainActor private static let command = AdminClient.resolveGredaBinary()
 }

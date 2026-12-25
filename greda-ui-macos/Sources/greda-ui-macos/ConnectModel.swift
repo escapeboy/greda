@@ -122,8 +122,11 @@ final class ConnectModel: ObservableObject {
         let target = repo.appendingPathComponent(agent.relativePath)
         do {
             var root: [String: Any] = [:]
-            if let existing = try? Data(contentsOf: target),
-               let obj = try? JSONSerialization.jsonObject(with: existing) as? [String: Any] {
+            if FileManager.default.fileExists(atPath: target.path) {
+                guard let obj = try? JSONSerialization.jsonObject(with: Data(contentsOf: target)) as? [String: Any] else {
+                    status = "\(target.path) is not plain JSON, so Greda left it alone. Copy the snippet and paste it yourself."
+                    return
+                }
                 root = obj
             }
             var servers = (root[agent.serversKey] as? [String: Any]) ?? [:]

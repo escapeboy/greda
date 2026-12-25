@@ -131,9 +131,23 @@ pub fn write(agent: &str) -> Result<()> {
     }
     let path = PathBuf::from(spec.path);
     let current_text = std::fs::read_to_string(&path).ok();
-    let current: Option<Value> = current_text
-        .as_deref()
-        .and_then(|t| serde_json::from_str(t).ok());
+    // Merging into a file that cannot be read would drop everything in it.
+    let current: Option<Value> = match &current_text {
+        Some(text) => Some(
+            serde_json::from_str(text)
+                .ok()
+                .filter(Value::is_object)
+                .with_context(|| {
+                    format!(
+                        "{} is not plain JSON, so it was left alone. \
+                         Use --print and paste the entry yourself.",
+                        spec.path
+                    )
+                })?,
+        ),
+        None if path.exists() => bail!("cannot read {}, so it was left alone", spec.path),
+        None => None,
+    };
 
     let doc = merged_document(&spec, current.as_ref());
     let new_text = format!("{}\n", serde_json::to_string_pretty(&doc)?);
