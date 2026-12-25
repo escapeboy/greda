@@ -15,18 +15,19 @@ itself. **Links** are the ones the Overview counts: `CALLS`, `IMPORTS`, `HANDLES
 **Output.** The shape of the Overview's module graph, so that one view draws both. Items also have
 `kind` and `path`, and the graph has `uses` and `used_by`: `{name, weight}`, by folder for a folder
 and by file for a file. At most 60 items, the most connected first; `overflow` counts the rest.
+Items without a link inside form the last row, because a method that only others call has to be
+reachable too. `entry_id` says which symbol `entry` is: functions of different files can share a name.
 
 **App.** `modulePath` holds the open levels and `inside` the graph of the last one. Loading a
-project closes them. A late answer for a level that is no longer open is dropped. Items without a
-link inside form the last row, because a method that only others call has to be reachable too.
+project closes them. A late answer for a level that is no longer open is dropped.
 
 ## Tasks
-- [x] T1 `greda module` for folders, files and `(root)`, with tests
-- [x] T2 Open a module from the Overview and go back by the path above the map
+- [x] T1 `greda module` for folders, files and `(root)`, with tests {verified}
+- [x] T2 Open a module from the Overview and go back by the path above the map {verified}
 - [x] T3 Files show their symbols; a symbol opens its call chain
-- [x] T4 Links that leave the module, and the number of hidden items
+- [x] T4 Links that leave the module, and the number of hidden items {verified}
 - [x] T5 A picture of an open module (`GREDA_MODULE`) and a run of the real view with clicks
-- [x] T6 App icon
-- [x] T7 Version 0.1.3
-- [x] T8 The call chain of a method that calls a popular one shows that method, not the callers of the other {added}
-- [x] T9 Modules without dependencies can be opened too {added}
+- [x] T6 App icon {verified}
+- [x] T7 Version 0.1.3 {verified}
+- [x] T8 The call chain of a method that calls a popular one shows that method, not the callers of the other {added} {verified}
+- [x] T9 Modules without dependencies can be opened too {added} {verified}

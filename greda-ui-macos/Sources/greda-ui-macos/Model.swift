@@ -166,6 +166,8 @@ struct ModuleNode: Decodable, Identifiable {
     /// clicks the module (bridges "directory" → the call graph). nil for
     /// modules whose symbols carry no CALLS edges (e.g. `(external)`).
     let entry: String?
+    /// Which symbol of that name, as functions of different files can share one.
+    let entry_id: Int?
     /// The topological community (Louvain) most of this module's symbols belong
     /// to — the *real* subsystem grouping, distinct from the directory. nil when
     /// none of the module's symbols carry CALLS edges.

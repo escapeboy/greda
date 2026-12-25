@@ -16,7 +16,7 @@ use crate::ui_export::{LINK_EDGES, module_key};
 const MAX_ITEMS: usize = 60;
 
 pub fn run(db: &str, path: &str) -> Result<()> {
-    let store = Store::open(Path::new(db))?;
+    let store = Store::open_existing(Path::new(db))?;
     println!("{}", inside(store.conn(), path)?);
     Ok(())
 }
@@ -41,7 +41,7 @@ struct Item {
     /// Links to other items.
     links: usize,
     /// The symbol with the most links, to open a call chain at.
-    entry: Option<(usize, String)>,
+    entry: Option<(usize, String, i64)>,
 }
 
 fn inside(conn: &rusqlite::Connection, path: &str) -> Result<Value> {
@@ -170,13 +170,23 @@ fn inside(conn: &rusqlite::Connection, path: &str) -> Result<Value> {
         item.files.insert(s.file.clone());
         if s.label != "File" {
             let mine = (degree.get(id).copied().unwrap_or(0), &s.qname);
-            let better = item
-                .entry
-                .as_ref()
-                .is_none_or(|(most, qname)| mine.0 > *most || (mine.0 == *most && mine.1 < qname));
+            let better = item.entry.as_ref().is_none_or(|(most, qname, _)| {
+                mine.0 > *most || (mine.0 == *most && mine.1 < qname)
+            });
             if better {
-                item.entry = Some((mine.0, mine.1.clone()));
+                item.entry = Some((mine.0, mine.1.clone(), *id));
             }
+        }
+    }
+    // Two classes in one file can have methods of the same name.
+    let mut same_name: BTreeMap<String, usize> = BTreeMap::new();
+    for item in items.values() {
+        *same_name.entry(item.name.clone()).or_default() += 1;
+    }
+    for item in items.values_mut().filter(|i| same_name[&i.name] > 1) {
+        if let Some((class, method)) = item.path.rsplit_once("::") {
+            let class = class.rsplit('\\').next().unwrap_or(class);
+            item.name = format!("{class}::{method}");
         }
     }
     for (key, n) in internal {
@@ -213,10 +223,17 @@ fn inside(conn: &rusqlite::Connection, path: &str) -> Result<Value> {
             })
             .collect(),
     };
-    let rows: BTreeMap<i64, _> = module_layers(&graph)
+    let mut rows: BTreeMap<i64, _> = module_layers(&graph)
         .into_iter()
         .map(|r| (r.id, r))
         .collect();
+    // Items without a link get a row of their own at the bottom.
+    let linked: BTreeSet<i64> = graph.edges.iter().flat_map(|e| [e.from, e.to]).collect();
+    if linked.len() < rows.len() {
+        for id in &linked {
+            rows.get_mut(id).expect("an item").layer += 1;
+        }
+    }
 
     let by_weight = |others: BTreeMap<String, usize>| -> Vec<Value> {
         let mut list: Vec<_> = others.into_iter().collect();
@@ -242,7 +259,8 @@ fn inside(conn: &rusqlite::Connection, path: &str) -> Result<Value> {
                 "symbols": item.symbols,
                 "files": item.files.len(),
                 "internal_calls": item.internal,
-                "entry": item.entry.as_ref().map(|(_, qname)| qname),
+                "entry": item.entry.as_ref().map(|(_, qname, _)| qname),
+                "entry_id": item.entry.as_ref().map(|(_, _, id)| id),
                 "layer": rows[&(i as i64)].layer,
                 "order": rows[&(i as i64)].order,
             })
@@ -387,6 +405,44 @@ mod tests {
     }
 
     #[test]
+    fn equal_names_are_told_apart() {
+        let store = index(&[
+            ("a.py", "def main():\n    pass\n"),
+            ("b.py", "def main():\n    pass\n"),
+            (
+                "c.php",
+                "<?php class One { function go() {} } class Two { function go() {} }",
+            ),
+        ]);
+        let names = names(&inside(store.conn(), "c.php").unwrap());
+        assert!(names.contains(&("method".into(), "One::go".into())));
+        assert!(names.contains(&("method".into(), "Two::go".into())));
+
+        for file in ["a.py", "b.py"] {
+            let graph = inside(store.conn(), file).unwrap();
+            let id = graph["modules"][0]["entry_id"].as_i64();
+            assert!(id.is_some());
+            let root = crate::ui_export::root_node(store.conn(), "main", id).unwrap();
+            let of: String = store
+                .conn()
+                .query_row("SELECT file FROM nodes WHERE id = ?1", [root], |r| r.get(0))
+                .unwrap();
+            assert_eq!(of, file);
+        }
+    }
+
+    #[test]
+    fn a_file_without_symbols_still_shows_its_links() {
+        let store = shop();
+        let graph = inside(store.conn(), "index.php").unwrap();
+        assert_eq!(graph["modules"], json!([]));
+        assert_eq!(
+            graph["uses"],
+            json!([{ "name": "app/Services/Cart.php", "weight": 1 }])
+        );
+    }
+
+    #[test]
     fn a_large_module_keeps_the_most_linked_items() {
         let mut files: Vec<(String, String)> = (0..70)
             .map(|i| {
@@ -413,5 +469,8 @@ mod tests {
         assert_eq!(graph["modules"].as_array().unwrap().len(), MAX_ITEMS);
         assert_eq!(graph["overflow"], 11);
         assert_eq!(arrows(&graph), ["Z.php > A69.php"]);
+        let layers = [0, 1, 2].map(|i| graph["modules"][i]["layer"].as_u64());
+        assert_eq!(layers, [Some(1), Some(2), Some(0)]);
+        assert_eq!(graph, inside(store.conn(), "app/Many").unwrap());
     }
 }

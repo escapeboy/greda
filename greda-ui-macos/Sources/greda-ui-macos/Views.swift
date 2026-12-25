@@ -13,7 +13,7 @@ import SwiftUI
 /// tab is the same data as a force-directed graph; this is the scannable table.
 struct ArchitectureView: View {
     let graph: ModuleGraph?
-    var onOpenModule: ((_ entry: String) -> Void)? = nil
+    var onOpenModule: ((_ entry: String, _ id: Int?) -> Void)? = nil
     var onSelectModule: ((ModuleNode) -> Void)? = nil
     var selectedModuleId: Int? = nil
 
@@ -83,7 +83,7 @@ struct ArchitectureView: View {
         let ds = deps(of: m).prefix(4)
         return Button {
             onSelectModule?(m)
-            if let entry = m.entry { onOpenModule?(entry) }
+            if let entry = m.entry { onOpenModule?(entry, m.entry_id) }
         } label: {
             VStack(alignment: .leading, spacing: Spacing.xxs) {
                 HStack(spacing: Spacing.sm) {

@@ -254,6 +254,9 @@ enum Cmd {
         /// Root symbol qname to centre the call chain on (default: highest-degree hub).
         #[arg(long)]
         root: Option<String>,
+        /// Which node is meant if several share the name in `--root`.
+        #[arg(long, requires = "root")]
+        root_id: Option<i64>,
         /// Cap on nodes in the extracted subgraph (BFS from the root).
         #[arg(long, default_value_t = 500)]
         max_nodes: usize,
@@ -449,6 +452,7 @@ fn main() -> anyhow::Result<()> {
             coverage,
             architecture,
             root,
+            root_id,
             max_nodes,
             resolution,
         } => ui_export::run(
@@ -458,6 +462,7 @@ fn main() -> anyhow::Result<()> {
             coverage,
             architecture,
             root,
+            root_id,
             max_nodes,
             resolution,
         ),

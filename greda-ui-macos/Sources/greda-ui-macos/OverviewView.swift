@@ -52,7 +52,7 @@ enum ModuleGroup: String, CaseIterable, Identifiable {
 struct OverviewView: View {
     let graph: ModuleGraph
     /// Re-root the call chain at a module's representative symbol.
-    var onOpenModule: ((_ entry: String) -> Void)? = nil
+    var onOpenModule: ((_ entry: String, _ id: Int?) -> Void)? = nil
     /// Select a module, or nothing.
     var onSelectModule: ((ModuleNode?) -> Void)? = nil
     var selectedModuleId: Int? = nil
@@ -60,6 +60,7 @@ struct OverviewView: View {
     /// then the inside of the last one.
     var path: [String] = []
     var isLoading = false
+    var failedModule: String? = nil
     var onOpenPath: (([String]) -> Void)? = nil
     var snapshotSize: CGSize? = nil
 
@@ -109,16 +110,18 @@ struct OverviewView: View {
                     .font(Typography.callout).foregroundStyle(ThemeColor.textTertiary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if isSnapshot, let size = snapshotSize {
-                map(mapped, edges, linked, in: CGSize(width: size.width, height: size.height - 150))
+                map(mapped, edges, in: CGSize(width: size.width, height: size.height - 150))
             } else {
                 GeometryReader { geo in
-                    ScrollView(.vertical) { map(mapped, edges, linked, in: geo.size) }.id(path)
+                    ScrollView(.vertical) { map(mapped, edges, in: geo.size) }.id(path)
                 }
             }
             Divider()
             footer(edges: edges, alone: alone)
         }
         .background(ThemeColor.canvasSurface)
+        // The ids start over on every level.
+        .onChange(of: path) { hovered = nil }
     }
 
     // MARK: header and footer
@@ -188,6 +191,10 @@ struct OverviewView: View {
 
     private func footer(edges: [ModuleEdge], alone: [ModuleNode]) -> some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
+            if let failedModule {
+                Text("Couldn't open \(failedModule). Index the project again.")
+                    .font(Typography.caption).foregroundStyle(ThemeColor.danger)
+            }
             if let m = shown.first(where: { $0.id == selectedModuleId }) {
                 HStack {
                     Text(m.name).font(Typography.headline).foregroundStyle(ThemeColor.textPrimary)
@@ -197,7 +204,7 @@ struct OverviewView: View {
                         Button(m.kind.map { "Open \($0)" } ?? "Open module") { onOpenPath?(next) }.controlSize(.small)
                     }
                     if let entry = m.entry, let onOpenModule {
-                        Button("Open call chain") { onOpenModule(entry) }.controlSize(.small)
+                        Button("Open call chain") { onOpenModule(entry, m.entry_id) }.controlSize(.small)
                     }
                 }
                 relation("Uses", ThemeColor.accent, edges.filter { $0.from == m.id }.map { ($0.to, $0.weight) })
@@ -251,8 +258,8 @@ struct OverviewView: View {
         let list = others.map { "\($0.name) \($0.weight)" }.joined(separator: " · ")
         return HStack(alignment: .firstTextBaseline, spacing: Spacing.xs) {
             Circle().fill(color).frame(width: 7, height: 7)
-            Text(title).foregroundStyle(ThemeColor.textSecondary)
-            Text(list.isEmpty ? "nothing" : list).foregroundStyle(ThemeColor.textPrimary).lineLimit(2)
+            Text(others.isEmpty ? title : "\(title) (\(others.count))").foregroundStyle(ThemeColor.textSecondary)
+            Text(list.isEmpty ? "nothing" : list).foregroundStyle(ThemeColor.textPrimary).lineLimit(2).help(list)
         }
         .font(Typography.caption)
     }
@@ -260,10 +267,10 @@ struct OverviewView: View {
     // MARK: map
 
     /// The centre of every card. A layer wider than the window takes several rows.
-    private func place(_ modules: [ModuleNode], _ linked: Set<Int>, in size: CGSize) -> (centres: [Int: CGPoint], height: CGFloat, step: CGFloat) {
+    private func place(_ modules: [ModuleNode], in size: CGSize) -> (centres: [Int: CGPoint], height: CGFloat, step: CGFloat) {
         let stride = card.width + Self.gap
         let perRow = max(1, Int((size.width - 2 * Self.margin + Self.gap) / stride))
-        let layers = Dictionary(grouping: modules) { linked.contains($0.id) ? $0.layer ?? 0 : -1 }
+        let layers = Dictionary(grouping: modules) { $0.layer ?? 0 }
         var rows: [[ModuleNode]] = []
         for layer in layers.keys.sorted(by: >) {
             let members = layers[layer]!.sorted { ($0.order ?? $0.id) < ($1.order ?? $1.id) }
@@ -289,8 +296,8 @@ struct OverviewView: View {
         return (centres, max(size.height, used + 2 * Self.margin), card.height + space)
     }
 
-    private func map(_ modules: [ModuleNode], _ edges: [ModuleEdge], _ linked: Set<Int>, in size: CGSize) -> some View {
-        let (centres, height, step) = place(modules, linked, in: size)
+    private func map(_ modules: [ModuleNode], _ edges: [ModuleEdge], in size: CGSize) -> some View {
+        let (centres, height, step) = place(modules, in: size)
         let focus = [hovered, selectedModuleId].compactMap { $0 }.first { centres[$0] != nil }
         let near = Set(edges.filter { $0.from == focus || $0.to == focus }.flatMap { [$0.from, $0.to] })
         return ZStack(alignment: .topLeading) {
@@ -386,8 +393,8 @@ struct OverviewView: View {
         .onHover { inside in
             if inside { hovered = m.id } else if hovered == m.id { hovered = nil }
         }
-        .accessibilityLabel("\(m.name), \(m.symbols) symbols, \(detail)")
-        .accessibilityHint("Shows what this module uses and what uses it")
-        .accessibilityAction(named: "Open") { if let next = target(m) { onOpenPath?(next) } }
+        .accessibilityLabel(m.opens && m.kind != "file" ? "\(m.name), \(m.symbols) symbols, \(detail)" : "\(m.name), \(detail)")
+        .accessibilityHint("Shows what this uses and what uses it")
+        .accessibilityActions { if let next = target(m) { Button("Open") { onOpenPath?(next) } } }
     }
 }

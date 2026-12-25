@@ -211,7 +211,7 @@ private struct WindowFrame: View {
         switch mode {
         case .overview where moduleFile != nil:
             if let (path, graph) = moduleFile {
-                OverviewView(graph: graph, onOpenModule: { _ in },
+                OverviewView(graph: graph, onOpenModule: { _, _ in },
                              selectedModuleId: graph.modules.first {
                                  $0.name == ProcessInfo.processInfo.environment["GREDA_SELECT"]
                              }?.id,

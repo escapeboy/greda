@@ -387,13 +387,13 @@ fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<se
     // so clicking a module in the UI can re-root the call-chain there (a module
     // is a directory, not a callable — this is the bridge into the call graph).
     // Ties break by qname for determinism.
-    let mut entry: BTreeMap<String, (usize, String)> = BTreeMap::new();
+    let mut entry: BTreeMap<String, (usize, String, i64)> = BTreeMap::new();
     for (id, m) in &node_module {
         let deg = degree.get(id).copied().unwrap_or(0);
         let qn = node_qname.get(id).cloned().unwrap_or_default();
-        let slot = entry.entry(m.clone()).or_insert((0, String::new()));
+        let slot = entry.entry(m.clone()).or_insert((0, String::new(), *id));
         if deg > slot.0 || (deg == slot.0 && (slot.1.is_empty() || qn < slot.1)) {
-            *slot = (deg, qn);
+            *slot = (deg, qn, *id);
         }
     }
 
@@ -464,7 +464,8 @@ fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<se
                 "symbols": symbols.get(m).copied().unwrap_or(0),
                 "files": files.get(m).map(|s| s.len()).unwrap_or(0),
                 "internal_calls": internal.get(m).copied().unwrap_or(0),
-                "entry": entry.get(m).map(|(_, q)| q.as_str()).filter(|q| !q.is_empty()),
+                "entry": entry.get(m).map(|(_, q, _)| q.as_str()).filter(|q| !q.is_empty()),
+                "entry_id": entry.get(m).map(|(_, _, id)| id),
                 "community": module_community.get(m),
                 "x": x,
                 "y": y,
@@ -515,6 +516,17 @@ fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<se
     }))
 }
 
+/// The node of `qname`. Functions of different files can share a name, so `id` says which
+/// one is meant; an id from before a reindex is ignored.
+pub(crate) fn root_node(conn: &rusqlite::Connection, qname: &str, id: Option<i64>) -> Result<i64> {
+    conn.query_row(
+        "SELECT id FROM nodes WHERE qname = ?1 ORDER BY id IS NOT ?2, id LIMIT 1",
+        rusqlite::params![qname, id],
+        |r| r.get(0),
+    )
+    .with_context(|| format!("root qname `{qname}` not found in db"))
+}
+
 /// Extract the subgraph and emit both the fixture and the native positions.
 #[allow(clippy::too_many_arguments)]
 pub fn run(
@@ -524,6 +536,7 @@ pub fn run(
     coverage_out: Option<String>,
     architecture_out: Option<String>,
     root: Option<String>,
+    root_id: Option<i64>,
     max_nodes: usize,
     resolution: f64,
 ) -> Result<()> {
@@ -579,13 +592,7 @@ pub fn run(
     // the most useful "what calls this and what does it call" centre). Ties break
     // by ascending id so the selection is deterministic.
     let root_id = match &root {
-        Some(qname) => conn
-            .query_row(
-                "SELECT id FROM nodes WHERE qname = ?1 ORDER BY id LIMIT 1",
-                [qname],
-                |r| r.get::<_, i64>(0),
-            )
-            .with_context(|| format!("root qname `{qname}` not found in db"))?,
+        Some(qname) => root_node(conn, qname, root_id)?,
         None => *adj
             .iter()
             // `is_null` has more callers than anything, and says nothing about the project.
