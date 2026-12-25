@@ -61,7 +61,7 @@ fn repo_of(db: &Path, repo: Option<&str>) -> PathBuf {
 }
 
 /// The one symbol `name` means. Several is an error that lists them.
-fn one_symbol(store: &Store, name: &str) -> Result<String> {
+pub(crate) fn one_symbol(store: &Store, name: &str) -> Result<String> {
     use greda_core::trace;
     let conn = store.conn();
     let symbol = trace::canonical(conn, name)?;

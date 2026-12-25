@@ -115,7 +115,7 @@ struct ContentView: View {
                         covered: inspectorCovered,
                         isLoadingMetrics: isLoadingTrace,
                         symbolInfo: client.symbolInfo,
-                        onFocus: selected.map { s in { Task { await client.loadSymbol(s.qname) } } }
+                        onFocus: selected.map { s in { Task { await client.loadSymbol(s.id) } } }
                     )
                     .inspectorColumnWidth(min: Spacing.inspectorMinWidth, ideal: Spacing.inspectorWidth, max: 420)
                 }
@@ -144,24 +144,24 @@ struct ContentView: View {
             // guard skips the initial load + already-resolved roots — no loop).
             Task { await client.maybeAutoResolve(node.qname) }
         }
-        .task(id: selected?.qname) {
+        .task(id: selected?.id) {
             guard let s = selected, s.nodeId == nil else {
                 traceCounts = nil
                 return
             }
             isLoadingTrace = true
-            traceCounts = await client.traceCounts(for: s.qname)
+            traceCounts = await client.traceCounts(for: s.id)
             isLoadingTrace = false
         }
         // Blame + co-change (docs/ux-design.md inspector): any selected symbol
         // with a defining file, real node or unfocused bucket member alike —
         // cleared when nothing's selected or the selection has no file.
-        .task(id: selected?.qname) {
+        .task(id: selected?.id) {
             guard let s = selected, s.file != nil, client.currentDbPath != nil else {
                 client.symbolInfo = nil
                 return
             }
-            await client.loadSymbolInfo(s.qname)
+            await client.loadSymbolInfo(s.id)
         }
         .sheet(isPresented: $showConnect) {
             ConnectView().frame(width: 780, height: 760)
@@ -272,7 +272,7 @@ struct ContentView: View {
                             selected = SelectedSymbol(qname: qname, file: file, nodeId: nil)
                         },
                         onFocusRoot: { qname in Task { await client.loadSymbol(qname) } },
-                        selectedQname: selected?.qname,
+                        selectedSymbol: selected?.id,
                         isResolving: client.isResolving,
                         resolveResult: client.lastResolve,
                         // On-demand scoped LSP resolution of the current root — only
@@ -335,7 +335,7 @@ struct ContentView: View {
                                 selected = SelectedSymbol(qname: qname, file: file, nodeId: nil)
                             },
                             onFocusRoot: { qname in Task { await client.loadSymbol(qname) } },
-                            selectedQname: selected?.qname,
+                            selectedSymbol: selected?.id,
                             isResolving: client.isResolving,
                             resolveResult: client.lastResolve,
                             onResolve: client.currentDbPath != nil

@@ -432,7 +432,7 @@ struct SidebarView: View {
                         ForEach(Array(client.searchResults.enumerated()), id: \.element.id) { idx, hit in
                             if idx > 0 { Divider() }
                             Button {
-                                onFocus(hit.qname)
+                                onFocus(hit.id)
                             } label: {
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(hit.qname).font(Typography.codeSmall)
