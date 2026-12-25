@@ -205,6 +205,16 @@ impl LaravelMaps {
         None
     }
 
+    /// The concrete class behind a facade class.
+    pub fn facade(&self, class: &str) -> Option<&str> {
+        self.facade.get(class).map(String::as_str)
+    }
+
+    /// The concrete class the container makes for an interface.
+    pub fn bound(&self, class: &str) -> Option<&str> {
+        self.container.get(class).map(String::as_str)
+    }
+
     /// Counts, for diagnostics / the S4 report.
     pub fn stats(&self) -> (usize, usize, usize) {
         (self.container.len(), self.facade.len(), self.models.len())
@@ -228,24 +238,31 @@ fn basename(fqn: &str) -> &str {
 /// Map short class name → FQN from a file's `use` statements (+ `use X as Y`).
 pub(crate) fn use_map(src: &str) -> HashMap<String, String> {
     let mut m = HashMap::new();
-    for line in src.lines() {
-        let l = line.trim();
-        let Some(rest) = l.strip_prefix("use ") else {
+    let mut offset = 0;
+    for line in src.split_inclusive('\n') {
+        let start = offset + line.len() - line.trim_start().len();
+        offset += line.len();
+        let Some(rest) = src[start..].strip_prefix("use ") else {
             continue;
         };
-        let rest = rest.trim_end_matches(';').trim();
-        // skip `use function`/`use const`/grouped uses (rare in providers)
-        if rest.starts_with("function ") || rest.starts_with("const ") || rest.contains('{') {
+        let Some((statement, _)) = rest.split_once(';') else {
             continue;
+        };
+        let statement = crate::php_types::without_comments(statement);
+        let (prefix, names) = match statement.split_once('{') {
+            Some((prefix, names)) => (prefix.trim(), names.trim_end().trim_end_matches('}')),
+            None => ("", statement.as_str()),
+        };
+        for name in names.split(',').map(str::trim) {
+            let full = format!("{prefix}{name}");
+            if name.is_empty() || full.starts_with("function ") || full.starts_with("const ") {
+                continue;
+            }
+            let mut parts = full.split(" as ").map(str::trim);
+            let fqn = parts.next().unwrap_or_default().trim_start_matches('\\');
+            let alias = parts.next().unwrap_or_else(|| basename(fqn));
+            m.insert(alias.to_string(), fqn.to_string());
         }
-        let fqn = rest.split(" as ").next().unwrap_or(rest).trim();
-        let alias = rest
-            .split(" as ")
-            .nth(1)
-            .map(str::trim)
-            .map(String::from)
-            .unwrap_or_else(|| basename(fqn).to_string());
-        m.insert(alias, fqn.trim_start_matches('\\').to_string());
     }
     m
 }
@@ -481,6 +498,14 @@ mod tests {
         let m = use_map(src);
         assert_eq!(m.get("LogManager").unwrap(), "Illuminate\\Log\\LogManager");
         assert_eq!(m.get("T").unwrap(), "A\\B\\Thing");
+        let src = "use A\\{ B, // the b\n  C\\D as E,\n};\nuse function A\\f;\nuse F, G\\H;\n";
+        let m = use_map(src);
+        let mut found: Vec<_> = m.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        found.sort();
+        assert_eq!(
+            found,
+            [("B", "A\\B"), ("E", "A\\C\\D"), ("F", "F"), ("H", "G\\H")]
+        );
     }
 
     #[test]

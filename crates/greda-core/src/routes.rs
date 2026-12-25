@@ -396,6 +396,7 @@ pub fn route_metadata(conn: &Connection, handler: &str) -> Result<(i64, bool, bo
     }
 
     let mut visited: BTreeSet<String> = BTreeSet::new();
+    let resolved = crate::trace::calls_resolved(conn)?;
     visited.insert(crate::trace::local_name(handler).to_string());
     let mut queue: VecDeque<(String, i64)> = VecDeque::new();
     queue.push_back((handler.to_string(), 0));
@@ -410,7 +411,11 @@ pub fn route_metadata(conn: &Connection, handler: &str) -> Result<(i64, bool, bo
         if d >= MAX_ROUTE_DEPTH || visited.len() >= MAX_ROUTE_VISITED {
             continue;
         }
-        for hit in crate::trace::callees(conn, &qname)? {
+        let hits = match d {
+            0 => crate::trace::callees(conn, &qname)?,
+            _ => crate::trace::hop(conn, &qname, crate::trace::Direction::Callees, resolved)?,
+        };
+        for hit in hits {
             if looks_like_db(&hit.qname) {
                 touches_db = true;
             }

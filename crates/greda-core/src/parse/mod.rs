@@ -14,7 +14,9 @@
 use streaming_iterator::StreamingIterator;
 use tree_sitter::{Query, QueryCursor};
 
-use crate::model::{EdgeRecord, EdgeType, GraphOp, NodeLabel, NodeRecord, Provenance};
+use crate::model::{
+    EdgeRecord, EdgeType, GraphOp, NodeLabel, NodeRecord, Provenance, QUALIFIED_CALL,
+};
 
 /// Turns a parsed tree + source bytes into graph operations.
 pub trait Extractor {
@@ -143,6 +145,9 @@ enum DefRole {
     Trait,
     Type,
     Callable,
+    /// A callable that exists only inside a type. When that type has no name it is
+    /// told apart by its file, or every `up` of every migration would be one symbol.
+    Member,
 }
 
 impl DefRole {
@@ -161,6 +166,7 @@ fn role_of(capture_name: &str) -> Option<Role> {
         "interface" => Role::Def(DefRole::Interface),
         "enum" => Role::Def(DefRole::Enum),
         "trait" => Role::Def(DefRole::Trait),
+        "member" => Role::Def(DefRole::Member),
         "type" => Role::Def(DefRole::Type),
         "function" | "method" => Role::Def(DefRole::Callable),
         "namespace" => Role::Namespace,
@@ -272,7 +278,7 @@ impl QueryExtractor {
 
         defs.sort_by_key(|d| d.decl_start);
         namespaces.sort_by_key(|&(start, _)| start);
-        let qnames = self.resolve_qnames(&defs, &namespaces, &spec);
+        let qnames = self.resolve_qnames(&defs, &namespaces, &spec, file);
 
         calls
             .into_iter()
@@ -338,7 +344,7 @@ impl Extractor for QueryExtractor {
         let mut extends: Vec<(usize, String)> = Vec::new();
         let mut implements: Vec<(usize, String)> = Vec::new();
         let mut imports: Vec<String> = Vec::new();
-        let mut calls: Vec<(usize, String)> = Vec::new();
+        let mut calls: Vec<(usize, String, bool)> = Vec::new();
 
         let mut cursor = QueryCursor::new();
         let mut matches = cursor.matches(&self.query, tree.root_node(), src);
@@ -370,7 +376,15 @@ impl Extractor for QueryExtractor {
                     Role::Extends => extends.push((node.start_byte(), text.to_owned())),
                     Role::Implements => implements.push((node.start_byte(), text.to_owned())),
                     Role::Import => imports.push(strip_quotes(text).to_owned()),
-                    Role::Call => calls.push((node.start_byte(), text.to_owned())),
+                    Role::Call => {
+                        let qualified = node.parent().is_some_and(|p| {
+                            matches!(
+                                p.kind(),
+                                "attribute" | "selector_expression" | "member_expression"
+                            )
+                        });
+                        calls.push((node.start_byte(), text.to_owned(), qualified));
+                    }
                 }
             }
         }
@@ -391,19 +405,20 @@ impl Extractor for QueryExtractor {
             content_hash: None,
         }));
 
-        let qnames = self.resolve_qnames(&defs, &namespaces, &spec);
+        let qnames = self.resolve_qnames(&defs, &namespaces, &spec, file);
 
         // Definition nodes + their DEFINES / DEFINES_METHOD edges.
         for (i, d) in defs.iter().enumerate() {
             let parent = innermost_class_like(&defs, i);
-            let is_method = d.role == DefRole::Callable && parent.is_some();
+            let is_method =
+                d.role == DefRole::Member || d.role == DefRole::Callable && parent.is_some();
             let label = match d.role {
                 DefRole::Class | DefRole::Trait => NodeLabel::Class,
                 DefRole::Interface => NodeLabel::Interface,
                 DefRole::Enum => NodeLabel::Enum,
                 DefRole::Type => NodeLabel::Type,
-                DefRole::Callable if is_method => NodeLabel::Method,
-                DefRole::Callable => NodeLabel::Function,
+                DefRole::Callable | DefRole::Member if is_method => NodeLabel::Method,
+                DefRole::Callable | DefRole::Member => NodeLabel::Function,
             };
             ops.push(GraphOp::Node(NodeRecord {
                 qname: qnames[i].clone(),
@@ -440,11 +455,15 @@ impl Extractor for QueryExtractor {
         // Call edges, sourced from the innermost enclosing definition (or the
         // file for top-level script calls). The callee is a bare, unresolved
         // name at the syntactic tier; the LSP lane resolves it later.
-        for (pos, name) in calls {
+        for (pos, name, qualified) in calls {
             let src_qname = enclosing(&defs, pos, |_| true)
                 .map(|j| qnames[j].clone())
                 .unwrap_or_else(|| file.to_owned());
-            ops.push(syntactic_edge(src_qname, name, EdgeType::Calls));
+            let mut call = syntactic_edge(src_qname, name, EdgeType::Calls);
+            if let (true, GraphOp::Edge(edge)) = (qualified, &mut call) {
+                edge.confidence = QUALIFIED_CALL;
+            }
+            ops.push(call);
         }
 
         // Import edges from the file.
@@ -462,12 +481,16 @@ impl QueryExtractor {
         defs: &[RawDef],
         namespaces: &[(usize, String)],
         spec: &LangSpec,
+        file: &str,
     ) -> Vec<String> {
         let mut qnames = vec![String::new(); defs.len()];
         for i in 0..defs.len() {
             let d = &defs[i];
             qnames[i] = match innermost_class_like(defs, i) {
                 Some(j) => format!("{}{}{}", qnames[j], spec.member_sep, d.name),
+                None if d.role == DefRole::Member => {
+                    format!("{file}{}{}", spec.member_sep, d.name)
+                }
                 None => {
                     let ns = namespace_for(namespaces, d.decl_start);
                     if ns.is_empty() {

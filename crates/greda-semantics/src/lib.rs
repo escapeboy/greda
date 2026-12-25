@@ -24,6 +24,7 @@ pub mod framework;
 pub mod hover;
 pub mod jsonrpc;
 pub mod laravel;
+pub mod php_types;
 pub mod pool;
 pub mod resolver;
 pub mod scip;

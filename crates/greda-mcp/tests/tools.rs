@@ -50,7 +50,7 @@ fn fixture() -> Fixture {
     write("app/OrderController.php", CONTROLLER);
     write(
         "app/Job.php",
-        "<?php\nnamespace App;\nclass Job {\n    public function handle() { $c->show(1); }\n    public function never() {}\n}\n",
+        "<?php\nnamespace App;\nclass Job {\n    public function handle() { $c->show(1); $c->view(); }\n    public function never() {}\n}\n",
     );
     write(
         "routes/web.php",
@@ -149,10 +149,25 @@ fn index_then_every_tool_answers() {
         "greda_trace",
         json!({ "project": "shop", "mode": "callers", "symbol": "App\\OrderController::render_total", "depth": 2 }),
     );
+    assert_eq!(qnames(&trace["results"]), ["App\\OrderController::show"]);
     assert_eq!(
-        qnames(&trace["results"]),
-        ["App\\OrderController::show", "App\\Job::handle"]
+        trace["results"][0]["calls"],
+        json!([{ "line": 11, "code": "return $this->render_total($id);" }])
     );
+    // `$c` in the job has no declared class.
+    let trace = f.call(
+        "greda_trace",
+        json!({ "project": "shop", "mode": "callers", "symbol": "OrderController::show" }),
+    );
+    assert!(qnames(&trace["results"]).is_empty());
+    assert_eq!(qnames(&trace["possible"]), ["App\\Job::handle"]);
+    // A method that is gone: the calls left behind.
+    let gone = f.call(
+        "greda_trace",
+        json!({ "project": "shop", "mode": "callers", "symbol": "OrderController::view" }),
+    );
+    assert!(gone["message"].as_str().unwrap().contains("not defined"));
+    assert_eq!(qnames(&gone["possible"]), ["App\\Job::handle"]);
     let strict = f.call(
         "greda_trace",
         json!({ "project": "shop", "mode": "callers", "symbol": "render_total", "min_provenance": "lsp" }),
@@ -172,7 +187,10 @@ fn index_then_every_tool_answers() {
     assert!(!arch["clusters"].as_array().unwrap().is_empty());
     let route = f.resource(arch["routes"][0]["resource_uri"].as_str().unwrap());
     assert_eq!(route["found"], true, "{route}");
-    assert_eq!(route["call_chain"][0]["qname"], "render_total");
+    assert_eq!(
+        route["call_chain"][0]["qname"],
+        "App\\OrderController::render_total"
+    );
 
     let rows = f.call(
         "greda_query",

@@ -4,13 +4,11 @@
 //! outbound `CALLS`), the two primitives the `greda trace` CLI command and the
 //! `greda_trace` MCP tool expose.
 //!
-//! Edge keying (same as [`crate::blast`]): the syntactic extractor keys a call
-//! edge's target by the invoked method's **local name** (the part after the last
-//! `::`), because a bare `->save()` call site names no class. So callers of `X`
-//! are looked up by `X`'s local name; a query for a full qname resolves to its
-//! local name first. When LSP resolution has promoted an edge (`provenance='lsp'`)
-//! the target is class-qualified and matches exactly — the `provenance` field on
-//! every hit tells the caller which tier answered.
+//! Edge keying (same as [`crate::blast`]): the syntactic extractor keys a call edge's
+//! target by the invoked method's **local name**, because a bare `->save()` call site
+//! names no class. Where a later pass learned the class, the edge goes to the full name
+//! instead ([`CALLS_RESOLVED`]). Both count as callers; [`TraceHit::exact`] tells them
+//! apart.
 
 use rusqlite::Connection;
 use serde::Serialize;
@@ -25,8 +23,11 @@ pub struct TraceHit {
     pub qname: String,
     /// Repo-relative file the symbol is defined in (empty for an unresolved stub).
     pub file: String,
-    /// Edge provenance: `heuristic` / `syntactic` / `lsp` / `runtime`.
+    /// How the edge is known: `heuristic` / `syntactic` / `facade` / `typed` / `lsp` /
+    /// `runtime`.
     pub provenance: String,
+    /// Whether the call is known to reach this very symbol, not just its name.
+    pub exact: bool,
 }
 
 /// The local name of a qname: the segment after the last `::` (then after any
@@ -39,21 +40,126 @@ pub fn local_name(qname: &str) -> &str {
         .unwrap_or(qname)
 }
 
-/// Callers of `symbol` — distinct sources of an inbound `CALLS` edge whose target
-/// matches `symbol` (by local name, or exactly when the edge is LSP-resolved).
-/// Ordered by (file, qname) for a stable result.
+/// Set once the calls of a graph were matched to the classes they reach. From then on
+/// an edge to a bare method name means "the class could not be told".
+pub const CALLS_RESOLVED: &str = "framework_pass";
+
+pub fn calls_resolved(conn: &Connection) -> Result<bool> {
+    Ok(crate::schema::get_meta(conn, CALLS_RESOLVED)?.is_some())
+}
+
+/// The full name of `symbol` when it names exactly one, else `symbol` itself.
+pub fn canonical(conn: &Connection, symbol: &str) -> Result<String> {
+    if in_file(conn, symbol)?.is_some() {
+        return Ok(symbol.to_string());
+    }
+    let mut stmt = conn.prepare_cached("SELECT qname FROM nodes WHERE id = ?1")?;
+    let mut names = definitions(conn, symbol)?
+        .into_iter()
+        .map(|id| stmt.query_row([id], |r| r.get::<_, String>(0)))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    names.dedup();
+    Ok(match names.as_mut_slice() {
+        [only] => std::mem::take(only),
+        _ => symbol.to_string(),
+    })
+}
+
+/// The file and the name of `scripts/build.py::main`, which tells apart the functions
+/// that have one name in several files.
+pub fn in_file<'s>(conn: &Connection, symbol: &'s str) -> Result<Option<(&'s str, &'s str)>> {
+    let Some((file, name)) = symbol.split_once("::") else {
+        return Ok(None);
+    };
+    let known: bool = file.contains('.')
+        && conn
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM nodes WHERE file = ?1 AND qname = ?2)")?
+            .query_row([file, name], |r| r.get(0))?;
+    Ok(known.then_some((file, name)))
+}
+
+/// Whether `name` is `file::name`, or a name defined outside PHP.
+fn defined_per_file(conn: &Connection, name: &str) -> Result<bool> {
+    Ok(in_file(conn, name)?.is_some()
+        || conn
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM nodes
+                  WHERE qname = ?1 AND file != '' AND file NOT LIKE '%.php')",
+            )?
+            .query_row([name], |r| r.get(0))?)
+}
+
+/// The name that tells a definition from every other: `main` of two scripts is two.
+fn identity(qname: &str, file: &str) -> String {
+    if file.is_empty() || !crate::graph::names_are_per_file(file) {
+        qname.to_string()
+    } else {
+        format!("{file}::{qname}")
+    }
+}
+
+/// What to call each of [`definitions`]: its qname, with the file in front when another
+/// file defines the same one.
+pub fn labels(conn: &Connection, symbol: &str) -> Result<Vec<(i64, String)>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT qname, file, (SELECT count(DISTINCT o.file) FROM nodes o
+                               WHERE o.qname = n.qname AND o.file != '')
+           FROM nodes n WHERE id = ?1",
+    )?;
+    let mut out: Vec<(i64, String)> = Vec::new();
+    for id in definitions(conn, symbol)? {
+        let (qname, file, files) = stmt.query_row([id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        })?;
+        let label = if files > 1 {
+            identity(&qname, &file)
+        } else {
+            qname
+        };
+        if out.iter().all(|(_, l)| *l != label) {
+            out.push((id, label));
+        }
+    }
+    Ok(out)
+}
+
+/// Callers of `symbol` — distinct sources of an inbound `CALLS` edge to it, or to its
+/// bare name. Ordered by (file, qname), exact ones first within a caller.
 pub fn callers(conn: &Connection, symbol: &str) -> Result<Vec<TraceHit>> {
-    let local = local_name(symbol);
-    let mut stmt = conn.prepare(
-        "SELECT DISTINCT src.qname, src.file, e.provenance
+    callers_of(conn, &canonical(conn, symbol)?)
+}
+
+fn callers_of(conn: &Connection, qname: &str) -> Result<Vec<TraceHit>> {
+    if let Some((file, name)) = in_file(conn, qname)? {
+        // A call says the name only. Where other files define it too, `save()` in this file
+        // is for this definition; `api.save()`, or one from elsewhere, can be for any.
+        let mut stmt = conn.prepare_cached(
+            "SELECT DISTINCT src.qname, src.file, e.provenance, dst.qname = ?2
+                    AND ((src.file = ?1 AND e.confidence > 0.5) OR NOT EXISTS(
+                         SELECT 1 FROM nodes o WHERE o.qname = ?2 AND o.file NOT IN ('', ?1)))
+               FROM edges e
+               JOIN nodes dst ON dst.id = e.dst
+               JOIN nodes src ON src.id = e.src
+              WHERE e.edge_type = 'CALLS' AND dst.qname IN (?2, ?3)
+              ORDER BY src.file, src.qname, 4 DESC",
+        )?;
+        let rows = stmt.query_map([file, name, local_name(name)], row_to_hit)?;
+        return collect(rows);
+    }
+    let mut stmt = conn.prepare_cached(
+        "SELECT DISTINCT src.qname, src.file, e.provenance, dst.qname = ?1
            FROM edges e
            JOIN nodes dst ON dst.id = e.dst
            JOIN nodes src ON src.id = e.src
           WHERE e.edge_type = 'CALLS'
             AND (dst.qname = ?1 OR dst.qname = ?2)
-          ORDER BY src.file, src.qname",
+          ORDER BY src.file, src.qname, dst.qname = ?1 DESC",
     )?;
-    collect(stmt.query_map(rusqlite::params![symbol, local], row_to_hit)?)
+    collect(stmt.query_map([qname, local_name(qname)], row_to_hit)?)
 }
 
 /// The located definitions `symbol` names: the exact qname; else, for a partly
@@ -64,6 +170,13 @@ pub fn definitions(conn: &Connection, symbol: &str) -> Result<Vec<i64>> {
     let exact = ids(conn, "qname = ?1", symbol)?;
     if !exact.is_empty() {
         return Ok(exact);
+    }
+    if let Some((file, name)) = in_file(conn, symbol)? {
+        let mut stmt = conn.prepare_cached(
+            "SELECT id FROM nodes WHERE file = ?1 AND qname = ?2 ORDER BY start_line",
+        )?;
+        let rows = stmt.query_map([file, name], |r| r.get(0))?;
+        return Ok(rows.collect::<std::result::Result<_, _>>()?);
     }
     for (qualified, separator) in [("::", '\\'), (".", '.')] {
         if symbol.contains(qualified) {
@@ -100,21 +213,100 @@ fn ids(conn: &Connection, condition: &str, value: &str) -> Result<Vec<i64>> {
 }
 
 /// Callees of `symbol` — distinct targets of an outbound `CALLS` edge from its
-/// [`definitions`]. Ordered by (file, qname).
+/// [`definitions`]. Those defined in the repository come first, then by (file, qname).
 pub fn callees(conn: &Connection, symbol: &str) -> Result<Vec<TraceHit>> {
+    callees_from(conn, definitions(conn, symbol)?)
+}
+
+/// Definitions listed for one call that can be for any of them.
+const SHARED_LISTED: i64 = 8;
+
+fn callees_from(conn: &Connection, ids: Vec<i64>) -> Result<Vec<TraceHit>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT DISTINCT dst.qname, dst.file, e.provenance
-           FROM edges e JOIN nodes dst ON dst.id = e.dst
+        "SELECT DISTINCT dst.qname, dst.file, e.provenance,
+                dst.file != '' OR instr(dst.qname, '::') > 0 OR substr(dst.qname, 1, 1) = '\\',
+                src.file != dst.file OR e.confidence < 1,
+                src.file = dst.file AND e.confidence > 0.5
+           FROM edges e JOIN nodes dst ON dst.id = e.dst JOIN nodes src ON src.id = e.src
           WHERE e.edge_type = 'CALLS' AND e.src = ?1",
     )?;
+    let mut others = conn.prepare_cached(
+        "SELECT DISTINCT file FROM nodes
+          WHERE qname = ?1 AND file != '' AND file NOT LIKE '%.php' LIMIT ?2",
+    )?;
     let mut hits = Vec::new();
-    for id in definitions(conn, symbol)? {
-        hits.extend(collect(stmt.query_map([id], row_to_hit)?)?);
+    for id in ids {
+        for row in stmt.query_map([id], |r| {
+            Ok((row_to_hit(r)?, r.get::<_, bool>(4)?, r.get::<_, bool>(5)?))
+        })? {
+            // `own`: the caller writes `save()` where its file defines it. It can write
+            // `api.save()` as well.
+            let (mut hit, unsure, own) = row?;
+            if hit.file.is_empty() || !unsure || !crate::graph::names_are_per_file(&hit.file) {
+                hits.push(hit);
+                continue;
+            }
+            let files: Vec<String> = others
+                .query_map(rusqlite::params![hit.qname, SHARED_LISTED + 1], |r| {
+                    r.get(0)
+                })?
+                .collect::<std::result::Result<_, _>>()?;
+            if own {
+                hits.push(hit.clone());
+            }
+            hit.exact = files.len() < 2;
+            let too_many = files.len() as i64 > SHARED_LISTED;
+            let its_own = std::mem::take(&mut hit.file);
+            let files = files.into_iter().filter(|f| !own || *f != its_own);
+            let files: Vec<String> = files.collect();
+            if hit.exact && own {
+                continue;
+            }
+            if hit.exact {
+                hit.file = its_own;
+                hits.push(hit);
+            } else if too_many {
+                // Any of too many to list: the name alone.
+                hits.push(hit);
+            } else {
+                hits.extend(files.into_iter().map(|file| TraceHit {
+                    file,
+                    ..hit.clone()
+                }));
+            }
+        }
     }
     hits.sort_by(|a, b| {
-        (&a.file, &a.qname, &a.provenance).cmp(&(&b.file, &b.qname, &b.provenance))
+        let key = |h: &TraceHit| (h.file.is_empty(), h.file.clone(), h.qname.clone());
+        key(a)
+            .cmp(&key(b))
+            .then_with(|| a.provenance.cmp(&b.provenance))
     });
     hits.dedup();
+    Ok(hits)
+}
+
+/// The next hop of a longer walk. In a resolved graph a bare name reaches every
+/// method called that, so only edges to `qname` itself are followed.
+pub(crate) fn hop(
+    conn: &Connection,
+    qname: &str,
+    direction: Direction,
+    resolved: bool,
+) -> Result<Vec<TraceHit>> {
+    // `file::name` is followed whole: a call says no more than the bare name there.
+    let scoped = in_file(conn, qname)?.is_some();
+    if scoped || !(resolved && (qname.contains("::") || qname.starts_with('\\'))) {
+        return match direction {
+            Direction::Callers => callers_of(conn, qname),
+            Direction::Callees => callees(conn, qname),
+        };
+    }
+    let mut hits = match direction {
+        Direction::Callers => callers_of(conn, qname)?,
+        Direction::Callees => callees_from(conn, ids(conn, "qname = ?1", qname)?)?,
+    };
+    hits.retain(|h| h.exact);
     Ok(hits)
 }
 
@@ -152,18 +344,27 @@ pub fn walk(
     floor: Provenance,
     limit: usize,
 ) -> Result<Walk> {
-    let mut seen = std::collections::HashSet::from([symbol.to_string()]);
-    let mut frontier = vec![symbol.to_string()];
+    let resolved = calls_resolved(conn)?;
+    let symbol = canonical(conn, symbol)?;
+    let mut seen = std::collections::HashSet::from([symbol.clone()]);
+    for id in ids(conn, "qname = ?1", &symbol)? {
+        let file: String =
+            conn.query_row("SELECT file FROM nodes WHERE id = ?1", [id], |r| r.get(0))?;
+        seen.insert(identity(&symbol, &file));
+    }
+    let mut frontier = vec![(symbol, true)];
     let mut hits = Vec::new();
     for level in 1..=depth {
         let mut next = Vec::new();
-        for name in &frontier {
+        for (name, sure) in &frontier {
+            let scoped = defined_per_file(conn, name)?;
             let found = match direction {
-                Direction::Callers => callers(conn, name)?,
-                Direction::Callees => callees(conn, name)?,
+                Direction::Callers if level == 1 => callers_of(conn, name)?,
+                Direction::Callees if level == 1 => callees(conn, name)?,
+                _ => hop(conn, name, direction, resolved)?,
             };
-            for hit in found {
-                if !floor.admits(&hit.provenance) || !seen.insert(hit.qname.clone()) {
+            for mut hit in found {
+                if !floor.admits(&hit.provenance) || !seen.insert(identity(&hit.qname, &hit.file)) {
                     continue;
                 }
                 if hits.len() == limit {
@@ -172,7 +373,11 @@ pub fn walk(
                         truncated: true,
                     });
                 }
-                next.push(hit.qname.clone());
+                if hit.exact || !resolved || scoped {
+                    // What lies behind a possible call is no surer than the call.
+                    hit.exact &= sure;
+                    next.push((identity(&hit.qname, &hit.file), hit.exact));
+                }
                 hits.push(WalkHit { hit, depth: level });
             }
         }
@@ -198,31 +403,51 @@ pub fn paths_between(
     floor: Provenance,
 ) -> Result<Option<Vec<String>>> {
     use std::collections::{HashSet, VecDeque};
-    let target = local_name(to);
+    let resolved = calls_resolved(conn)?;
+    let to = canonical(conn, to)?;
+    let target = local_name(&to);
+    let target_file = in_file(conn, &to)?;
+    let exact_target = resolved && to.contains("::");
     let mut seen: HashSet<String> = HashSet::new();
-    let mut queue: VecDeque<Vec<String>> = VecDeque::new();
-    queue.push_back(vec![from.to_string()]);
-    seen.insert(local_name(from).to_string());
+    let mut queue: VecDeque<(Vec<String>, String)> = VecDeque::new();
+    let start = canonical(conn, from)?;
+    queue.push_back((vec![start.clone()], start));
+    // In a resolved graph two methods of one name are two steps, and `file::name` always is.
+    let names_per_file = |qname: &str| qname.split_once("::").is_some_and(|(f, _)| f.contains('.'));
+    let key = |qname: &str| match resolved {
+        true => qname.to_string(),
+        false if names_per_file(qname) => qname.to_string(),
+        false => local_name(qname).to_string(),
+    };
+    seen.insert(key(from));
 
-    while let Some(path) = queue.pop_front() {
+    while let Some((path, tip)) = queue.pop_front() {
         if path.len() > max_depth + 1 {
             continue;
         }
-        let tip = path.last().unwrap().clone();
-        for hit in callees(conn, &tip)? {
+        for hit in hop(conn, &tip, Direction::Callees, resolved && path.len() > 1)? {
             if !floor.admits(&hit.provenance) {
                 continue;
             }
-            let ln = local_name(&hit.qname).to_string();
-            if ln == target {
+            let tip = identity(&hit.qname, &hit.file);
+            let found = if let Some((file, name)) = target_file
+                && !hit.file.is_empty()
+            {
+                hit.file == file && hit.qname == name
+            } else if exact_target && hit.exact {
+                hit.qname == to
+            } else {
+                local_name(&hit.qname) == target
+            };
+            if found {
                 let mut done = path.clone();
                 done.push(hit.qname);
                 return Ok(Some(done));
             }
-            if seen.insert(ln) {
+            if seen.insert(key(&tip)) {
                 let mut next = path.clone();
                 next.push(hit.qname);
-                queue.push_back(next);
+                queue.push_back((next, tip));
             }
         }
     }
@@ -272,12 +497,17 @@ pub struct Orphan {
 ///
 /// A call site that names no class counts for every definition with that name, so
 /// this errs towards leaving a dead method out. Tests, magic methods, program
-/// entry points and `entry_points` (e.g. route handlers, by qname or
-/// `Class::method`) are left out too.
+/// entry points and `entry_points` (e.g. route handlers, by qname, `Class::method` or
+/// bare name) are left out too, and so are the methods Laravel and Livewire call by
+/// name ([`called_by_framework`]).
 pub fn orphans(
     conn: &Connection,
     entry_points: &std::collections::HashSet<String>,
 ) -> Result<Vec<Orphan>> {
+    let defined: std::collections::HashSet<String> = conn
+        .prepare("SELECT qname FROM nodes WHERE file != ''")?
+        .query_map([], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
     let called: std::collections::HashSet<String> = conn
         .prepare(
             "SELECT DISTINCT n.qname FROM edges e JOIN nodes n ON n.id = e.dst
@@ -285,6 +515,12 @@ pub fn orphans(
         )?
         .query_map([], |r| r.get(0))?
         .collect::<std::result::Result<_, _>>()?;
+    // Placed on a class the repository does not define: it can be any of that name.
+    let outside: std::collections::HashSet<String> = called
+        .iter()
+        .filter(|q| !defined.contains(*q))
+        .map(|q| local_name(q).to_string())
+        .collect();
     let mut stmt = conn.prepare(
         "SELECT qname, file, label FROM nodes
           WHERE file != '' AND label IN ('Method', 'Function') ORDER BY file, qname",
@@ -305,12 +541,55 @@ pub fn orphans(
             || matches!(local, "main" | "init")
             || entry_points.contains(&o.qname)
             || entry_points.contains(short)
-            || crate::routes::looks_like_test_path(&o.file);
-        if !is_entry && !called.contains(&o.qname) && !called.contains(local) {
+            || entry_points.contains(local)
+            || crate::routes::looks_like_test_path(&o.file)
+            || (o.label == "Method" && o.file.ends_with(".php") && called_by_framework(local));
+        if !is_entry
+            && !called.contains(&o.qname)
+            && !called.contains(local)
+            && !outside.contains(local)
+        {
             out.push(o);
         }
     }
     Ok(out)
+}
+
+/// Methods Laravel and Livewire call by name on the classes they run.
+#[rustfmt::skip]
+const FRAMEWORK_METHODS: &[&str] = &[
+    // Commands, jobs, listeners, middleware
+    "handle", "terminate", "failed", "backoff", "retryUntil", "uniqueId", "uniqueFor",
+    "middleware", "schedule", "subscribe", "shouldQueue", "viaQueue", "viaConnection",
+    // Providers, models, scopes, observers
+    "register", "boot", "booted", "booting", "casts", "prunable", "newFactory", "apply",
+    "creating", "created", "updating", "updated", "saving", "saved", "deleting", "deleted",
+    "restoring", "restored", "forceDeleting", "forceDeleted",
+    // Form requests and validation rules
+    "authorize", "rules", "messages", "attributes", "validationAttributes",
+    "prepareForValidation", "passedValidation", "withValidator", "validate", "passes",
+    // Mail, notifications, broadcasts, resources
+    "envelope", "content", "attachments", "headers", "build", "via", "toMail", "toArray",
+    "toDatabase", "toBroadcast", "broadcastOn", "broadcastAs", "broadcastWith",
+    "broadcastWhen", "toResponse", "sendPasswordResetNotification",
+    "sendEmailVerificationNotification", "routeNotificationForMail",
+    // Migrations, factories, seeders
+    "up", "down", "definition", "configure", "run",
+    // Policies
+    "before", "viewAny", "view", "create", "update", "delete", "restore", "forceDelete",
+    // Livewire and components
+    "mount", "render", "hydrate", "dehydrate", "paginationView", "queryString",
+];
+
+fn called_by_framework(method: &str) -> bool {
+    // Livewire: `updatedSearch` when `$search` changes.
+    let property_hook = ["updating", "updated", "hydrate", "dehydrate"]
+        .iter()
+        .filter_map(|prefix| method.strip_prefix(prefix))
+        .any(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()));
+    let accessor = (method.starts_with("get") || method.starts_with("set"))
+        && (method.ends_with("Attribute") || method.ends_with("Property"));
+    property_hook || accessor || FRAMEWORK_METHODS.contains(&method)
 }
 
 fn row_to_hit(r: &rusqlite::Row) -> rusqlite::Result<TraceHit> {
@@ -318,6 +597,7 @@ fn row_to_hit(r: &rusqlite::Row) -> rusqlite::Result<TraceHit> {
         qname: r.get(0)?,
         file: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
         provenance: r.get(2)?,
+        exact: r.get(3)?,
     })
 }
 
@@ -385,6 +665,158 @@ mod tests {
     }
 
     #[test]
+    fn a_call_of_a_shared_name_leads_to_every_definition() {
+        let dir = tempfile::tempdir().unwrap();
+        for (file, body) in [
+            (
+                "a.py",
+                "def notify():\n    pass\n\ndef process():\n    notify()\n",
+            ),
+            (
+                "b.py",
+                "def charge():\n    pass\n\ndef process():\n    charge()\n\ndef own():\n    process()\n",
+            ),
+            (
+                "v.py",
+                "from b import process\n\ndef checkout():\n    process()\n",
+            ),
+        ] {
+            std::fs::write(dir.path().join(file), body).unwrap();
+        }
+        let mut store = crate::graph::Store::open_in_memory().unwrap();
+        crate::index::index_project(dir.path(), &mut store).unwrap();
+        let conn = store.conn();
+        let any = Provenance::Heuristic;
+        let walk = walk(conn, "checkout", Direction::Callees, 2, any, 99).unwrap();
+        let hits: Vec<_> = walk
+            .hits
+            .iter()
+            .map(|h| (h.hit.file.as_str(), h.hit.qname.as_str(), h.hit.exact))
+            .collect();
+        assert_eq!(
+            hits,
+            [
+                ("a.py", "process", false),
+                ("b.py", "process", false),
+                ("a.py", "notify", false),
+                ("b.py", "charge", false),
+            ]
+        );
+        let path = |from, to| paths_between(conn, from, to, 5, any).unwrap();
+        assert_eq!(path("own", "b.py::process").unwrap(), ["own", "process"]);
+        assert!(path("own", "a.py::process").is_none());
+        assert!(path("own", "notify").is_none());
+        assert_eq!(path("b.py::process", "b.py::charge").unwrap().len(), 2);
+        assert_eq!(path("checkout", "charge").unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_qualified_call_is_followed_out_of_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        for (file, body) in [
+            (
+                "api.ts",
+                "export function post() {}\nexport function save() { post(); }\n",
+            ),
+            (
+                "form.ts",
+                "import * as api from './api';\nexport function check() {}\nexport function save() { check(); }\nexport function submit() { api.save(); }\nexport function own() { save(); }\n",
+            ),
+        ] {
+            std::fs::write(dir.path().join(file), body).unwrap();
+        }
+        let mut store = crate::graph::Store::open_in_memory().unwrap();
+        crate::index::index_project(dir.path(), &mut store).unwrap();
+        let conn = store.conn();
+        let any = Provenance::Heuristic;
+        let hits = |from| -> Vec<(String, bool)> {
+            let walk = walk(conn, from, Direction::Callees, 2, any, 99).unwrap();
+            let name = |h: &WalkHit| format!("{}::{}", h.hit.file, h.hit.qname);
+            walk.hits.iter().map(|h| (name(h), h.hit.exact)).collect()
+        };
+        let all = [
+            "api.ts::save",
+            "form.ts::save",
+            "api.ts::post",
+            "form.ts::check",
+        ];
+        assert_eq!(hits("submit"), all.map(|n| (n.to_string(), false)));
+        let own = ["form.ts::save", "form.ts::check"];
+        assert_eq!(hits("own"), own.map(|n| (n.to_string(), true)));
+        assert!(
+            paths_between(conn, "submit", "post", 5, any)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            paths_between(conn, "own", "post", 5, any)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_function_can_call_its_own_and_another_of_one_name() {
+        let dir = tempfile::tempdir().unwrap();
+        for (file, body) in [
+            (
+                "plugin.py",
+                "def load():\n    pass\n\ndef setup():\n    load()\n",
+            ),
+            (
+                "cli.py",
+                "import plugin\n\ndef setup():\n    pass\n\ndef main():\n    setup()\n    plugin.setup()\n",
+            ),
+        ] {
+            std::fs::write(dir.path().join(file), body).unwrap();
+        }
+        let mut store = crate::graph::Store::open_in_memory().unwrap();
+        crate::index::index_project(dir.path(), &mut store).unwrap();
+        let conn = store.conn();
+        let hits = |hits: Vec<TraceHit>| -> Vec<(String, bool)> {
+            hits.into_iter().map(|h| (h.file, h.exact)).collect()
+        };
+        let both = [
+            ("cli.py".to_string(), true),
+            ("plugin.py".to_string(), false),
+        ];
+        assert_eq!(hits(callees(conn, "main").unwrap()), both);
+        for (symbol, sure) in [("cli.py::setup", true), ("plugin.py::setup", false)] {
+            let found = hits(callers(conn, symbol).unwrap());
+            assert_eq!(found, [("cli.py".to_string(), sure)]);
+        }
+        let path = paths_between(conn, "main", "load", 5, Provenance::Heuristic).unwrap();
+        assert_eq!(path.unwrap(), ["main", "setup", "load"]);
+    }
+
+    #[test]
+    fn a_name_too_many_files_define_is_listed_once() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..12 {
+            let mut body = format!("def leaf{i}():\n    pass\n\ndef setup():\n    leaf{i}()\n");
+            if i == 0 {
+                body.push_str("\ndef main(m):\n    setup()\n    m.setup()\n");
+            }
+            std::fs::write(dir.path().join(format!("f{i:02}.py")), body).unwrap();
+        }
+        let mut store = crate::graph::Store::open_in_memory().unwrap();
+        crate::index::index_project(dir.path(), &mut store).unwrap();
+        let conn = store.conn();
+        let hits = callees(conn, "main").unwrap();
+        let hits: Vec<_> = hits.iter().map(|h| (h.file.as_str(), h.exact)).collect();
+        assert_eq!(hits, [("f00.py", true), ("", false)]);
+        let any = Provenance::Heuristic;
+        let walk = walk(conn, "main", Direction::Callees, 2, any, 99).unwrap();
+        assert_eq!(
+            walk.hits
+                .iter()
+                .filter(|h| h.hit.qname.starts_with("leaf"))
+                .count(),
+            12
+        );
+    }
+
+    #[test]
     fn walk_respects_depth_floor_and_limit() {
         let g = graph(
             &[("A::a", "B::b", "lsp"), ("B::b", "C::c", "syntactic")],
@@ -413,6 +845,9 @@ mod tests {
             "N\\A::dead",
             "N\\A::__construct",
             "N\\Ctrl::show",
+            "N\\A::mount",
+            "N\\A::updatedSearch",
+            "N\\A::updatedness",
         ];
         let g = graph(
             &[
@@ -421,6 +856,9 @@ mod tests {
                 ("N\\A::__construct", "x", "syntactic"),
                 ("N\\Ctrl::show", "run", "syntactic"),
                 ("N\\A::used", "x", "syntactic"),
+                ("N\\A::mount", "x", "syntactic"),
+                ("N\\A::updatedSearch", "x", "syntactic"),
+                ("N\\A::updatedness", "x", "syntactic"),
             ],
             &defined,
         );
@@ -430,6 +868,6 @@ mod tests {
             .into_iter()
             .map(|o| o.qname)
             .collect();
-        assert_eq!(dead, ["N\\A::dead"]);
+        assert_eq!(dead, ["N\\A::dead", "N\\A::updatedness"]);
     }
 }

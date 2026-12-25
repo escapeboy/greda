@@ -11,11 +11,13 @@ description = "Greda real-LSP semantic resolution (lane D). Isolated from the re
 greda-core.workspace = true
 lsp-types = "0.97"
 protobuf = "3"
+rayon = "1.12.0"
 scip = "0.10"
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
+tree-sitter = "0.26.11"
 
 [lints]
 workspace = true

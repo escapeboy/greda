@@ -211,13 +211,12 @@ pub fn index_project_with(
         let writer = scope.spawn(move || -> Result<(i64, i64)> {
             let mut w = GraphWriter::new();
             while let Ok((ops, charge)) = rx.recv() {
-                for op in &ops {
-                    w.apply(store.conn(), op)?;
-                }
+                w.apply_file(store.conn(), &ops)?;
                 drop(ops);
                 budget.release(charge);
             }
             w.finish(store.conn())?;
+            crate::graph::settle_shared_names(store.conn())?;
             crate::graph::derive_test_edges(store.conn())?;
             Ok((store.node_count()?, store.edge_count()?))
         });
@@ -293,6 +292,7 @@ pub fn reindex_files(
         for rel_file in rel_files {
             replace_file(root, rel_file, store.conn())?;
         }
+        crate::graph::settle_shared_names(store.conn())?;
         crate::graph::derive_test_edges(store.conn())?;
         Ok(IncrementalStats {
             files_touched: rel_files.len(),
@@ -317,9 +317,7 @@ fn replace_file(root: &Path, rel_file: &str, conn: &rusqlite::Connection) -> Res
         })
         .collect();
     let mut writer = GraphWriter::new();
-    for op in &ops {
-        writer.apply(conn, op)?;
-    }
+    writer.apply_file(conn, &ops)?;
     writer.finish(conn)?;
     remove_stale(conn, rel_file, &defined)?;
     crate::search::refresh_fts(conn, rel_file)
@@ -333,6 +331,7 @@ pub fn stale_files(root: &Path, store: &Store) -> Result<Option<Vec<String>>> {
     else {
         return Ok(None);
     };
+    let outdated = is_outdated(store.conn())?;
     let known: HashSet<String> = store
         .conn()
         .prepare("SELECT DISTINCT file FROM nodes WHERE file != ''")?
@@ -353,7 +352,10 @@ pub fn stale_files(root: &Path, store: &Store) -> Result<Option<Vec<String>>> {
         // An unknown file older than the index was seen and yielded nothing
         // (empty or oversized); only a newer one is news. A file moved into place
         // keeps its old mtime, so its change time counts too where there is one.
-        if modified > indexed_at || (!known.contains(&rel) && changed_ms(&meta) > indexed_at) {
+        if outdated
+            || modified > indexed_at
+            || (!known.contains(&rel) && changed_ms(&meta) > indexed_at)
+        {
             stale.push(rel.clone());
         }
         present.insert(rel);
@@ -382,12 +384,33 @@ fn changed_ms(meta: &std::fs::Metadata) -> u128 {
 /// read can carry a time from before `started` and never be noticed.
 const FILE_TIME_LAG: std::time::Duration = std::time::Duration::from_millis(20);
 
+/// What the extraction writes. Raise it when a graph of an earlier version would answer
+/// differently from a new one: such a graph is then brought up to date whole.
+const GRAPH_FORMAT: &str = "2";
+const GRAPH_FORMAT_KEY: &str = "graph_format";
+
+/// Whether an earlier version of Greda wrote this graph. Not for one with edges from a
+/// language server or traces, which reading the source again would lose.
+pub fn is_outdated(conn: &rusqlite::Connection) -> Result<bool> {
+    if crate::schema::get_meta(conn, GRAPH_FORMAT_KEY)?.as_deref() == Some(GRAPH_FORMAT) {
+        return Ok(false);
+    }
+    Ok(conn.query_row(
+        "SELECT NOT EXISTS (SELECT 1 FROM edges WHERE provenance IN ('lsp', 'runtime'))",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 /// Record that the graph reflects the source as of `started`.
 pub fn mark_indexed(conn: &rusqlite::Connection, started: std::time::SystemTime) -> Result<()> {
     let since_epoch = started
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .saturating_sub(FILE_TIME_LAG);
+    if is_outdated(conn)? {
+        crate::schema::set_meta(conn, GRAPH_FORMAT_KEY, GRAPH_FORMAT)?;
+    }
     crate::schema::set_meta(conn, "indexed_at", &since_epoch.as_secs().to_string())?;
     crate::schema::set_meta(conn, INDEXED_AT_MS, &since_epoch.as_millis().to_string())
 }
@@ -402,7 +425,7 @@ pub fn refresh(root: &Path, store: &mut Store) -> Result<Vec<String>> {
 pub fn refresh_with(
     root: &Path,
     store: &mut Store,
-    pass: impl FnOnce(&Store, &[String]) -> Result<()>,
+    pass: impl FnOnce(&mut Store, &[String]) -> Result<()>,
 ) -> Result<Vec<String>> {
     let started = std::time::SystemTime::now();
     let stale = stale_files(root, store)?.unwrap_or_default();
@@ -433,6 +456,27 @@ fn parse_one(root: &Path, rel_file: &str) -> Option<Vec<GraphOp>> {
         .expect("grammar loads for a supported language");
     let tree = parser.parse(src, None)?;
     Some(QueryExtractor::new(lang).extract(&tree, src, rel_file))
+}
+
+/// Qualified names defined by `src`, as the file `rel_file`.
+pub fn defined_in(src: &str, rel_file: &str) -> HashSet<String> {
+    let Some(lang) = Language::from_path(rel_file) else {
+        return HashSet::new();
+    };
+    let mut parser = Parser::new();
+    parser
+        .set_language(&lang.grammar())
+        .expect("grammar loads for a supported language");
+    let ops = parser
+        .parse(src, None)
+        .map(|tree| QueryExtractor::new(lang).extract(&tree, src.as_bytes(), rel_file))
+        .unwrap_or_default();
+    ops.into_iter()
+        .filter_map(|op| match op {
+            GraphOp::Node(n) if n.label != crate::model::NodeLabel::File => Some(n.qname),
+            _ => None,
+        })
+        .collect()
 }
 
 fn extract_iac(path: &Path, rel: &str) -> Option<Vec<GraphOp>> {
@@ -467,8 +511,9 @@ fn remove_stale(
         )?;
         let stub: Option<i64> = conn
             .query_row(
-                "SELECT id FROM nodes WHERE qname = ?1 AND file = ''",
-                [&qname],
+                // Another definition, or else the stub.
+                "SELECT id FROM nodes WHERE qname = ?1 AND id != ?2 ORDER BY file = '' LIMIT 1",
+                params![qname, id],
                 |r| r.get(0),
             )
             .optional()?;
@@ -604,7 +649,13 @@ pub fn php_files(root: &Path, skip: &[&str]) -> Vec<PathBuf> {
                 if !skip.iter().any(|s| entry.file_name() == *s) {
                     stack.push(path);
                 }
-            } else if kind.is_file() && path.extension().is_some_and(|e| e == "php") {
+            } else if kind.is_file()
+                && path.extension().is_some_and(|e| e == "php")
+                // The index leaves larger ones out too.
+                && entry
+                    .metadata()
+                    .is_ok_and(|m| m.len() <= crate::iac::MAX_BYTES as u64)
+            {
                 out.push(path);
             }
         }

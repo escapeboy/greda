@@ -60,7 +60,7 @@ Node labels and edge types are adopted almost verbatim from upstream (their sche
 
 | Addition | Why |
 |---|---|
-| `edges.provenance` ∈ {`syntactic`, `lsp`, `heuristic`, `runtime`} | Upstream mixes type-resolved edges with textual guesses **indistinguishably**. Greda labels them, and agents filter with `min_provenance`. **The single most important schema change in the project.** |
+| `edges.provenance` ∈ {`heuristic`, `syntactic`, `facade`, `typed`, `lsp`, `runtime`} | Upstream mixes type-resolved edges with textual guesses **indistinguishably**. Greda labels them, and agents filter with `min_provenance`. **The single most important schema change in the project.** |
 | `edges.confidence` REAL | Cross-service `HTTP_CALLS` matching is probabilistic. Expose the number instead of hiding it. |
 | `nodes.content_hash` | Cache key for LSP resolution and embeddings. Survives file moves and branch switches. |
 | `symbols_fts` — FTS5 + custom `greda_split` tokenizer | camelCase / snake_case / PascalCase aware. |
@@ -101,6 +101,8 @@ See [[projects/greda/docs/adr/0004-real-lsp-not-hybrid-lsp|ADR-0004]]. Every edg
 | Tier | Source | When |
 |---|---|---|
 | `syntactic` | tree-sitter | Always, eager. Definitions, imports, unresolved call sites. Useful graph in seconds. |
+| `typed` | declared types in the PHP source, see [ADR-0012](adr/0012-typed-php-calls.md) | On every index, and again for the files a change affects. No language server needed. |
+| `facade` | Laravel wiring, see [ADR-0009](adr/0009-framework-aware-resolution.md) | With `typed`. |
 | `lsp` | **real language server**, JSON-RPC over pipes | **Lazily** — on traversal into a region, or on user focus. Cached forever, keyed by `content_hash`. Pool capped at 3, idle-reaped at 90 s. |
 | `heuristic` | textual name matching | Long-tail fallback. Emitted **visibly** untrustworthy and filterable. Upstream emits these indistinguishably from real edges; that is the bug. |
 | `runtime` | OTel trace ingestion | Optional, highest confidence. Promotes `HTTP_CALLS`. |

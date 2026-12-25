@@ -245,7 +245,7 @@ struct GraphCanvas: View {
         // distinct from lsp (blue), syntactic (violet), heuristic (amber).
         switch p {
         case "lsp", "runtime": return ThemeColor.provLsp
-        case "facade": return ThemeColor.provFacade
+        case "facade", "typed": return ThemeColor.provFacade
         case "heuristic": return ThemeColor.provHeuristic
         case "syntactic": return ThemeColor.provSyntactic
         default:

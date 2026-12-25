@@ -8,6 +8,7 @@ import AppKit
 //                  ("syminfo" is a verification-only inspector preview, not part of "all")
 //   GREDA_OUT    = output directory
 //   GREDA_REPO   = repo root holding web/ + bench/results/ exports
+//   GREDA_SELECT = module to select in the Overview, e.g. app/Http
 //   GREDA_SCHEME = dark (default) | light — lets the light palette (Tokens.swift)
 //                  be checked headlessly; ux-design.md requires both correct.
 //
@@ -110,12 +111,9 @@ struct SnapshotData {
 
     var project: Project? {
         guard let sg = subgraph else { return nil }
-        let total = sg.edges.count
-        let lsp = sg.edges.filter { $0.provenance == "lsp" || $0.provenance == "runtime" }.count
-        let facade = sg.edges.filter { $0.provenance == "facade" }.count
         return Project(name: projectName, nodeCount: sg.nodes.count,
-                        lspFraction: total == 0 ? 0 : Double(lsp) / Double(total),
-                        facadeFraction: total == 0 ? 0 : Double(facade) / Double(total),
+                        lspFraction: sg.share(of: ["lsp", "runtime"]),
+                        facadeFraction: sg.share(of: ["facade", "typed"]),
                         indexedAt: moduleGraph?.indexed_at)
     }
 }
@@ -204,6 +202,9 @@ private struct WindowFrame: View {
         switch mode {
         case .overview:
             OverviewView(graph: data.moduleGraph ?? ModuleGraph(modules: [], edges: [], overflow: 0, communities: nil, community_count: nil, indexed_at: nil),
+                         selectedModuleId: data.moduleGraph?.modules.first {
+                             $0.name == ProcessInfo.processInfo.environment["GREDA_SELECT"]
+                         }?.id,
                          snapshotSize: centerSize)
         case .architecture:
             ArchitectureView(graph: data.moduleGraph)

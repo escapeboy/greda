@@ -3,6 +3,7 @@
 //! S0 provides open + schema application + basic counts. The streaming
 //! bounded-channel writer (architecture.md) lands with lane A.
 
+use crate::model::{BOTH_WAYS, QUALIFIED_CALL};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -117,6 +118,8 @@ impl Store {
 pub struct GraphWriter {
     interner: StringInterner<StringBackend>,
     ids: HashMap<DefaultSymbol, i64>,
+    /// The definitions of the file being written: a name used there means its own first.
+    local: HashMap<DefaultSymbol, i64>,
     pending: u64,
     batch_size: u64,
     in_txn: bool,
@@ -134,10 +137,23 @@ impl GraphWriter {
         Self {
             interner: StringInterner::new(),
             ids: HashMap::new(),
+            local: HashMap::new(),
             pending: 0,
             batch_size: 2048,
             in_txn: false,
         }
+    }
+
+    /// Apply the ops of one file: what it defines first, then what it refers to.
+    pub fn apply_file(&mut self, conn: &Connection, ops: &[GraphOp]) -> Result<()> {
+        self.local.clear();
+        let (nodes, edges): (Vec<_>, Vec<_>) =
+            ops.iter().partition(|op| matches!(op, GraphOp::Node(_)));
+        for op in nodes.into_iter().chain(edges) {
+            self.apply(conn, op)?;
+        }
+        self.local.clear();
+        Ok(())
     }
 
     /// Apply one graph op, inserting inside the current batch transaction.
@@ -151,8 +167,14 @@ impl GraphWriter {
                 let src = self.resolve_or_stub(conn, &rec.src_qname, NodeLabel::Function)?;
                 let dst = self.resolve_or_stub(conn, &rec.dst_qname, stub_label(rec.edge_type))?;
                 let mut st = conn.prepare_cached(
-                    "INSERT OR IGNORE INTO edges(src, dst, edge_type, provenance, confidence)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    "INSERT INTO edges(src, dst, edge_type, provenance, confidence)
+                     VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT(src, dst, edge_type, provenance)
+                     DO UPDATE SET confidence = CASE
+                       WHEN confidence = excluded.confidence THEN confidence
+                       WHEN ?6 IN (confidence, excluded.confidence)
+                         OR ?7 IN (confidence, excluded.confidence) THEN ?7
+                       ELSE max(confidence, excluded.confidence) END",
                 )?;
                 st.execute(params![
                     src,
@@ -160,6 +182,8 @@ impl GraphWriter {
                     rec.edge_type.as_str(),
                     rec.provenance.as_str(),
                     rec.confidence,
+                    QUALIFIED_CALL,
+                    BOTH_WAYS,
                 ])?;
             }
         }
@@ -197,6 +221,20 @@ impl GraphWriter {
     /// qname to its real label/location. Returns the row id.
     fn upsert_node(&mut self, conn: &Connection, rec: &NodeRecord) -> Result<i64> {
         let sym = self.interner.get_or_intern(&rec.qname);
+        if let Some(&id) = self.local.get(&sym) {
+            return Ok(id);
+        }
+        let id = self.upsert_definition(conn, rec, sym)?;
+        self.local.insert(sym, id);
+        Ok(id)
+    }
+
+    fn upsert_definition(
+        &mut self,
+        conn: &Connection,
+        rec: &NodeRecord,
+        sym: DefaultSymbol,
+    ) -> Result<i64> {
         if let Some(&id) = self.ids.get(&sym) {
             // Upgrade a stub (empty file) once its real definition arrives.
             conn.prepare_cached(
@@ -210,7 +248,21 @@ impl GraphWriter {
                 rec.end_line,
                 id,
             ])?;
-            return Ok(id);
+            // A PHP class has one name in the whole project. Elsewhere `main` in another
+            // file is another function.
+            if conn.changes() > 0 {
+                return Ok(id);
+            }
+            if !names_are_per_file(&rec.file)
+                && let Some(id) = conn
+                    .prepare_cached(
+                        "SELECT id FROM nodes WHERE qname = ?1 AND file LIKE '%.php' LIMIT 1",
+                    )?
+                    .query_row(params![rec.qname], |r| r.get(0))
+                    .optional()?
+            {
+                return Ok(id);
+            }
         }
         // A prior — possibly separate-process — writer may have left a
         // located-nowhere stub for this qname (referenced before it was
@@ -218,10 +270,14 @@ impl GraphWriter {
         // fresh instance (every incremental reindex creates one) would
         // otherwise miss the stub-upgrade path above and `INSERT` a second,
         // real-location row alongside the stale stub — splitting the symbol's
-        // identity across two rows. Upgrade the stub in place instead.
+        // identity across two rows. Upgrade the stub in place instead, unless this
+        // file has its row already.
         if let Some(stub_id) = conn
-            .prepare_cached("SELECT id FROM nodes WHERE qname = ?1 AND file = '' LIMIT 1")?
-            .query_row(params![rec.qname], |r| r.get(0))
+            .prepare_cached(
+                "SELECT id FROM nodes WHERE qname = ?1 AND file = ''
+                    AND NOT EXISTS(SELECT 1 FROM nodes WHERE qname = ?1 AND file = ?2) LIMIT 1",
+            )?
+            .query_row(params![rec.qname, rec.file], |r| r.get(0))
             .optional()?
         {
             conn.prepare_cached(
@@ -286,7 +342,7 @@ impl GraphWriter {
     /// definition has been written for it.
     fn resolve_or_stub(&mut self, conn: &Connection, qname: &str, label: NodeLabel) -> Result<i64> {
         let sym = self.interner.get_or_intern(qname);
-        if let Some(&id) = self.ids.get(&sym) {
+        if let Some(&id) = self.local.get(&sym).or_else(|| self.ids.get(&sym)) {
             return Ok(id);
         }
         // A prior — possibly separate-process — writer may already have LOCATED
@@ -299,7 +355,10 @@ impl GraphWriter {
         // symbol's inbound edges across two rows. Checking the DB first keeps
         // node identity stable across writer instances, not just within one.
         if let Some(id) = conn
-            .prepare_cached("SELECT id FROM nodes WHERE qname = ?1 AND file != '' LIMIT 1")?
+            .prepare_cached(
+                "SELECT id FROM nodes WHERE qname = ?1 AND file != ''
+                  ORDER BY file LIKE '%.php' DESC, file LIMIT 1",
+            )?
             .query_row(params![qname], |r| r.get(0))
             .optional()?
         {
@@ -322,6 +381,45 @@ impl GraphWriter {
         self.ids.insert(sym, id);
         Ok(id)
     }
+}
+
+/// Whether two files of this kind can define one name and mean two things.
+pub fn names_are_per_file(file: &str) -> bool {
+    !file.ends_with(".php")
+}
+
+/// Point every call of a name that several files define at the same one of them, unless
+/// the caller's own file is one: which came first depends on the order of the writes.
+/// A PHP caller means the PHP definition, if there is one.
+pub fn settle_shared_names(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TEMP TABLE shared_names(qname TEXT PRIMARY KEY, php TEXT, other TEXT);
+         INSERT INTO shared_names
+           SELECT qname, min(CASE WHEN file LIKE '%.php' THEN file END),
+                  min(CASE WHEN file NOT LIKE '%.php' THEN file END)
+             FROM nodes WHERE file != ''
+            GROUP BY qname
+           HAVING count(DISTINCT file) > 1 AND sum(file NOT LIKE '%.php') > 0;
+         CREATE TEMP TABLE moved_edges(edge INTEGER PRIMARY KEY, dst INTEGER);
+         INSERT OR IGNORE INTO moved_edges
+           SELECT edge, (SELECT t.id FROM nodes t WHERE t.qname = m.qname AND t.file = m.target
+                          ORDER BY t.start_line LIMIT 1)
+             FROM (SELECT e.id AS edge, s.qname, d.file,
+                          CASE WHEN c.file LIKE '%.php' THEN coalesce(s.php, s.other)
+                               ELSE s.other END AS target
+                     FROM shared_names s
+                     JOIN nodes d ON d.qname = s.qname AND d.file != ''
+                     JOIN edges e ON e.dst = d.id
+                     JOIN nodes c ON c.id = e.src
+                    WHERE c.file != d.file) m
+            WHERE m.target != m.file;
+         UPDATE OR REPLACE edges
+            SET dst = (SELECT m.dst FROM moved_edges m WHERE m.edge = edges.id)
+          WHERE id IN (SELECT edge FROM moved_edges);
+         DROP TABLE moved_edges;
+         DROP TABLE shared_names;",
+    )?;
+    Ok(())
 }
 
 /// Derive `TESTS` edges from already-written `CALLS` edges (build-plan S6 —
@@ -347,6 +445,9 @@ pub fn derive_test_edges(conn: &Connection) -> Result<usize> {
              OR n.file LIKE 'test/%' OR n.file LIKE '%/test/%'
              OR n.file LIKE 'Tests/%' OR n.file LIKE '%/Tests/%'
              OR n.qname LIKE '%Test::%' OR n.qname LIKE '%Test.%'
+             OR n.file GLOB '*_test.go' OR n.file GLOB '*_test.py'
+             OR n.file GLOB 'test_*.py' OR n.file GLOB '*/test_*.py'
+             OR n.file GLOB '*.test.[jt]s*' OR n.file GLOB '*.spec.[jt]s*'
            )",
         [],
     )?;

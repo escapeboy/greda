@@ -63,6 +63,18 @@ struct Subgraph: Decodable {
     let root_id: Int
     let nodes: [SubgraphNode]
     let edges: [SubgraphEdge]
+    /// Calls of the whole project. The edges here are a part of them, and many are clusters.
+    /// Absent on older fixtures.
+    let calls_by_provenance: [String: Int]?
+
+    /// The share of calls with one of these provenances.
+    func share(of provenances: Set<String>) -> Double {
+        let calls = calls_by_provenance
+            ?? Dictionary(edges.map { ($0.provenance, 1) }, uniquingKeysWith: +)
+        let total = calls.values.reduce(0, +)
+        let counted = calls.filter { provenances.contains($0.key) }.values.reduce(0, +)
+        return total == 0 ? 0 : Double(counted) / Double(total)
+    }
 }
 
 /// One `greda search` hit (`[{qname,file,score}]`).
@@ -158,12 +170,9 @@ struct ModuleNode: Decodable, Identifiable {
     /// to — the *real* subsystem grouping, distinct from the directory. nil when
     /// none of the module's symbols carry CALLS edges.
     let community: Int?
-    /// Engine-computed screen position (`greda_core::layout`). Present on
-    /// fixtures written after the x,y wire-contract item landed; absent/nil on
-    /// older fixtures, in which case `ForceGraph.swift` falls back to its own
-    /// deterministic Swift layout for this graph.
-    let x: Double?
-    let y: Double?
+    /// Row in the Overview map, 0 at the bottom, and the place in that row.
+    let layer: Int?
+    let order: Int?
 
     /// The synthetic bucket for calls whose target has no indexed file —
     /// third-party or (on a syntactic-only index) unresolved. Rendered
@@ -262,7 +271,7 @@ struct Project: Identifiable {
     let name: String
     let nodeCount: Int
     let lspFraction: Double // share of edges that are LSP-resolved
-    /// Share of edges resolved by framework knowledge (Laravel facade/Eloquent) —
+    /// Share of edges resolved from source (declared types, Laravel facade/Eloquent) —
     /// a tier below LSP but well above a bare-name syntactic guess.
     var facadeFraction: Double = 0
     /// Total resolved share (LSP + framework) — what the provenance bar reports.

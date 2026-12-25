@@ -72,9 +72,12 @@ fn search_tool() -> Tool {
 fn trace_tool() -> Tool {
     Tool::new(
         tools::TRACE,
-        "Traverse the graph: callers, callees, paths_between, blast_radius \
-         (changed symbols intersected with test coverage), or orphans. \
-         min_provenance filters textually-guessed edges out of impact analysis.",
+        "Who calls a symbol and from which lines (`callers`), what it calls \
+         (`callees`), how one reaches another (`paths_between`), what your edits \
+         put at risk (`blast_radius`: changed symbols, covering tests, callers left \
+         on removed code), or what nothing calls (`orphans`). Use `callers` before \
+         changing a signature: unlike grep it tells same-named methods of different \
+         classes apart.",
         schema_for::<TraceArgs>().input_schema,
     )
     .annotate(read_only())
@@ -83,8 +86,8 @@ fn trace_tool() -> Tool {
 fn read_tool() -> Tool {
     Tool::new(
         tools::READ,
-        "The symbol card: signature, body, docblock, callers, callees, and \
-         LSP-resolved types. An ambiguous name triggers elicitation, or returns \
+        "One symbol without reading its file: signature, body, docblock, and on \
+         request callers with their lines, callees, and LSP-resolved types. An ambiguous name triggers elicitation, or returns \
          the candidates, rather than a guess.",
         schema_for::<ReadArgs>().input_schema,
     )

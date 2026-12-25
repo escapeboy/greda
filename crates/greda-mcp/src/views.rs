@@ -11,7 +11,7 @@ use greda_core::graph::Store;
 use greda_core::model::Provenance;
 use greda_core::registry::{Project, file_in_repo};
 use greda_core::trace::{self, Direction};
-use greda_core::{Error, Result, community, index, routes, schema};
+use greda_core::{Error, Result, community, index, routes, schema, usages};
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Map, Value, json};
@@ -32,7 +32,7 @@ pub fn parse_floor(value: Option<&str>) -> Result<Provenance> {
     };
     Provenance::parse(value).ok_or_else(|| {
         invalid(format!(
-            "unknown min_provenance `{value}` (heuristic | syntactic | facade | lsp | runtime)"
+            "unknown min_provenance `{value}` (heuristic | syntactic | facade | typed | lsp | runtime)"
         ))
     })
 }
@@ -391,15 +391,13 @@ pub struct Candidate {
 pub fn resolve(conn: &Connection, name: &str) -> Result<Resolved> {
     let mut first = None;
     let mut candidates: Vec<Candidate> = Vec::new();
-    for id in trace::definitions(conn, name)? {
+    for (id, qname) in trace::labels(conn, name)? {
         let Some(s) = symbol(conn, id)? else { continue };
         first.get_or_insert(id);
-        if candidates.iter().all(|c| c.qname != s.qname) {
-            candidates.push(Candidate {
-                qname: s.qname,
-                file: s.file,
-            });
-        }
+        candidates.push(Candidate {
+            qname,
+            file: s.file,
+        });
     }
     Ok(match first {
         None => Resolved::Missing,
@@ -472,10 +470,10 @@ pub fn card(
         out["source"] = json!(lines.get(from - 1..to).map(|l| l.join("\n")));
     }
     if wants(ReadSection::Callers) {
-        put_walk(&mut out, "callers", conn, &s.qname, Direction::Callers)?;
+        put_callers(&mut out, store, project, &s.qname, 1, Provenance::Heuristic)?;
     }
     if wants(ReadSection::Callees) {
-        put_walk(&mut out, "callees", conn, &s.qname, Direction::Callees)?;
+        put_callees(&mut out, store, &s.qname, 1, Provenance::Heuristic)?;
     }
     if wants(ReadSection::Types) {
         let name = trace::local_name(&s.qname);
@@ -491,25 +489,98 @@ pub fn card(
     Ok(out)
 }
 
-fn put_walk(
+/// `callers`, `possible` and `templates` of `symbol` ([`usages`]).
+/// `hits` without what goes without saying: `exact` when it is,
+/// and `depth` in an answer one hop deep. An agent pays for each field it reads.
+fn brief(hits: impl serde::Serialize, depth: usize) -> Value {
+    let mut hits = json!(hits);
+    for hit in hits.as_array_mut().into_iter().flatten() {
+        if let Some(hit) = hit.as_object_mut() {
+            if hit.get("exact") == Some(&json!(true)) {
+                hit.remove("exact");
+            }
+            if depth == 1 {
+                hit.remove("depth");
+            }
+        }
+    }
+    hits
+}
+
+pub fn put_callers(
     out: &mut Value,
-    key: &str,
-    conn: &Connection,
-    qname: &str,
-    direction: Direction,
+    store: &Store,
+    project: &Project,
+    symbol: &str,
+    depth: usize,
+    floor: Provenance,
 ) -> Result<()> {
-    let walk = trace::walk(
-        conn,
-        qname,
-        direction,
-        1,
-        Provenance::Heuristic,
+    let found = usages::callers(
+        store.conn(),
+        &project.root,
+        symbol,
+        depth,
+        floor,
         TRACE_LIMIT,
     )?;
-    out[key] = json!(walk.hits);
-    if walk.truncated {
-        out[format!("{key}_truncated")] = json!(true);
+    out["callers"] = brief(&found.callers, depth);
+    out["callers_truncated"] = json!(found.truncated);
+    if !found.possible.is_empty() {
+        out["possible"] = brief(&found.possible, depth);
+        out["possible_note"] = json!(
+            "Same name, but the class of the object is not fully known. The code of each line usually tells."
+        );
     }
+    if !found.unplaced.is_empty() {
+        out["possible"] = json!(found.unplaced);
+        out["possible_note"] = json!(
+            "The symbol is not defined, but these call a method of this name that the code does not define either. After a rename or removal they are the calls left to change."
+        );
+    }
+    if !found.elsewhere.is_empty() {
+        let targets = found.elsewhere.iter().map(|e| {
+            let mut target = json!({ "target": e.target, "callers": e.callers });
+            if !e.defined {
+                target["defined"] = json!(false);
+            }
+            target
+        });
+        out["elsewhere"] = targets.collect();
+        if found.elsewhere_total > found.elsewhere.len() {
+            out["elsewhere_total"] = json!(found.elsewhere_total);
+        }
+        out["elsewhere_note"] = json!(
+            "Same name, placed on another class. If one could be this symbol, ask for the callers of that target."
+        );
+    }
+    if !found.templates.is_empty() {
+        out["templates"] = json!(found.templates);
+        if found.templates_total > found.templates.len() {
+            out["templates_total"] = json!(found.templates_total);
+        }
+        out["templates_note"] =
+            json!("Blade lines that name it, matched by text: the object can be another class.");
+    }
+    Ok(())
+}
+
+pub fn put_callees(
+    out: &mut Value,
+    store: &Store,
+    symbol: &str,
+    depth: usize,
+    floor: Provenance,
+) -> Result<()> {
+    let walk = trace::walk(
+        store.conn(),
+        symbol,
+        Direction::Callees,
+        depth,
+        floor,
+        TRACE_LIMIT,
+    )?;
+    out["callees"] = brief(&walk.hits, depth);
+    out["callees_truncated"] = json!(walk.truncated);
     Ok(())
 }
 
@@ -560,22 +631,17 @@ pub fn architecture(store: &Store, project: &Project) -> Result<Value> {
     let conn = store.conn();
     let mut languages: BTreeMap<String, usize> = BTreeMap::new();
     let mut packages: BTreeMap<String, usize> = BTreeMap::new();
-    for file in conn
+    let files: Vec<String> = conn
         .prepare("SELECT DISTINCT file FROM nodes WHERE file != ''")?
-        .query_map([], |r| r.get::<_, String>(0))?
-    {
-        let file = file?;
-        if let Some(lang) = greda_core::parse::Language::from_path(&file) {
+        .query_map([], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    let levels = greda_core::layout::module_levels(files.iter().map(String::as_str));
+    for file in &files {
+        if let Some(lang) = greda_core::parse::Language::from_path(file) {
             *languages.entry(format!("{lang:?}")).or_default() += 1;
         }
-        // Two levels: `app/Domain`, `crates/greda-core`.
-        let dirs: Vec<&str> = file.split('/').collect();
-        let package = dirs[..dirs.len() - 1]
-            .iter()
-            .take(2)
-            .copied()
-            .collect::<Vec<_>>()
-            .join("/");
+        // `app/Domain`, `crates/greda-core`.
+        let package = greda_core::layout::module_of(file, levels);
         *packages.entry(package).or_default() += 1;
     }
     let mut packages: Vec<_> = packages.into_iter().collect();
@@ -596,13 +662,13 @@ pub fn architecture(store: &Store, project: &Project) -> Result<Value> {
         .prepare(
             "SELECT dst.qname, dst.file, COUNT(DISTINCT e.src) AS callers
                FROM edges e JOIN nodes dst ON dst.id = e.dst
-              WHERE e.edge_type = 'CALLS'
+              WHERE e.edge_type = 'CALLS' AND dst.file != ''
               GROUP BY dst.id ORDER BY callers DESC, dst.qname LIMIT 12",
         )?
         .query_map([], |r| {
             Ok(json!({
                 "symbol": r.get::<_, String>(0)?,
-                "resolved": !r.get::<_, String>(1)?.is_empty(),
+                "file": r.get::<_, String>(1)?,
                 "inbound_calls": r.get::<_, i64>(2)?,
             }))
         })?
@@ -703,10 +769,13 @@ pub fn clusters_json(clusters: &[Cluster]) -> Value {
 
 /// Every handler a route names, as `Class::method`.
 pub fn route_handlers(root: &Path) -> Result<HashSet<String>> {
-    Ok(routes::extract(root)?
+    let mut used: HashSet<String> = routes::extract(root)?
         .into_iter()
         .map(|r| r.handler)
-        .collect())
+        .collect();
+    // The graph does not see `wire:click="approve"` or `{{ $order->total() }}`.
+    used.extend(usages::Templates::read(root).words().map(str::to_string));
+    Ok(used)
 }
 
 /// A route, its handler, and what the handler calls.

@@ -127,6 +127,7 @@ struct ContentView: View {
         // as a later patch". Forcing .dark made the light palette unreachable in
         // the shipped app — this lets the window follow the system appearance.
         .animation(Motion.pane, value: mode)
+        .onChange(of: client.currentProjectName) { selectedModuleId = nil }
         .onChange(of: client.subgraph?.root_id) { _, newRootId in
             // Every fresh load (initial fixture, "View" a project, or a re-root
             // via focus/search) selects the new root — the inspector always
@@ -237,7 +238,7 @@ struct ContentView: View {
             OverviewView(
                 graph: client.moduleGraph ?? ModuleGraph(modules: [], edges: [], overflow: 0, communities: nil, community_count: nil, indexed_at: nil),
                 onOpenModule: { entry in openInCallChain(entry) },
-                onSelectModule: { m in selectedModuleId = m.id },
+                onSelectModule: { m in selectedModuleId = m?.id },
                 selectedModuleId: selectedModuleId)
         } else if mode == .architecture {
             ArchitectureView(

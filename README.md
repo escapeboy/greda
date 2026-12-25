@@ -24,7 +24,7 @@ launch; one downloaded with `curl` runs. The Mac app is built from source.
 
 ```sh
 cargo install --path crates/greda-cli     # or: cargo build --release -p greda-cli
-greda index ~/code/shop --framework       # graph in ~/code/shop/.greda/shop.db
+greda index ~/code/shop                   # graph in ~/code/shop/.greda/shop.db
 greda search "order total" --project shop --repo ~/code/shop
 greda connect claude-code --print         # the MCP config; --write applies it
 ```
@@ -41,7 +41,14 @@ of every project it answers about up to date with the files.
 | `GREDA_ALLOWED_ROOT` | Only repositories below this directory can be indexed. |
 | `GREDA_WATCH=0` | Do not follow file changes. |
 
-Every edge says how it is known: `syntactic` (matched by name), `facade` (Laravel
+In PHP, each call points at the method it reaches when the source declares enough to
+tell: typed properties, parameters and returns, `new`, `app(X::class)`, Eloquent
+relations and casts, enums, `instanceof`. Nothing needs to be installed for that.
+`greda_trace` lists such callers with file, line and code. Calls on an object whose
+class is not declared come separately, as `possible`.
+
+Every edge says how it is known: `syntactic` (matched by name), `typed` (declared
+types in the source), `facade` (Laravel
 wiring), `lsp` (a language server or SCIP), `runtime` (seen in a trace). Name matches
 can be wrong, above all for common method names. Ask for `min_provenance` when it
 matters.

@@ -203,24 +203,17 @@ struct WirePos {
 /// `overflow` count.
 const MAX_ARCH_MODULES: usize = 40;
 
-/// Derive a module key from a repo-relative file path: the first two path
-/// segments joined (e.g. `app/Services/Foo/Bar.php` → `app/Services`,
-/// `app/Models/Song.php` → `app/Models`). Single-segment paths use the whole
-/// segment; file-less/external symbols collapse to `(external)`. Directory-based
-/// (not namespace-based) so it works for any language, and matches how a
-/// developer thinks about "the Services folder calls the Models folder".
-fn module_key(file: &str) -> String {
+/// The module of a repo-relative file: its directory ([`greda_core::layout::module_of`]).
+/// Files at the top share `(root)`; external symbols collapse to `(external)`.
+/// Directory-based (not namespace-based) so it works for any language, and matches how
+/// a developer thinks about "the Services folder calls the Models folder".
+fn module_key(file: &str, levels: usize) -> String {
     if file.is_empty() {
         return "(external)".to_string();
     }
-    let parts: Vec<&str> = Path::new(file)
-        .components()
-        .filter_map(|c| c.as_os_str().to_str())
-        .collect();
-    match parts.len() {
-        0 => "(external)".to_string(),
-        1 => parts[0].to_string(),
-        _ => format!("{}/{}", parts[0], parts[1]),
+    match greda_core::layout::module_of(file, levels) {
+        top if top.is_empty() => "(root)".to_string(),
+        module => module,
     }
 }
 
@@ -238,10 +231,15 @@ fn is_bare_name_stub(file: &str, qname: &str) -> bool {
 }
 
 /// The whole-project module graph: modules sized by symbol/file count, plus
-/// weighted inter-module CALLS edges. Computed over the ENTIRE db (every node
-/// and every CALLS edge), not the rooted call-chain subgraph — this is the
+/// weighted inter-module dependencies: calls, and references between files that
+/// name their target exactly (imports, route handlers). Computed over the ENTIRE db, not the rooted call-chain subgraph — this is the
 /// "from above" view the app never had before.
 fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<serde_json::Value> {
+    let all_files: Vec<String> = conn
+        .prepare("SELECT DISTINCT file FROM nodes WHERE file != ''")?
+        .query_map([], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+    let levels = greda_core::layout::module_levels(all_files.iter().map(String::as_str));
     // node id → (module, qname). One pass over all nodes.
     let mut node_module: BTreeMap<i64, String> = BTreeMap::new();
     let mut node_qname: BTreeMap<i64, String> = BTreeMap::new();
@@ -264,7 +262,7 @@ fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<se
             if is_bare_name_stub(&file, &qname) {
                 continue;
             }
-            let m = module_key(&file);
+            let m = module_key(&file, levels);
             node_module.insert(id, m.clone());
             node_qname.insert(id, qname);
             *symbols.entry(m.clone()).or_insert(0) += 1;
@@ -298,6 +296,24 @@ fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<se
             if sm == dm {
                 *internal.entry(sm.clone()).or_insert(0) += 1;
             } else {
+                *inter.entry((sm.clone(), dm.clone())).or_insert(0) += 1;
+            }
+        }
+    }
+
+    // A call is often known by a bare name only, which says nothing about modules.
+    // An import names the class, so it is what shows the structure.
+    {
+        let mut stmt = conn.prepare(
+            "SELECT e.src, e.dst FROM edges e JOIN nodes d ON d.id = e.dst
+              WHERE d.file != '' AND e.edge_type IN ('IMPORTS', 'HANDLES', 'INHERITS', 'IMPLEMENTS')",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+        for row in rows {
+            let (src, dst) = row?;
+            if let (Some(sm), Some(dm)) = (node_module.get(&src), node_module.get(&dst))
+                && sm != dm
+            {
                 *inter.entry((sm.clone(), dm.clone())).or_insert(0) += 1;
             }
         }
@@ -403,6 +419,12 @@ fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<se
         .map(|p| (p.id, (p.x, p.y)))
         .collect();
 
+    let rows: BTreeMap<i64, greda_core::layout::ModuleRow> =
+        greda_core::layout::module_layers(&module_graph)
+            .into_iter()
+            .map(|r| (r.id, r))
+            .collect();
+
     let module_json: Vec<_> = kept
         .iter()
         .enumerate()
@@ -418,6 +440,8 @@ fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<se
                 "community": module_community.get(m),
                 "x": x,
                 "y": y,
+                "layer": rows[&(i as i64)].layer,
+                "order": rows[&(i as i64)].order,
             })
         })
         .collect();
@@ -505,6 +529,12 @@ pub fn run(
     edges.retain(|e| e.src != e.dst);
     anyhow::ensure!(!edges.is_empty(), "no CALLS edges in {db} — index first");
 
+    // Of the whole project: the clusters below stand for calls of any provenance.
+    let mut calls_by_provenance: BTreeMap<&str, usize> = BTreeMap::new();
+    for e in &edges {
+        *calls_by_provenance.entry(&e.provenance).or_default() += 1;
+    }
+
     // Undirected adjacency over the CALLS subgraph (call chain = callers + callees).
     let mut adj: BTreeMap<i64, BTreeSet<i64>> = BTreeMap::new();
     for e in &edges {
@@ -512,7 +542,12 @@ pub fn run(
         adj.entry(e.dst).or_default().insert(e.src);
     }
 
-    // Choose a root: the requested qname, else the highest-degree node (a hub —
+    let located: BTreeSet<i64> = conn
+        .prepare("SELECT id FROM nodes WHERE file != ''")?
+        .query_map([], |r| r.get(0))?
+        .collect::<std::result::Result<_, _>>()?;
+
+    // Choose a root: the requested qname, else the highest-degree node of the project (a hub —
     // the most useful "what calls this and what does it call" centre). Ties break
     // by ascending id so the selection is deterministic.
     let root_id = match &root {
@@ -525,9 +560,11 @@ pub fn run(
             .with_context(|| format!("root qname `{qname}` not found in db"))?,
         None => *adj
             .iter()
+            // `is_null` has more callers than anything, and says nothing about the project.
+            .filter(|(id, _)| located.contains(id) || located.is_empty())
             .max_by(|a, b| a.1.len().cmp(&b.1.len()).then(b.0.cmp(a.0)))
             .map(|(id, _)| id)
-            .expect("adjacency non-empty (edges non-empty)"),
+            .expect("every edge starts at a located node"),
     };
 
     // Deterministic BFS from the root, capped at `max_nodes`.
@@ -624,6 +661,7 @@ pub fn run(
     let subgraph_doc = json!({
         "root": nodes.get(&root_id).map(|n| &n.qname),
         "root_id": root_id,
+        "calls_by_provenance": calls_by_provenance,
         "nodes": node_json,
         "edges": edge_json,
     });
@@ -703,6 +741,7 @@ fn parse_provenance(s: &str) -> Provenance {
     match s {
         "heuristic" => Provenance::Heuristic,
         "facade" => Provenance::Facade,
+        "typed" => Provenance::Typed,
         "lsp" => Provenance::Lsp,
         "runtime" => Provenance::Runtime,
         _ => Provenance::Syntactic,
@@ -716,4 +755,54 @@ fn write_json<T: Serialize>(path: &str, value: &T) -> Result<()> {
     std::fs::write(path, serde_json::to_string_pretty(value)?)
         .with_context(|| format!("write {path}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn modules_are_directories() {
+        for (file, module) in [
+            ("app/Models/Song.php", "app/Models"),
+            ("app/Http/Api/Song.php", "app/Http"),
+            ("config/app.php", "config"),
+            ("main.go", "(root)"),
+            ("", "(external)"),
+        ] {
+            assert_eq!(module_key(file, 2), module);
+        }
+    }
+
+    #[test]
+    fn imports_connect_modules() {
+        let repo = tempfile::tempdir().unwrap();
+        for (file, src) in [
+            (
+                "app/Models/Song.php",
+                "<?php namespace App\\Models; class Song {}",
+            ),
+            (
+                "app/Http/Page.php",
+                "<?php namespace App\\Http; use App\\Models\\Song; class Page {}",
+            ),
+        ] {
+            let path = repo.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, src).unwrap();
+        }
+        let mut store = Store::open_in_memory().unwrap();
+        greda_core::index::index_project(repo.path(), &mut store).unwrap();
+        let graph = architecture_graph(store.conn(), 1.0).unwrap();
+        let module = |name: &str| {
+            let all = graph["modules"].as_array().unwrap();
+            all.iter().find(|m| m["name"] == name).unwrap().clone()
+        };
+        let (http, models) = (module("app/Http"), module("app/Models"));
+        assert_eq!(
+            graph["edges"],
+            json!([{ "from": http["id"], "to": models["id"], "weight": 1 }])
+        );
+        assert_eq!((&http["layer"], &models["layer"]), (&json!(1), &json!(0)));
+    }
 }

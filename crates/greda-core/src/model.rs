@@ -25,6 +25,9 @@ pub enum Provenance {
     /// Framework-aware static rewrite (Laravel facade/container/Eloquent maps) —
     /// more trustworthy than a bare-name guess, less than a real language server.
     Facade,
+    /// The receiver's type is declared in the source: a typed property or parameter,
+    /// `new X`, a return type, an Eloquent relation.
+    Typed,
     /// A real language server, resolved lazily and cached by content hash.
     Lsp,
     /// OTel trace ingestion. Optional, highest confidence.
@@ -38,6 +41,7 @@ impl Provenance {
             Provenance::Heuristic => "heuristic",
             Provenance::Syntactic => "syntactic",
             Provenance::Facade => "facade",
+            Provenance::Typed => "typed",
             Provenance::Lsp => "lsp",
             Provenance::Runtime => "runtime",
         }
@@ -49,6 +53,7 @@ impl Provenance {
             "heuristic" => Provenance::Heuristic,
             "syntactic" => Provenance::Syntactic,
             "facade" => Provenance::Facade,
+            "typed" => Provenance::Typed,
             "lsp" => Provenance::Lsp,
             "runtime" => Provenance::Runtime,
             _ => return None,
@@ -189,10 +194,17 @@ pub struct EdgeRecord {
     pub dst_qname: String,
     pub edge_type: EdgeType,
     pub provenance: Provenance,
-    /// Match confidence in `[0.0, 1.0]`. Cross-service `HTTP_CALLS` is
+    /// Match confidence in `[0.0, 1.0]`. A call outside PHP that is written `other.name()`
+    /// has [`QUALIFIED_CALL`], one written `name()` has 1, and a caller that writes both
+    /// has [`BOTH_WAYS`]. Cross-service `HTTP_CALLS` is
     /// probabilistic; the number is exposed, not hidden.
     pub confidence: f32,
 }
+
+/// See [`EdgeRecord::confidence`].
+pub const QUALIFIED_CALL: f32 = 0.5;
+/// See [`EdgeRecord::confidence`].
+pub const BOTH_WAYS: f32 = 0.75;
 
 /// The unit written to the streaming graph writer over the bounded channel.
 /// Never accumulate these in memory — batch-insert and drop. (Architecture:

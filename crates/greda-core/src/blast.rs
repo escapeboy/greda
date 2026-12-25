@@ -12,6 +12,8 @@
 //! *"3 symbols changed. 2 are covered by 6 tests. `X` has no coverage at all
 //! and 14 inbound call sites."*
 
+use crate::usages::Definition;
+use std::collections::HashMap;
 use std::path::Path;
 
 use rusqlite::Connection;
@@ -23,14 +25,40 @@ use crate::index;
 use crate::model::Provenance;
 
 /// One changed symbol's blast radius.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct SymbolImpact {
     pub qname: String,
     pub file: String,
     /// Distinct callers (inbound `CALLS`, any provenance).
     pub inbound_calls: u64,
+    /// Further callers of a method with this name, on an object of unknown class.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub possible_calls: u64,
+    /// Lines in Blade views that name it.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub template_uses: u64,
     /// Distinct test symbols reaching this one via a `TESTS` edge, sorted.
     pub covering_tests: Vec<String>,
+    /// Tests that call something of this name, which may be another definition.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub possible_tests: Vec<String>,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+/// A definition the change took away, and what may still call it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Removed {
+    pub qname: String,
+    pub file: String,
+    /// Calls of this name that reach nothing the repository defines; at most
+    /// [`crate::usages::UNPLACED_LISTED`].
+    pub still_called_from: Vec<crate::usages::Caller>,
+    pub callers_total: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub template_uses: u64,
 }
 
 impl SymbolImpact {
@@ -43,6 +71,9 @@ impl SymbolImpact {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BlastRadius {
     pub changed_symbols: Vec<SymbolImpact>,
+    /// Removed or renamed definitions that something may still call.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<Removed>,
     pub sentence: String,
 }
 
@@ -59,6 +90,18 @@ pub fn compute_since(
     store: &mut Store,
     since: Option<&str>,
     floor: Provenance,
+) -> Result<BlastRadius> {
+    compute_with(root, store, since, floor, |_, _| Ok(()))
+}
+
+/// [`compute_since`], with a further pass over the files whose graph was out of date
+/// ([`index::refresh_with`]).
+pub fn compute_with(
+    root: &Path,
+    store: &mut Store,
+    since: Option<&str>,
+    floor: Provenance,
+    pass: impl FnOnce(&mut Store, &[String]) -> Result<()>,
 ) -> Result<BlastRadius> {
     let git = |e: &dyn std::fmt::Display| Error::Git(e.to_string());
     let repo = gix::open(root).map_err(|e| git(&e))?;
@@ -78,7 +121,15 @@ pub fn compute_since(
             let committed = repo
                 .diff_tree_to_tree(Some(&base), Some(&head), None)
                 .map_err(|e| git(&e))?;
-            changed_files.extend(committed.iter().map(|c| c.location().to_string()));
+            for change in &committed {
+                if let gix::diff::tree_with_rewrites::Change::Rewrite {
+                    source_location, ..
+                } = change
+                {
+                    changed_files.push(source_location.to_string());
+                }
+                changed_files.push(change.location().to_string());
+            }
             changed_files.sort();
             changed_files.dedup();
             Some(base)
@@ -86,57 +137,166 @@ pub fn compute_since(
     };
     changed_files.retain(|f| index::is_indexed_path(f));
 
+    // Bring the graph up to date with the working tree BEFORE mapping line ranges to
+    // symbols, so `start_line`/`end_line` match the diff's "after" side.
+    if index::stale_files(root, store)?.is_some() {
+        index::refresh_with(root, store, pass)?;
+    } else {
+        index::reindex_files(root, &changed_files, store)?;
+        pass(store, &changed_files)?;
+    }
     let mut changed_ranges: Vec<(String, u32, u32)> = Vec::new();
+    let mut gone: Vec<(String, String)> = Vec::new();
     for file in &changed_files {
-        // Bring the graph up to date with the working tree BEFORE mapping line
-        // ranges to symbols, so `start_line`/`end_line` match the diff's
-        // "after" side (this is also exactly the S6 incremental reparse path).
-        index::reindex_file(root, file, store)?;
-        for (lo, hi) in changed_line_ranges(root, base.as_ref(), file)? {
+        let before = blob_text(base.as_ref(), file)?.unwrap_or_default();
+        let after = crate::registry::file_in_repo(root, file)
+            .and_then(|p| std::fs::read(p).ok())
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default();
+        for (lo, hi) in changed_line_ranges(&before, &after) {
             changed_ranges.push((file.clone(), lo, hi));
         }
+        let left = index::defined_in(&after, file);
+        let mut lost: Vec<String> = index::defined_in(&before, file)
+            .into_iter()
+            .filter(|qname| !left.contains(qname))
+            .collect();
+        lost.sort();
+        gone.extend(lost.into_iter().map(|qname| (qname, file.clone())));
     }
 
     let symbols = symbols_touching(store.conn(), &changed_ranges)?;
+    let resolved = crate::trace::calls_resolved(store.conn())?;
+    let templates = crate::usages::Templates::read(root);
+    let mut lines = crate::usages::Files::new(root);
+    let mut by_name = HashMap::new();
     let mut changed_symbols = Vec::with_capacity(symbols.len());
     for (qname, file) in symbols {
-        // The syntactic-tier `CALLS`/`TESTS` edges the extractor emits are keyed
-        // by the BARE call-site name (`queries/php.scm`'s `member_call_expression`
-        // / `scoped_call_expression` captures only the method name, never the
-        // receiver) — resolving `$obj->method()` to its qualified definition is
-        // the S4 LSP lane's job, not this syntactic pass's. `blast_radius`
-        // therefore looks up inbound edges by the changed symbol's own local
-        // name (the part after the last `::`), matching how those edges are
-        // actually keyed today. This can over-count if two classes share a
-        // method name — an honest limitation of the current tier, not hidden.
+        // A call that names no class is keyed by the bare method name. In a resolved
+        // graph those are calls nobody could place, so they are counted apart;
+        // otherwise they are all there is.
         let local = local_name(&qname);
-        // Resolved (`facade` / `lsp`) edges carry the full qname instead, so both
-        // spellings count.
-        let inbound_calls = inbound(store.conn(), &qname, local, "CALLS", floor)?.len() as u64;
-        let mut covering_tests =
-            inbound(store.conn(), &qname, local, "TESTS", Provenance::Heuristic)?;
-        covering_tests.sort();
+        let mut apart = resolved && qname.contains("::");
+        let mut tests_apart = apart;
+        let mut calls = inbound(store.conn(), &qname, local, "CALLS", floor)?;
+        let mut tests = inbound(store.conn(), &qname, local, "TESTS", Provenance::Heuristic)?;
+        if crate::graph::names_are_per_file(&file) {
+            if by_name.is_empty() {
+                by_name = definitions_by_name(store.conn())?;
+            }
+            let mut all = by_name.get(local).cloned().unwrap_or_default();
+            for d in &mut all {
+                d.method |= lines.is_go_method(&d.file, local);
+            }
+            let target = Definition {
+                file: file.clone(),
+                qname: qname.clone(),
+                method: qname != local || lines.is_go_method(&file, local),
+            };
+            apart = all.len() > 1;
+            tests_apart = true;
+            // A test has to be for this very definition even where the name is the only one
+            // here: `json.dumps()` is a call of the library.
+            let shared = calls.iter_mut().filter(|_| apart);
+            for c in shared.chain(&mut tests) {
+                // An edge to `Order.total` itself comes from a language server.
+                if c.exact && qname != local {
+                    continue;
+                }
+                if target.method {
+                    c.exact = false;
+                    continue;
+                }
+                let call =
+                    lines.written(store.conn(), &c.qname, &c.file, local, c.plain, c.qualified)?;
+                c.exact = lines.means(&c.file, &call, &target, &all);
+            }
+        }
+        let (inbound_calls, possible_calls) = count(&calls, apart);
+        let (covering, possible): (Vec<Inbound>, Vec<Inbound>) =
+            tests.into_iter().partition(|c| c.exact || !tests_apart);
+        let names = |tests: Vec<Inbound>| {
+            let mut names: Vec<String> = tests.into_iter().map(|c| c.qname).collect();
+            names.sort();
+            names
+        };
+        let template_uses = template_uses(&templates, &qname);
         changed_symbols.push(SymbolImpact {
             qname,
             file,
             inbound_calls,
-            covering_tests,
+            possible_calls,
+            template_uses,
+            covering_tests: names(covering),
+            possible_tests: names(possible),
         });
     }
     changed_symbols.sort_by(|a, b| a.qname.cmp(&b.qname));
 
-    let sentence = sentence_for(&changed_symbols);
+    let mut removed = Vec::new();
+    for (qname, file) in gone {
+        // Moved to another file: nothing is missing.
+        if located(store.conn(), &qname)? {
+            continue;
+        }
+        let (still_called_from, callers_total) =
+            crate::usages::unplaced(store.conn(), &mut lines, &qname)?;
+        let template_uses = template_uses(&templates, &qname);
+        if !still_called_from.is_empty() || template_uses > 0 {
+            removed.push(Removed {
+                qname,
+                file,
+                still_called_from,
+                callers_total,
+                template_uses,
+            });
+        }
+    }
+
+    let mut sentence = sentence_for(&changed_symbols);
+    for r in &removed {
+        sentence.push_str(&format!(
+            " `{}` is gone, but {} caller{} and {} template line{} may still use it.",
+            r.qname,
+            r.callers_total,
+            plural(r.callers_total),
+            r.template_uses,
+            plural(r.template_uses as usize),
+        ));
+    }
     Ok(BlastRadius {
         changed_symbols,
+        removed,
         sentence,
     })
 }
 
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
+}
+
+fn count(callers: &[Inbound], apart: bool) -> (u64, u64) {
+    let exact = callers.iter().filter(|c| c.exact || !apart).count();
+    (exact as u64, (callers.len() - exact) as u64)
+}
+
+fn template_uses(templates: &crate::usages::Templates, qname: &str) -> u64 {
+    match qname.rsplit_once("::") {
+        Some((_, method)) => templates.uses(method).len() as u64,
+        None => 0,
+    }
+}
+
+fn located(conn: &Connection, qname: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM nodes WHERE qname = ?1 AND file != '')",
+        [qname],
+        |r| r.get(0),
+    )?)
+}
+
 /// Repo-relative paths of tracked files with uncommitted content modifications
-/// (working tree vs the index, which — absent a staged-but-uncommitted change —
-/// is working tree vs `HEAD`). Additions/deletions/renames are out of scope for
-/// v1: `blast_radius` answers "what does this EDIT put at risk", and a changed
-/// existing symbol is the dominant case that primitive exists for.
+/// (staged or not). Untracked files are left out: nothing depends on them yet.
 fn changed_tracked_files(repo: &gix::Repository) -> Result<Vec<String>> {
     let mut files = Vec::new();
     let platform = repo
@@ -148,39 +308,40 @@ fn changed_tracked_files(repo: &gix::Repository) -> Result<Vec<String>> {
         .map_err(|e| Error::Git(e.to_string()))?;
     for item in iter {
         let item = item.map_err(|e| Error::Git(e.to_string()))?;
-        if let gix::status::Item::IndexWorktree(gix::status::index_worktree::Item::Modification {
-            rela_path,
-            ..
-        }) = item
-        {
-            files.push(rela_path.to_string());
+        match item {
+            gix::status::Item::IndexWorktree(gix::status::index_worktree::Item::Modification {
+                rela_path,
+                ..
+            }) => files.push(rela_path.to_string()),
+            gix::status::Item::TreeIndex(change) => {
+                if let gix::diff::index::ChangeRef::Rewrite {
+                    source_location, ..
+                } = &change
+                {
+                    files.push(source_location.to_string());
+                }
+                files.push(change.location().to_string());
+            }
+            _ => {}
         }
     }
+    files.sort();
+    files.dedup();
     Ok(files)
 }
 
-/// The changed (1-indexed, inclusive) line ranges in `rel_file`'s CURRENT
-/// (working-tree) content, relative to its blob in the `base` tree. A pure-removal hunk
-/// (nothing left in the current file) is skipped — there is no "after" home to
-/// attribute it to; the surrounding symbol's other hunks (if any) still count.
-fn changed_line_ranges(
-    root: &Path,
-    base: Option<&gix::Tree<'_>>,
-    rel_file: &str,
-) -> Result<Vec<(u32, u32)>> {
-    let after = crate::registry::file_in_repo(root, rel_file)
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .unwrap_or_default();
-    let before = blob_text(base, rel_file)?.unwrap_or_default();
-
-    let input = gix::diff::blob::InternedInput::new(before.as_str(), after.as_str());
+/// The changed (1-indexed, inclusive) line ranges of `after`. Where lines were only
+/// removed, that is the pair of lines around the gap, which lies inside a symbol if the
+/// removed lines did.
+fn changed_line_ranges(before: &str, after: &str) -> Vec<(u32, u32)> {
+    let input = gix::diff::blob::InternedInput::new(before, after);
     let diff = gix::diff::blob::Diff::compute(gix::diff::blob::Algorithm::Histogram, &input);
-
-    Ok(diff
-        .hunks()
-        .filter(|h| !h.after.is_empty())
-        .map(|h| (h.after.start + 1, h.after.end))
-        .collect())
+    diff.hunks()
+        .map(|h| match h.after.is_empty() {
+            false => (h.after.start + 1, h.after.end),
+            true => (h.after.start, h.after.start + 1),
+        })
+        .collect()
 }
 
 /// `rel_file`'s content in `base`, or `None` if it doesn't exist there (a new
@@ -199,10 +360,9 @@ fn blob_text(base: Option<&gix::Tree<'_>>, rel_file: &str) -> Result<Option<Stri
     Ok(Some(String::from_utf8_lossy(&obj.data).into_owned()))
 }
 
-/// The single most specific definition (`Function`/`Method`/`Class`-like) whose
-/// span overlaps each of `ranges` — the innermost enclosing symbol (smallest
-/// span), not every enclosing one, so an edit inside a method reports that
-/// method, not also the class around it. Deduplicated by qname.
+/// The most specific definitions (`Function`/`Method`/`Class`-like) each of `ranges`
+/// touches. An edit inside a method reports that method, not also the class around it;
+/// one that spans several methods reports them all. Deduplicated by qname.
 fn symbols_touching(
     conn: &Connection,
     ranges: &[(String, u32, u32)],
@@ -210,19 +370,26 @@ fn symbols_touching(
     let mut out = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut stmt = conn.prepare(
-        "SELECT qname FROM nodes
+        "SELECT qname, start_line, end_line FROM nodes
          WHERE file = ?1 AND label IN ('Function', 'Method', 'Class')
            AND NOT (end_line < ?2 OR start_line > ?3)
-         ORDER BY (end_line - start_line) ASC
-         LIMIT 1",
+         ORDER BY (end_line - start_line) ASC",
     )?;
     for (file, lo, hi) in ranges {
-        let qnames: Vec<String> = stmt
-            .query_map(rusqlite::params![file, lo, hi], |r| r.get(0))?
+        let found: Vec<(String, u32, u32)> = stmt
+            .query_map(rusqlite::params![file, lo, hi], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
             .collect::<std::result::Result<_, _>>()?;
-        for qname in qnames {
-            if seen.insert(qname.clone()) {
-                out.push((qname, file.clone()));
+        for (i, (qname, start, end)) in found.iter().enumerate() {
+            // It holds a smaller definition that is already reported.
+            let outer = found[..i].iter().any(|(_, s, e)| start <= s && e <= end);
+            let place = match crate::graph::names_are_per_file(file) {
+                true => file.as_str(),
+                false => "",
+            };
+            if !outer && seen.insert((qname.clone(), place)) {
+                out.push((qname.clone(), file.clone()));
             }
         }
     }
@@ -241,17 +408,50 @@ fn local_name(qname: &str) -> &str {
         .unwrap_or(qname)
 }
 
-/// Qualified names of the distinct symbols reaching `qname` (or its bare `local`
-/// name) via an inbound edge of `edge_type` at `floor` or better.
+/// The definitions outside PHP, by the bare name a call says.
+fn definitions_by_name(conn: &Connection) -> Result<HashMap<String, Vec<Definition>>> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT qname, file FROM nodes
+          WHERE file NOT IN ('', qname) AND file NOT LIKE '%.php' ORDER BY file, qname",
+    )?;
+    let mut out: HashMap<String, Vec<Definition>> = HashMap::new();
+    for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))? {
+        let (qname, file) = row?;
+        let name = local_name(&qname).to_string();
+        let method = qname.contains('.');
+        let definition = Definition {
+            file,
+            qname,
+            method,
+        };
+        out.entry(name).or_default().push(definition);
+    }
+    Ok(out)
+}
+
+struct Inbound {
+    qname: String,
+    file: String,
+    /// The edge goes to the full name, not to the bare one.
+    exact: bool,
+    /// Written `name()`.
+    plain: bool,
+    /// Written `other.name()`.
+    qualified: bool,
+}
+
+/// The distinct symbols reaching `qname` (or its bare `local` name) via an inbound edge
+/// of `edge_type` at `floor` or better.
 fn inbound(
     conn: &Connection,
     qname: &str,
     local: &str,
     edge_type: &str,
     floor: Provenance,
-) -> Result<Vec<String>> {
+) -> Result<Vec<Inbound>> {
     let mut stmt = conn.prepare_cached(
-        "SELECT DISTINCT e.src, src.qname, e.provenance FROM edges e
+        "SELECT DISTINCT e.src, src.qname, e.provenance, dst.qname = ?1, src.file,
+                e.confidence > 0.5, e.confidence < 1 FROM edges e
          JOIN nodes dst ON dst.id = e.dst
          JOIN nodes src ON src.id = e.src
          WHERE dst.qname IN (?1, ?2) AND e.edge_type = ?3",
@@ -259,15 +459,25 @@ fn inbound(
     let rows = stmt.query_map(rusqlite::params![qname, local, edge_type], |r| {
         Ok((
             r.get::<_, i64>(0)?,
-            r.get::<_, String>(1)?,
             r.get::<_, String>(2)?,
+            Inbound {
+                qname: r.get(1)?,
+                exact: r.get(3)?,
+                file: r.get(4)?,
+                plain: r.get(5)?,
+                qualified: r.get(6)?,
+            },
         ))
     })?;
-    let mut seen = std::collections::BTreeMap::new();
+    let mut seen = std::collections::BTreeMap::<i64, Inbound>::new();
     for row in rows {
-        let (id, name, provenance) = row?;
+        let (id, provenance, caller) = row?;
         if floor.admits(&provenance) {
-            seen.insert(id, name);
+            let (exact, plain, qualified) = (caller.exact, caller.plain, caller.qualified);
+            let known = seen.entry(id).or_insert(caller);
+            known.exact |= exact;
+            known.plain |= plain;
+            known.qualified |= qualified;
         }
     }
     Ok(seen.into_values().collect())
@@ -302,10 +512,19 @@ fn sentence_for(symbols: &[SymbolImpact]) -> String {
     } else {
         for s in &uncovered {
             sentence.push_str(&format!(
-                " `{}` has no coverage at all and {} inbound call site{}.",
+                " `{}` {} {} inbound call site{}{}.",
                 s.qname,
+                match s.possible_tests.len() {
+                    0 => "has no coverage at all and".to_string(),
+                    1 => "may be covered by 1 test, which calls that name, and has".to_string(),
+                    n => format!("may be covered by {n} tests, which call that name, and has"),
+                },
                 s.inbound_calls,
                 if s.inbound_calls == 1 { "" } else { "s" },
+                match s.possible_calls {
+                    0 => String::new(),
+                    n => format!(" ({n} more possible)"),
+                },
             ));
         }
     }

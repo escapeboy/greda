@@ -40,7 +40,7 @@ Collapses `index_repository` + `list_projects` + `delete_project` + `index_statu
 { "action": "index" | "list" | "status" | "delete" | "forget",
   "path": "/abs/path",          // index
   "project": "laravel",         // status | delete | forget
-  "mode": "fast" | "full" }     // structural graph, or + framework resolution
+  "mode": "fast" | "full" }     // full (default) also resolves PHP calls by declared type
 ```
 
 `index` runs in the background and streams `notifications/progress`. It answers when a small repository is done, or after 10 s (1 s without a session) with `status: "indexing"`; `status` then follows the run. The old graph answers until the new one is complete. Afterwards the server watches the repository and refreshes the graph on every change (`GREDA_WATCH=0` turns that off). `GREDA_ALLOWED_ROOT` limits which directories an agent may index. **Upstream blocks the agent for three minutes on a large repo.** Unacceptable.
@@ -85,9 +85,15 @@ Collapses `trace_path` + `detect_changes` + dead-code. Traversal is one concept;
   "max_callers": 60 }              // with resolve: caller fan-out cap
 ```
 
-**`blast_radius`** = upstream's `detect_changes`, plus the thing they stop one step short of: **intersect with `TESTS` edges.** Output:
+**`callers`** answers with places, not only names: each caller has `calls`, the lines that make the call. The answer has four parts. `results` are calls resolved to this symbol. `possible` are calls of a method with this name on an object whose class the code does not declare. `elsewhere` names the other classes on which calls of the same name were placed, with a count, in case one was placed wrongly. `templates` are Blade lines that name it. When the symbol is not defined (it was just renamed or removed), `possible` lists the calls left behind. An ambiguous short name returns the candidates. Outside PHP, functions that share a name in several files are told apart as `scripts/build.py::main`; calls are matched by name there, and what cannot be told apart is listed as `possible`, or with `exact: false` among the callees.
+
+**`orphans`** leaves out the methods Laravel and Livewire call by name (`handle`, `mount`, `rules`), even when they are unused.
+
+**`blast_radius`** = upstream's `detect_changes`, plus the thing they stop one step short of: **intersect with `TESTS` edges.** Outside PHP a test covers a function only if its imports lead there; tests that merely call the same name, and tests of a method, are listed as `possible_tests`. Output:
 
 > *"You changed 3 symbols. 2 are covered by 6 tests. `OrderService::recalculate` has **no test coverage at all** and 14 inbound call sites."*
+
+It covers staged and unstaged edits, and every symbol an edit touches. `removed` lists the definitions the change took away, with the calls that still use them.
 
 That is the sentence a reviewer actually wants, and it is the primitive FleetQ's approval gate needs.
 

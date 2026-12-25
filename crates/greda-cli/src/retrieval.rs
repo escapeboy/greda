@@ -49,51 +49,140 @@ pub fn run_search(db: &Path, query: &str, mode: &str, k: usize) -> Result<()> {
     Ok(())
 }
 
-/// `greda trace` — print callers or callees of `symbol` as a JSON array.
-pub fn run_trace(db: &Path, symbol: &str, mode: &str) -> Result<()> {
+/// Most hits `trace` and `explain` list.
+const LIMIT: usize = 1000;
+
+/// The repository a graph belongs to: `--repo`, or the parent of its `.greda`.
+fn repo_of(db: &Path, repo: Option<&str>) -> PathBuf {
+    let beside = || Some(db.parent()?.parent()?.to_path_buf());
+    repo.map(PathBuf::from)
+        .or_else(beside)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// The one symbol `name` means. Several is an error that lists them.
+fn one_symbol(store: &Store, name: &str) -> Result<String> {
     use greda_core::trace;
+    let conn = store.conn();
+    let symbol = trace::canonical(conn, name)?;
+    let labels = trace::labels(conn, &symbol)?;
+    let mut candidates: Vec<String> = labels.into_iter().map(|(_, label)| label).collect();
+    if candidates.len() > 1 {
+        let more = candidates.len().saturating_sub(25);
+        candidates.truncate(25);
+        let more = match more {
+            0 => String::new(),
+            n => format!("\n  … and {n} more"),
+        };
+        anyhow::bail!(
+            "`{name}` names several symbols:\n  {}{more}",
+            candidates.join("\n  ")
+        );
+    }
+    Ok(symbol)
+}
+
+/// `greda trace` — print callers or callees of `symbol` as a JSON array.
+pub fn run_trace(db: &Path, repo: Option<&str>, symbol: &str, mode: &str) -> Result<()> {
+    use greda_core::{model::Provenance, trace, usages};
     let store = open(db)?;
+    let symbol = one_symbol(&store, symbol)?;
     let hits = match mode {
-        "callers" => trace::callers(store.conn(), symbol)?,
-        "callees" => trace::callees(store.conn(), symbol)?,
+        "callers" => {
+            let root = repo_of(db, repo);
+            let found = usages::callers(
+                store.conn(),
+                &root,
+                &symbol,
+                1,
+                Provenance::Heuristic,
+                LIMIT,
+            )?;
+            for e in &found.elsewhere {
+                eprintln!(
+                    "same name, other class: {} ({} callers)",
+                    e.target, e.callers
+                );
+            }
+            if found.elsewhere_total > found.elsewhere.len() {
+                eprintln!("{} such classes in all", found.elsewhere_total);
+            }
+            for t in &found.templates {
+                eprintln!(
+                    "in a template, by name: {}:{}  {}",
+                    t.file, t.line.line, t.line.code
+                );
+            }
+            if found.templates_total > found.templates.len() {
+                eprintln!("{} such template lines in all", found.templates_total);
+            }
+            let certain = found.callers.iter().map(|u| (u, true));
+            let hits: Vec<_> = certain
+                .chain(found.possible.iter().map(|u| (u, false)))
+                .map(|(u, certain)| {
+                    json!({
+                        "qname": u.hit.hit.qname, "file": u.hit.hit.file,
+                        "provenance": u.hit.hit.provenance, "certain": certain, "calls": u.calls,
+                    })
+                })
+                .collect();
+            hits
+        }
+        "callees" => trace::callees(store.conn(), &symbol)?
+            .iter()
+            .map(|h| json!({ "qname": h.qname, "file": h.file, "provenance": h.provenance }))
+            .collect(),
         other => anyhow::bail!("unknown --mode `{other}` (callers | callees)"),
     };
-    let arr: Vec<_> = hits
-        .iter()
-        .map(|h| json!({ "qname": h.qname, "file": h.file, "provenance": h.provenance }))
-        .collect();
-    println!("{}", serde_json::to_string(&arr)?);
+    println!("{}", serde_json::to_string(&hits)?);
     Ok(())
 }
 
-/// `greda explain <symbol>` — the symbol's callers and callees in one view, with
-/// the provenance tag inline on every connection. Human tree by default; `--json`
-/// emits the structured `Explanation`.
-pub fn run_explain(db: &Path, symbol: &str, as_json: bool) -> Result<()> {
-    use greda_core::trace;
+/// `greda explain <symbol>` — the symbol's callers, with the calling lines, and its
+/// callees. Text by default; `--json` emits the structured form.
+pub fn run_explain(db: &Path, repo: Option<&str>, symbol: &str, as_json: bool) -> Result<()> {
+    use greda_core::{model::Provenance, trace, usages};
     let store = open(db)?;
-    let ex = trace::explain(store.conn(), symbol)?;
+    let symbol = one_symbol(&store, symbol)?;
     if as_json {
-        println!("{}", serde_json::to_string(&ex)?);
+        let explanation = trace::explain(store.conn(), &symbol)?;
+        println!("{}", serde_json::to_string(&explanation)?);
         return Ok(());
     }
-    println!("{}", ex.qname);
-    if !ex.file.is_empty() {
-        println!("  file:   {}", ex.file);
+    let root = repo_of(db, repo);
+    let found = usages::callers(
+        store.conn(),
+        &root,
+        &symbol,
+        1,
+        Provenance::Heuristic,
+        LIMIT,
+    )?;
+    let callees = trace::callees(store.conn(), &symbol)?;
+    println!("{}", found.symbol);
+    let list = |title: &str, usages: &[usages::Usage]| {
+        println!("{title} ({}):", usages.len());
+        for u in usages {
+            let hit = &u.hit.hit;
+            println!("  {} [{}]", hit.qname, hit.provenance);
+            for l in &u.calls {
+                println!("    {}:{}  {}", hit.file, l.line, l.code);
+            }
+        }
+    };
+    list("callers", &found.callers);
+    if !found.possible.is_empty() {
+        list("possible callers, class unknown", &found.possible);
     }
-    println!(
-        "  degree: {}  ({} callers, {} callees)",
-        ex.degree,
-        ex.callers.len(),
-        ex.callees.len()
-    );
-    println!("  callers ({}):", ex.callers.len());
-    for h in &ex.callers {
-        println!("    <-- {} [{}]", h.qname, h.provenance);
+    if !found.templates.is_empty() {
+        println!("in templates, by name ({}):", found.templates_total);
+        for t in &found.templates {
+            println!("    {}:{}  {}", t.file, t.line.line, t.line.code);
+        }
     }
-    println!("  callees ({}):", ex.callees.len());
-    for h in &ex.callees {
-        println!("    --> {} [{}]", h.qname, h.provenance);
+    println!("callees ({}):", callees.len());
+    for h in &callees {
+        println!("  {} [{}]", h.qname, h.provenance);
     }
     Ok(())
 }
