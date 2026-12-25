@@ -2101,7 +2101,7 @@ dependencies = [
 
 [[package]]
 name = "greda-bench"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -2118,7 +2118,7 @@ dependencies = [
 
 [[package]]
 name = "greda-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -2137,7 +2137,7 @@ dependencies = [
 
 [[package]]
 name = "greda-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "crossbeam-channel",
  "ctor",
@@ -2171,7 +2171,7 @@ dependencies = [
 
 [[package]]
 name = "greda-mcp"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "axum",
  "greda-core",
@@ -2192,7 +2192,7 @@ dependencies = [
 
 [[package]]
 name = "greda-semantics"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "greda-core",
  "lsp-types",
@@ -2209,7 +2209,7 @@ dependencies = [
 
 [[package]]
 name = "greda-wasm"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
