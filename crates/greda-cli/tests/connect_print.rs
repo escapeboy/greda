@@ -33,3 +33,40 @@ fn connect_print_writes_no_file() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn connect_write_keeps_a_file_it_cannot_merge() {
+    let dir = std::env::temp_dir().join(format!("greda-connect-keep-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(".mcp.json");
+    let write = |text: &str| {
+        std::fs::write(&file, text).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_greda"))
+            .args(["connect", "claude-code", "--write"])
+            .current_dir(&dir)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+
+    let commented = "{ // mine\n \"mcpServers\": { \"other\": {} } }";
+    for kept in [
+        commented,
+        r#"{ "mcpServers": [1] }"#,
+        r#"{ "mcpServers": null }"#,
+    ] {
+        assert!(!write(kept));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), kept);
+    }
+
+    assert!(write(""));
+    assert!(std::fs::read_to_string(&file).unwrap().contains("greda"));
+
+    assert!(write(r#"{ "mcpServers": { "other": {} } }"#));
+    let merged = std::fs::read_to_string(&file).unwrap();
+    assert!(merged.contains("other") && merged.contains("greda"));
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}

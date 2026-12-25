@@ -2,16 +2,13 @@ import SwiftUI
 import AppKit
 
 /// `greda connect <agent> --print --json` output — the exact path, whether it
-/// already exists, the proposed content, the current content (when it exists),
-/// and a diff between them. Mirrors `connect.rs`'s `--print --json` record
-/// (contract item 4d). `ConnectView` prefers this over the static
+/// already exists and the diff against it: the part of `connect.rs`'s
+/// `--print --json` record (contract item 4d) that the pane shows. `ConnectView` prefers this over the static
 /// `AgentConfig.previewText` once it's loaded for the chosen repository, so the
 /// pane shows a diff against the REAL file, not a generic template.
 struct ConnectPrintResult: Decodable {
     let path: String
     let exists: Bool
-    let proposed: String
-    let current: String?
     let diff: String?
 }
 
@@ -40,7 +37,7 @@ final class ConnectModel: ObservableObject {
     /// publishes the result. No-op when no repository is chosen yet — the
     /// static `AgentConfig.previewText` template covers that case in the view.
     func loadDiff(for agent: AgentConfig) async {
-        guard let repo = repoURL else { return }
+        guard let repo = repoURL, agent.writable else { return }
         loadingDiffAgentIds.insert(agent.id)
         let bin = AdminClient.resolveGredaBinary()
         let agentId = agent.id
@@ -116,14 +113,24 @@ final class ConnectModel: ObservableObject {
             status = "\(agent.displayName) uses TOML (\(agent.relativePath)) — not auto-writable. Copy the snippet and paste it yourself."
             return
         }
+        let engine = AdminClient.resolveGredaBinary()
+        guard !engine.hasPrefix("/Volumes/"), !engine.contains("/AppTranslocation/") else {
+            status = "Move Greda to the Applications folder and open it from there first: the agent needs a path that stays."
+            return
+        }
         let scoped = repo.startAccessingSecurityScopedResource()
         defer { if scoped { repo.stopAccessingSecurityScopedResource() } }
 
         let target = repo.appendingPathComponent(agent.relativePath)
         do {
             var root: [String: Any] = [:]
-            if let existing = try? Data(contentsOf: target),
-               let obj = try? JSONSerialization.jsonObject(with: existing) as? [String: Any] {
+            let current = FileManager.default.fileExists(atPath: target.path) ? try Data(contentsOf: target) : Data()
+            if !current.allSatisfy({ " \t\r\n".utf8.contains($0) }) {
+                guard let obj = try? JSONSerialization.jsonObject(with: current) as? [String: Any],
+                      obj[agent.serversKey] == nil || obj[agent.serversKey] is [String: Any] else {
+                    status = "\(target.path) is not a config Greda can add to, so it was left alone. Copy the snippet and paste it yourself."
+                    return
+                }
                 root = obj
             }
             var servers = (root[agent.serversKey] as? [String: Any]) ?? [:]

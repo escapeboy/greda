@@ -5,7 +5,7 @@
 //! `--write` prints a diff first and only then touches the file. No `curl | bash`,
 //! no `PreToolUse` hooks, no auto-detection of eleven agents.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Map, Value, json};
@@ -119,6 +119,51 @@ pub fn print_json(agent: &str) -> Result<()> {
     Ok(())
 }
 
+/// The config in `text`, `None` if there is nothing in it. An error for one that a merge
+/// would lose something from.
+fn mergeable(text: &str, servers_key: &str) -> Result<Option<Value>> {
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+    let config: Value = serde_json::from_str(text).context("it is not plain JSON")?;
+    let servers = config.as_object().context("it is not a JSON object")?;
+    if servers.get(servers_key).is_some_and(|s| !s.is_object()) {
+        bail!("`{servers_key}` in it is not an object");
+    }
+    Ok(Some(config))
+}
+
+/// Write beside the file and rename, so that a full disk does not leave it empty.
+fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
+    // A linked config stays a link.
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let old = std::fs::metadata(&path).ok().map(|m| m.permissions());
+    if old.as_ref().is_some_and(|p| p.readonly()) {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
+    let mut beside = path.clone().into_os_string();
+    beside.push(format!(".greda-{}", std::process::id()));
+    let beside = PathBuf::from(beside);
+    // `create_new` fails on whatever has that name already. A cloned repository could hold a
+    // link there that leads out of it.
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if old.is_some() {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    let mut file = options.open(&beside)?;
+    let written = std::io::Write::write_all(&mut file, text.as_bytes())
+        .and_then(|()| old.map_or(Ok(()), |old| file.set_permissions(old)))
+        .and_then(|()| file.sync_all());
+    drop(file);
+    let written = written.and_then(|()| std::fs::rename(&beside, &path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&beside);
+    }
+    written
+}
+
 /// `--write`: print a diff against the current file, then write the merge.
 pub fn write(agent: &str) -> Result<()> {
     let spec = spec_for(agent)?;
@@ -131,9 +176,17 @@ pub fn write(agent: &str) -> Result<()> {
     }
     let path = PathBuf::from(spec.path);
     let current_text = std::fs::read_to_string(&path).ok();
-    let current: Option<Value> = current_text
-        .as_deref()
-        .and_then(|t| serde_json::from_str(t).ok());
+    let current = match &current_text {
+        Some(text) => mergeable(text, spec.servers_key).with_context(|| {
+            format!(
+                "{} is not a config Greda can add to, so it was left alone. \
+                 Use --print and paste the entry yourself.",
+                spec.path
+            )
+        })?,
+        None if path.exists() => bail!("cannot read {}, so it was left alone", spec.path),
+        None => None,
+    };
 
     let doc = merged_document(&spec, current.as_ref());
     let new_text = format!("{}\n", serde_json::to_string_pretty(&doc)?);
@@ -148,7 +201,7 @@ pub fn write(agent: &str) -> Result<()> {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("creating {}", parent.display()))?;
     }
-    std::fs::write(&path, &new_text).with_context(|| format!("writing {}", path.display()))?;
+    replace_file(&path, &new_text).with_context(|| format!("writing {}", path.display()))?;
     println!("\nwrote {}", spec.path);
     Ok(())
 }
@@ -203,6 +256,31 @@ mod tests {
         assert_eq!(doc["mcpServers"]["other"]["command"], "x");
         assert!(doc["mcpServers"]["greda"].is_object());
         assert_eq!(doc["unrelated"], 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_a_config_does_not_follow_a_planted_link() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("profile");
+        std::fs::write(&outside, "mine").unwrap();
+        let config = dir.path().join("mcp.json");
+        std::fs::write(&config, "{}").unwrap();
+        std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o640)).unwrap();
+        replace_file(&config, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), "new");
+        let mode = std::fs::metadata(&config).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+
+        let planted = dir
+            .path()
+            .join(format!("mcp.json.greda-{}", std::process::id()));
+        symlink(&outside, &planted).unwrap();
+        assert!(replace_file(&config, "newer").is_err());
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "mine");
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), "new");
+        assert!(planted.is_symlink());
     }
 
     #[test]

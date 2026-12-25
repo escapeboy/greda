@@ -145,7 +145,7 @@ struct ConnectView: View {
             } else {
                 VStack(alignment: .leading, spacing: Spacing.xs) {
                     Text("Will create \(result.path)").font(Typography.caption2).foregroundStyle(ThemeColor.textTertiary)
-                    CodeBlock(code: result.proposed, json: agent.isJSON, maxHeight: 150)
+                    CodeBlock(code: agent.previewText, json: agent.isJSON, maxHeight: 150)
                 }
             }
         } else {

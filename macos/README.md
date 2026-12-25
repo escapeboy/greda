@@ -44,6 +44,25 @@ lets the App Intents target the right repo/binary when invoked with no shell env
 See `../docs/blockers/s8.md` — App Shortcuts vs the `shortcuts` CLI, the "Allow
 Running Scripts" toggle, QuickLook appex registration, and Services invocation.
 
+## Release an app update
+
+`Greda.app` updates itself with Sparkle from [`appcast.xml`](../appcast.xml) on `main`. It
+installs only what is signed with the key in `sparkle-public-key.txt`.
+
+Once: `scripts/sparkle-keys.sh` creates the key pair. Commit the public key and keep a copy of
+the private one.
+
+For each version, after `vX.Y.Z` is released, on a Mac with the Developer ID certificate:
+
+```sh
+PUBLISH=1 macos/scripts/release-app.sh               # in Terminal
+PUBLISH=1 macos/scripts/release-via-gui-session.sh   # over ssh, while the user is logged in
+```
+
+It builds, signs and notarises the app, uploads `Greda-X.Y.Z.dmg` to the GitHub release and
+adds the version to `appcast.xml`. Installed copies get the update when that change is merged.
+Without `PUBLISH=1` nothing is uploaded except to Apple's notary service.
+
 ## Signing
 Ad-hoc (`-`) is enough to build/exercise locally. A Developer-ID-signed,
 notarised build (authorized) is an S9 concern (ADR-0006).
