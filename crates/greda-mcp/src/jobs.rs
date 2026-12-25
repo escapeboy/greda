@@ -178,15 +178,26 @@ pub fn watch(project: &Project) {
 pub fn delete(data_root: &Path, project: &Project) -> greda_core::Result<()> {
     lock(&WATCHES).remove(&project.db);
     lock(&JOBS).remove(&project.db);
-    let _no_refresh = lock(&REFRESHING);
+    let refreshing = refreshing(&project.db);
+    let _no_refresh = lock(&refreshing);
     registry::delete(data_root, project)
 }
 
-/// One refresh at a time: two would interleave their deletes and inserts.
-static REFRESHING: Mutex<()> = Mutex::new(());
+type Refreshing = Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>;
+static REFRESHING: LazyLock<Refreshing> = LazyLock::new(Mutex::default);
+
+/// One refresh of a graph at a time: two would interleave their deletes and inserts.
+/// Other projects do not wait: a refresh of many files takes a while.
+fn refreshing(db: &Path) -> Arc<Mutex<()>> {
+    lock(&REFRESHING)
+        .entry(db.to_path_buf())
+        .or_default()
+        .clone()
+}
 
 fn refresh(project: &Project) {
-    let _one = lock(&REFRESHING);
+    let refreshing = refreshing(&project.db);
+    let _one = lock(&refreshing);
     // The running index replaces the graph anyway, and refreshes when it is done.
     if !project.db.exists() || latest(&project.db).is_some_and(|j| j.is_running()) {
         return;
@@ -291,4 +302,17 @@ pub fn plan(data_root: &Path, path: &str, name: Option<&str>) -> greda_core::Res
     // Before the work starts: this also reports a name taken by another repo.
     registry::register(data_root, &project)?;
     Ok(project)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refresh_holds_up_only_its_own_project() {
+        let first = refreshing(Path::new("first.db"));
+        let _running = lock(&first);
+        assert!(refreshing(Path::new("first.db")).try_lock().is_err());
+        assert!(refreshing(Path::new("second.db")).try_lock().is_ok());
+    }
 }
