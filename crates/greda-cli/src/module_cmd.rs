@@ -449,7 +449,11 @@ mod tests {
                 .query_row("SELECT file FROM nodes WHERE id = ?1", [root], |r| r.get(0))
                 .unwrap();
             assert_eq!(of, file);
+            let root = |name: &str, id| crate::ui_export::root_node(store.conn(), name, id);
+            assert_eq!(root(&format!("{file}::main"), None).unwrap(), id.unwrap());
         }
+        let shared = crate::ui_export::root_node(store.conn(), "main", None).unwrap_err();
+        assert!(shared.to_string().contains("b.py::main"), "{shared}");
     }
 
     #[test]

@@ -509,7 +509,7 @@ fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<se
 
 /// The node of `qname`. Functions of different files can share a name, so `id` says which
 /// one is meant, or the file in front of the name (`scripts/build.py::main`). An id that has
-/// another name by now is ignored.
+/// another name by now is ignored. Without either, a shared name is an error.
 pub(crate) fn root_node(conn: &rusqlite::Connection, qname: &str, id: Option<i64>) -> Result<i64> {
     if let Some((file, name)) = greda_core::trace::in_file(conn, qname)? {
         return Ok(conn.query_row(
@@ -518,12 +518,30 @@ pub(crate) fn root_node(conn: &rusqlite::Connection, qname: &str, id: Option<i64
             |r| r.get(0),
         )?);
     }
-    conn.query_row(
-        "SELECT id FROM nodes WHERE qname = ?1 ORDER BY id IS NOT ?2, id LIMIT 1",
-        rusqlite::params![qname, id],
-        |r| r.get(0),
-    )
-    .with_context(|| format!("root qname `{qname}` not found in db"))
+    let found: i64 = conn
+        .query_row(
+            "SELECT id FROM nodes WHERE qname = ?1 ORDER BY id IS NOT ?2, file = '', id LIMIT 1",
+            rusqlite::params![qname, id],
+            |r| r.get(0),
+        )
+        .with_context(|| format!("root qname `{qname}` not found in db"))?;
+    if id != Some(found) {
+        let labels: Vec<_> = greda_core::trace::labels(conn, qname)?
+            .into_iter()
+            .map(|(_, label)| label)
+            .filter(|label| {
+                // `file::name`, not the methods called that.
+                let owner = label.strip_suffix(&format!("::{qname}"));
+                owner.is_some_and(|file| file.contains('.'))
+            })
+            .collect();
+        anyhow::ensure!(
+            labels.len() < 2,
+            "`{qname}` names several symbols:\n  {}",
+            labels.join("\n  ")
+        );
+    }
+    Ok(found)
 }
 
 /// Extract the subgraph and emit both the fixture and the native positions.

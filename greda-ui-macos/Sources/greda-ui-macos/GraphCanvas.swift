@@ -118,9 +118,9 @@ struct GraphCanvas: View {
     /// A bucket member was tapped: select it (qname + file, no node id — it
     /// isn't a rendered node until focused).
     var onSelectMember: ((_ qname: String, _ file: String?) -> Void)? = nil
-    /// Re-root the canvas at this qname (bucket member's focus button, or a
-    /// hub's own "focus" affordance).
-    var onFocusRoot: ((String) -> Void)? = nil
+    /// Re-root the canvas at this symbol (bucket member's focus button, or a
+    /// hub's own "focus" affordance). The id is known for a node of the graph.
+    var onFocusRoot: ((_ symbol: String, _ id: Int?) -> Void)? = nil
     /// The currently-selected symbol (`SelectedSymbol.id`), if any — highlights the matching row.
     var selectedSymbol: String? = nil
     /// Phase-2 on-demand resolution: whether a resolve is in flight, the last
@@ -349,7 +349,7 @@ struct GraphCanvas: View {
                         Text("`\(r.local)` resolves to \(r.resolved_targets.count) methods — open one:")
                             .font(Typography.caption2).foregroundStyle(ThemeColor.textTertiary)
                         ForEach(r.resolved_targets.prefix(8)) { t in
-                            Button { onFocusRoot?(t.qname) } label: {
+                            Button { onFocusRoot?(t.qname, nil) } label: {
                                 HStack(spacing: Spacing.sm) {
                                     Circle().fill(ThemeColor.provLsp).frame(width: 6, height: 6)
                                     Text(t.qname).font(Typography.codeSmall)
@@ -394,7 +394,7 @@ struct GraphCanvas: View {
         let cov = blast ? coveredIds.contains(node.id) : nil
         return Button {
             onSelectMember?(node.qname, node.file)
-            onFocusRoot?(symbolInFile(node.qname, node.file))
+            onFocusRoot?(symbolInFile(node.qname, node.file), node.id)
         } label: {
             HStack(spacing: Spacing.sm) {
                 Image(systemName: inbound ? "arrow.left" : "arrow.right")
@@ -571,7 +571,7 @@ struct GraphCanvas: View {
             }
             .buttonStyle(.plain)
             Button {
-                onFocusRoot?(symbolInFile(qname, file))
+                onFocusRoot?(symbolInFile(qname, file), nil)
             } label: {
                 Image(systemName: "scope").font(.system(size: 11))
             }

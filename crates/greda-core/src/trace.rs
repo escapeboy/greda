@@ -78,6 +78,14 @@ pub fn in_file<'s>(conn: &Connection, symbol: &'s str) -> Result<Option<(&'s str
     Ok(known.then_some((file, name)))
 }
 
+/// Whether `symbol` is `file::name` for a file that does not define the name. Then the
+/// name alone would find another file's.
+pub fn in_wrong_file(conn: &Connection, symbol: &str) -> Result<bool> {
+    let file = symbol.split_once("::").map_or("", |(file, _)| file);
+    // No PHP name has a dot in it.
+    Ok(file.contains('.') && in_file(conn, symbol)?.is_none())
+}
+
 /// Whether `name` is `file::name`, or a name defined outside PHP.
 fn defined_per_file(conn: &Connection, name: &str) -> Result<bool> {
     Ok(in_file(conn, name)?.is_some()
@@ -115,8 +123,9 @@ pub fn labels(conn: &Connection, symbol: &str) -> Result<Vec<(i64, String)>> {
                 r.get::<_, i64>(2)?,
             ))
         })?;
-        let label = if files > 1 {
-            identity(&qname, &file)
+        // A name that only PHP files share is one class, declared more than once.
+        let label = if files > 1 && defined_per_file(conn, &qname)? {
+            format!("{file}::{qname}")
         } else {
             qname
         };
@@ -134,6 +143,9 @@ pub fn callers(conn: &Connection, symbol: &str) -> Result<Vec<TraceHit>> {
 }
 
 fn callers_of(conn: &Connection, qname: &str) -> Result<Vec<TraceHit>> {
+    if in_wrong_file(conn, qname)? {
+        return Ok(Vec::new());
+    }
     if let Some((file, name)) = in_file(conn, qname)? {
         // A call says the name only. Where other files define it too, `save()` in this file
         // is for this definition; `api.save()`, or one from elsewhere, can be for any.
@@ -177,6 +189,9 @@ pub fn definitions(conn: &Connection, symbol: &str) -> Result<Vec<i64>> {
         )?;
         let rows = stmt.query_map([file, name], |r| r.get(0))?;
         return Ok(rows.collect::<std::result::Result<_, _>>()?);
+    }
+    if in_wrong_file(conn, symbol)? {
+        return Ok(Vec::new());
     }
     for (qualified, separator) in [("::", '\\'), (".", '.')] {
         if symbol.contains(qualified) {

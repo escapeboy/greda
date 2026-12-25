@@ -115,7 +115,7 @@ struct ContentView: View {
                         covered: inspectorCovered,
                         isLoadingMetrics: isLoadingTrace,
                         symbolInfo: client.symbolInfo,
-                        onFocus: selected.map { s in { Task { await client.loadSymbol(s.id) } } }
+                        onFocus: selected.map { s in { Task { await client.loadSymbol(s.id, id: s.nodeId) } } }
                     )
                     .inspectorColumnWidth(min: Spacing.inspectorMinWidth, ideal: Spacing.inspectorWidth, max: 420)
                 }
@@ -271,7 +271,7 @@ struct ContentView: View {
                         onSelectMember: { qname, file in
                             selected = SelectedSymbol(qname: qname, file: file, nodeId: nil)
                         },
-                        onFocusRoot: { qname in Task { await client.loadSymbol(qname) } },
+                        onFocusRoot: { symbol, id in Task { await client.loadSymbol(symbol, id: id) } },
                         selectedSymbol: selected?.id,
                         isResolving: client.isResolving,
                         resolveResult: client.lastResolve,
@@ -334,7 +334,7 @@ struct ContentView: View {
                             onSelectMember: { qname, file in
                                 selected = SelectedSymbol(qname: qname, file: file, nodeId: nil)
                             },
-                            onFocusRoot: { qname in Task { await client.loadSymbol(qname) } },
+                            onFocusRoot: { symbol, id in Task { await client.loadSymbol(symbol, id: id) } },
                             selectedSymbol: selected?.id,
                             isResolving: client.isResolving,
                             resolveResult: client.lastResolve,

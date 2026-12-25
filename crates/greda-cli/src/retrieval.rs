@@ -64,6 +64,10 @@ fn repo_of(db: &Path, repo: Option<&str>) -> PathBuf {
 pub(crate) fn one_symbol(store: &Store, name: &str) -> Result<String> {
     use greda_core::trace;
     let conn = store.conn();
+    anyhow::ensure!(
+        !trace::in_wrong_file(conn, name)?,
+        "no `{name}`: that file has no symbol of this name"
+    );
     let symbol = trace::canonical(conn, name)?;
     let labels = trace::labels(conn, &symbol)?;
     let mut candidates: Vec<String> = labels.into_iter().map(|(_, label)| label).collect();

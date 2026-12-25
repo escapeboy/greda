@@ -327,6 +327,7 @@ final class AdminClient: ObservableObject {
             return
         }
         isResolving = true
+        let rootId = subgraph?.root_id
         status = "Resolving types for \(qname)…"
         let bin = Self.resolveGredaBinary()
         let result = await Task.detached {
@@ -339,7 +340,9 @@ final class AdminClient: ObservableObject {
 
         // Re-root at the same symbol so `ui-export` picks up the freshly written
         // lsp edges (pushBreadcrumb: false — resolving isn't a navigation step).
-        await loadSymbol(qname, id: subgraph?.root == qname ? subgraph?.root_id : nil, pushBreadcrumb: false)
+        // Not when another symbol was opened meanwhile.
+        guard let rootId, subgraph?.root_id == rootId else { return }
+        await loadSymbol(qname, id: rootId, pushBreadcrumb: false)
 
         if let r = result {
             status = r.lsp_available

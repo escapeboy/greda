@@ -1152,6 +1152,10 @@ mod tests {
             let labels = trace::labels(conn, "main").unwrap();
             let labels: Vec<_> = labels.iter().map(|(_, l)| l.as_str()).collect();
             assert_eq!(labels, ["a.py::main", "b.py::main"]);
+            // `one` is in a.py only.
+            assert_eq!(trace::definitions(conn, "a.py::one").unwrap().len(), 1);
+            assert!(trace::definitions(conn, "b.py::one").unwrap().is_empty());
+            assert!(trace::callers(conn, "c.py::main").unwrap().is_empty());
             let found =
                 callers(conn, dir.path(), "a.py::main", 1, Provenance::Heuristic, 9).unwrap();
             let names = |u: &[Usage]| {
