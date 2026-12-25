@@ -6,6 +6,14 @@
     <description>Updates of Greda for macOS</description>
     <language>en</language>
     <item>
+      <title>Greda 0.1.4</title>
+      <sparkle:version>104</sparkle:version>
+      <sparkle:shortVersionString>0.1.4</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <pubDate>Fri, 25 Dec 2026 19:05:37 +0000</pubDate>
+      <enclosure url="https://github.com/escapeboy/greda/releases/download/v0.1.4/Greda-0.1.4.dmg" sparkle:edSignature="xznEghTdyAr2pTJgf0Hc1RJH+pLL9EZPPJ05xxGcUOymfvcGcx91EGuCbsewVY2I5aTUbNhvb+QySI5NEv/6Dw==" length="22110603" type="application/octet-stream" />
+    </item>
+    <item>
       <title>Greda 0.1.3</title>
       <sparkle:version>103</sparkle:version>
       <sparkle:shortVersionString>0.1.3</sparkle:shortVersionString>
