@@ -12,6 +12,12 @@ struct Position: Decodable, Identifiable {
     let y: Double
 }
 
+/// A symbol for the engine: functions of different files can share a name, so the file
+/// goes in front of it when it is known.
+func symbolInFile(_ qname: String, _ file: String?) -> String {
+    file.map { $0.isEmpty ? qname : "\($0)::\(qname)" } ?? qname
+}
+
 struct SubgraphNode: Decodable, Identifiable {
     let id: Int
     let qname: String
@@ -82,7 +88,7 @@ struct SearchHit: Decodable, Identifiable {
     let qname: String
     let file: String
     let score: Double
-    var id: String { qname }
+    var id: String { symbolInFile(qname, file) }
 }
 
 /// One `greda trace` hit (`[{qname,file,provenance}]`).
@@ -119,7 +125,7 @@ struct BlastChangedSymbol: Decodable, Identifiable {
     let file: String
     let covered: Bool
     let inbound: Int
-    var id: String { qname }
+    var id: String { symbolInFile(qname, file) }
 }
 
 struct BlastDiffSummary: Decodable {
@@ -147,9 +153,9 @@ struct SelectedSymbol: Identifiable, Equatable {
     let nodeId: Int?
 
     static func == (lhs: SelectedSymbol, rhs: SelectedSymbol) -> Bool {
-        lhs.qname == rhs.qname && lhs.nodeId == rhs.nodeId
+        lhs.id == rhs.id && lhs.nodeId == rhs.nodeId
     }
-    var id: String { qname }
+    var id: String { symbolInFile(qname, file) }
 }
 
 /// One module in the whole-project "from above" graph (`ui-export

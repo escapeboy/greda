@@ -1152,6 +1152,10 @@ mod tests {
             let labels = trace::labels(conn, "main").unwrap();
             let labels: Vec<_> = labels.iter().map(|(_, l)| l.as_str()).collect();
             assert_eq!(labels, ["a.py::main", "b.py::main"]);
+            // `one` is in a.py only.
+            assert_eq!(trace::definitions(conn, "a.py::one").unwrap().len(), 1);
+            assert!(trace::definitions(conn, "b.py::one").unwrap().is_empty());
+            assert!(trace::callers(conn, "c.py::main").unwrap().is_empty());
             let found =
                 callers(conn, dir.path(), "a.py::main", 1, Provenance::Heuristic, 9).unwrap();
             let names = |u: &[Usage]| {
@@ -1167,6 +1171,27 @@ mod tests {
             crate::index::reindex_files(dir.path(), &[file.to_string()], &mut store).unwrap();
             check(&store);
         }
+    }
+
+    #[test]
+    fn a_method_of_an_anonymous_class_is_found_by_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let class = "<?php\nreturn new class {\n    function up() { $this->parts(); }\n    function parts() {}\n};\n";
+        std::fs::write(dir.path().join("one.php"), class).unwrap();
+        let mut store = crate::graph::Store::open_in_memory().unwrap();
+        crate::index::index_project(dir.path(), &mut store).unwrap();
+        let conn = store.conn();
+        assert_eq!(trace::definitions(conn, "one.php::parts").unwrap().len(), 1);
+        for name in ["one.php::parts", "parts"] {
+            let hits = trace::callers(conn, name).unwrap();
+            assert_eq!(hits.len(), 1, "{name}");
+            assert_eq!(hits[0].qname, "one.php::up");
+        }
+        assert!(
+            trace::definitions(conn, "two.php::parts")
+                .unwrap()
+                .is_empty()
+        );
     }
 
     fn asked(files: &[(&str, &str)], symbol: &str) -> (Vec<String>, Vec<String>) {

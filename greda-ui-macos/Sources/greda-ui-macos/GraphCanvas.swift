@@ -78,7 +78,7 @@ struct BlastDiffListView: View {
 
     private func row(_ s: BlastChangedSymbol) -> some View {
         Button {
-            onFocusRoot?(s.qname)
+            onFocusRoot?(s.id)
         } label: {
             HStack(spacing: Spacing.sm) {
                 VStack(alignment: .leading, spacing: 1) {
@@ -118,11 +118,11 @@ struct GraphCanvas: View {
     /// A bucket member was tapped: select it (qname + file, no node id — it
     /// isn't a rendered node until focused).
     var onSelectMember: ((_ qname: String, _ file: String?) -> Void)? = nil
-    /// Re-root the canvas at this qname (bucket member's focus button, or a
-    /// hub's own "focus" affordance).
-    var onFocusRoot: ((String) -> Void)? = nil
-    /// The currently-selected qname, if any — highlights the matching row.
-    var selectedQname: String? = nil
+    /// Re-root the canvas at this symbol (bucket member's focus button, or a
+    /// hub's own "focus" affordance). The id is known for a node of the graph.
+    var onFocusRoot: ((_ symbol: String, _ id: Int?) -> Void)? = nil
+    /// The currently-selected symbol (`SelectedSymbol.id`), if any — highlights the matching row.
+    var selectedSymbol: String? = nil
     /// Phase-2 on-demand resolution: whether a resolve is in flight, the last
     /// result (for the summary + disambiguation), and the trigger. When
     /// `onResolve` is nil (snapshots, fixture with no live db) the bar is hidden.
@@ -196,6 +196,7 @@ struct GraphCanvas: View {
     private var blastSummary: (total: Int, testCallers: Int) {
         let total = fanIn
         let testCallers = bucketRows.filter { isTestDirectory($0.label) }.reduce(0) { $0 + $1.count }
+            + callerRows.filter { isTestDirectory($0.node.file ?? "") }.count
         return (total, testCallers)
     }
 
@@ -224,8 +225,8 @@ struct GraphCanvas: View {
 
     private var rootNode: SubgraphNode? { nodeById[rootId] }
 
-    /// One-hop callers (inbound CALLS) with the edge's provenance, deduped by
-    /// qname, sorted by (file, qname). Bucket/synthetic nodes excluded.
+    /// One-hop callers (inbound CALLS) with the edge's provenance, one row per
+    /// symbol, sorted by (file, qname). Bucket/synthetic nodes excluded.
     private var callerRows: [(node: SubgraphNode, provenance: String)] {
         oneHop(inbound: true)
     }
@@ -234,12 +235,12 @@ struct GraphCanvas: View {
     }
     private func oneHop(inbound: Bool) -> [(node: SubgraphNode, provenance: String)] {
         let byId = nodeById
-        var seen = Set<String>()
+        var seen = Set<Int>()
         var out: [(SubgraphNode, String)] = []
         for e in edges {
             let other = inbound ? (e.dst == rootId ? e.src : nil) : (e.src == rootId ? e.dst : nil)
             guard let oid = other, oid != rootId, let n = byId[oid], !n.isBucket else { continue }
-            if seen.insert(n.qname).inserted { out.append((n, e.provenance)) }
+            if seen.insert(oid).inserted { out.append((n, e.provenance)) }
         }
         return out.sorted { ($0.0.file ?? "", $0.0.qname) < ($1.0.file ?? "", $1.0.qname) }
     }
@@ -348,7 +349,7 @@ struct GraphCanvas: View {
                         Text("`\(r.local)` resolves to \(r.resolved_targets.count) methods — open one:")
                             .font(Typography.caption2).foregroundStyle(ThemeColor.textTertiary)
                         ForEach(r.resolved_targets.prefix(8)) { t in
-                            Button { onFocusRoot?(t.qname) } label: {
+                            Button { onFocusRoot?(t.qname, nil) } label: {
                                 HStack(spacing: Spacing.sm) {
                                     Circle().fill(ThemeColor.provLsp).frame(width: 6, height: 6)
                                     Text(t.qname).font(Typography.codeSmall)
@@ -389,11 +390,11 @@ struct GraphCanvas: View {
     }
 
     private func callRow(_ node: SubgraphNode, provenance: String, inbound: Bool) -> some View {
-        let isSel = selectedQname == node.qname
+        let isSel = selectedSymbol == symbolInFile(node.qname, node.file)
         let cov = blast ? coveredIds.contains(node.id) : nil
         return Button {
             onSelectMember?(node.qname, node.file)
-            onFocusRoot?(node.qname)
+            onFocusRoot?(symbolInFile(node.qname, node.file), node.id)
         } label: {
             HStack(spacing: Spacing.sm) {
                 Image(systemName: inbound ? "arrow.left" : "arrow.right")
@@ -442,6 +443,7 @@ struct GraphCanvas: View {
         let maxCount = max(rows.first?.count ?? 1, 1)
         let title = blast ? "Callers by directory · blast radius" : "Callers by directory"
         let summary = blastSummary
+        let others = callerRows, callees = calleeRows
         return SnapshotAwareScroll {
             VStack(alignment: .leading, spacing: Spacing.sm) {
                 SectionLabel(title, systemImage: blast ? "shield.lefthalf.filled" : "folder")
@@ -471,6 +473,9 @@ struct GraphCanvas: View {
                         }
                     }
                 }
+                // Not in a directory above: they are called a lot themselves, or by this symbol.
+                if !others.isEmpty { section(title: "More callers", rows: others, inbound: true) }
+                if !callees.isEmpty { section(title: "Callees (what this calls)", rows: callees, inbound: false) }
             }
             .padding(Spacing.xl)
         }
@@ -546,7 +551,7 @@ struct GraphCanvas: View {
     }
 
     private func memberRow(qname: String, file: String?) -> some View {
-        let isSelected = selectedQname == qname
+        let isSelected = selectedSymbol == symbolInFile(qname, file)
         return HStack(spacing: Spacing.sm) {
             Button {
                 onSelectMember?(qname, file)
@@ -566,7 +571,7 @@ struct GraphCanvas: View {
             }
             .buttonStyle(.plain)
             Button {
-                onFocusRoot?(qname)
+                onFocusRoot?(symbolInFile(qname, file), nil)
             } label: {
                 Image(systemName: "scope").font(.system(size: 11))
             }
@@ -628,7 +633,7 @@ struct GraphCanvas: View {
             for p in positions {
                 let cx = p.x * s + tx, cy = p.y * s + ty
                 let isRoot = p.id == rootId
-                let isSelected = selectedQname != nil && byId[p.id]?.qname == selectedQname
+                let isSelected = selectedSymbol != nil && byId[p.id].map { symbolInFile($0.qname, $0.file) } == selectedSymbol
                 let node = byId[p.id]
                 if isBucket(p.id, byId: byId) {
                     // Distinct marker: a filled rounded square (vs. the plain node

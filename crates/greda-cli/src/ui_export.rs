@@ -90,7 +90,8 @@ fn bucket_key(file: &str) -> String {
 /// original caller count (for its `inbound_total`).
 ///
 /// The root and its direct neighbours are what the view is about, so they stay
-/// nodes of their own; only the callers of a root that is a hub are clustered.
+/// nodes of their own. The callers of a root that is a hub are clustered, except those
+/// that it calls too.
 fn cluster_high_fanin(
     root: i64,
     nodes: &mut BTreeMap<i64, NodeInfo>,
@@ -100,11 +101,11 @@ fn cluster_high_fanin(
     for (_, dst, _) in edges.iter() {
         *indeg.entry(*dst).or_insert(0) += 1;
     }
-    let hub_ids: BTreeSet<i64> = indeg
+    let hub_totals: BTreeMap<i64, usize> = indeg
         .into_iter()
         .filter(|(_, c)| *c > CLUSTER_THRESHOLD)
-        .map(|(id, _)| id)
         .collect();
+    let hub_ids: BTreeSet<i64> = hub_totals.keys().copied().collect();
     if hub_ids.is_empty() {
         return (Vec::new(), BTreeMap::new());
     }
@@ -113,17 +114,9 @@ fn cluster_high_fanin(
     for &(src, dst, _) in edges.iter() {
         if src == root {
             near_root.insert(dst);
-        } else if dst == root {
+        } else if dst == root && !hub_ids.contains(&root) {
             near_root.insert(src);
         }
-    }
-    if hub_ids.contains(&root) {
-        for &(src, dst, _) in edges.iter() {
-            if dst == root {
-                near_root.remove(&src);
-            }
-        }
-        near_root.insert(root);
     }
 
     // Every non-hub caller of a hub is bucketed by its containing directory —
@@ -133,11 +126,9 @@ fn cluster_high_fanin(
     // of directories into dozens of near-duplicate buckets. Each bucket fans
     // out to every hub its members actually call.
     let mut caller_hubs: BTreeMap<i64, BTreeSet<i64>> = BTreeMap::new();
-    let mut hub_totals: BTreeMap<i64, usize> = BTreeMap::new();
     for (src, dst, _) in edges.iter() {
         if hub_ids.contains(dst) && !hub_ids.contains(src) && !near_root.contains(src) {
             caller_hubs.entry(*src).or_default().insert(*dst);
-            *hub_totals.entry(*dst).or_insert(0) += 1;
         }
     }
     if caller_hubs.is_empty() {
@@ -517,14 +508,40 @@ fn architecture_graph(conn: &rusqlite::Connection, resolution: f64) -> Result<se
 }
 
 /// The node of `qname`. Functions of different files can share a name, so `id` says which
-/// one is meant; an id that has another name by now is ignored.
+/// one is meant, or the file in front of the name (`scripts/build.py::main`). An id that has
+/// another name by now is ignored. Without either, a shared name is an error.
 pub(crate) fn root_node(conn: &rusqlite::Connection, qname: &str, id: Option<i64>) -> Result<i64> {
-    conn.query_row(
-        "SELECT id FROM nodes WHERE qname = ?1 ORDER BY id IS NOT ?2, id LIMIT 1",
-        rusqlite::params![qname, id],
-        |r| r.get(0),
-    )
-    .with_context(|| format!("root qname `{qname}` not found in db"))
+    if let Some((file, name)) = greda_core::trace::in_file(conn, qname)? {
+        return Ok(conn.query_row(
+            "SELECT id FROM nodes WHERE file = ?1 AND qname = ?2 ORDER BY start_line LIMIT 1",
+            [file, name],
+            |r| r.get(0),
+        )?);
+    }
+    let found: i64 = conn
+        .query_row(
+            "SELECT id FROM nodes WHERE qname = ?1 ORDER BY id IS NOT ?2, file = '', id LIMIT 1",
+            rusqlite::params![qname, id],
+            |r| r.get(0),
+        )
+        .with_context(|| format!("root qname `{qname}` not found in db"))?;
+    if id != Some(found) {
+        let labels: Vec<_> = greda_core::trace::labels(conn, qname)?
+            .into_iter()
+            .map(|(_, label)| label)
+            .filter(|label| {
+                // `file::name`, not the methods called that.
+                let owner = label.strip_suffix(&format!("::{qname}"));
+                owner.is_some_and(|file| file.contains('.'))
+            })
+            .collect();
+        anyhow::ensure!(
+            labels.len() < 2,
+            "`{qname}` names several symbols:\n  {}",
+            labels.join("\n  ")
+        );
+    }
+    Ok(found)
 }
 
 /// Extract the subgraph and emit both the fixture and the native positions.
@@ -606,7 +623,11 @@ pub fn run(
     let mut selected: BTreeSet<i64> = BTreeSet::new();
     let mut queue: VecDeque<i64> = VecDeque::new();
     selected.insert(root_id);
-    queue.push_back(root_id);
+    // Every direct neighbour, even over the cap: a list of callers must not end early.
+    for &v in adj.get(&root_id).into_iter().flatten() {
+        selected.insert(v);
+        queue.push_back(v);
+    }
     while let Some(u) = queue.pop_front() {
         if selected.len() >= max_nodes {
             break;
@@ -831,6 +852,27 @@ mod tests {
         };
         assert_eq!(cluster(50), (vec![0, 50, 51, 52], 40));
         assert_eq!(cluster(0), (vec![0], 43));
+    }
+
+    /// 0 has 40 callers and calls 1 back.
+    #[test]
+    fn a_hub_keeps_what_it_calls_and_counts_every_caller() {
+        let mut nodes: BTreeMap<i64, NodeInfo> = (0..=40)
+            .map(|id| {
+                let (qname, file) = (format!("n{id}"), format!("app/{id}.php"));
+                (id, NodeInfo { qname, file })
+            })
+            .collect();
+        let mut edges: Vec<_> = (1..=40)
+            .map(|caller| (caller, 0))
+            .chain([(0, 1)])
+            .map(|(a, b)| (a, b, "typed".to_string()))
+            .collect();
+        let (buckets, totals) = cluster_high_fanin(0, &mut nodes, &mut edges);
+        assert_eq!(buckets.iter().map(|b| b.members.len()).sum::<usize>(), 39);
+        assert_eq!(totals[&0], 40);
+        assert!(edges.iter().any(|(a, b, _)| (*a, *b) == (0, 1)));
+        assert!(edges.iter().any(|(a, b, _)| (*a, *b) == (1, 0)));
     }
 
     #[test]
