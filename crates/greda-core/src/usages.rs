@@ -262,7 +262,7 @@ impl Uses {
                 r"(?:^|[^\w$.]){name}(?:\s*[^\w\s(.]|\s+[\w(]|\s*$)"
             )),
             at_the_top: regex(format!(
-                r"^(?:(?:export\s+)?(?:const|let|var)\s+)?(?:[\w(*][\w\s,(*]*,\s*|(?:\w+\s*=\s*)+)?[(*]*{name}\b(?:\s*:|[\s\w,)*]*=[^=])|^(?:async\s+)?(?:with\s.*\sas|for)\s(?:[^:]*\W)?{name}\b.*:|^\s*global\s(?:.*\W)?{name}\b"
+                r"^(?:(?:export\s+)?(?:const|let|var)\s+)?(?:[\w(*][\w\s,(*]*,\s*|(?:\w+\s*=\s*)+)?[(*]*{name}\b(?:\s*:|[\s\w,)*]*=[^=])|^(?:async\s+)?with\s.*\sas\s+\(?(?:[\w\s,]*\W)?{name}\b|^(?:async\s+)?for\s+(?:[\w\s,(*]*\W)?{name}\b[\w\s,)]*\sin\s|^\s*global\s(?:.*\W)?{name}\b"
             )),
         }
     }
@@ -728,7 +728,8 @@ fn python_top(code: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let (mut open, mut in_block) = (0i32, false);
     for l in code.iter().filter(|l| !l.trim().is_empty()) {
-        if l.starts_with(|c: char| c.is_alphabetic() || c == '_' || c == '@') {
+        let starts = |c: char| c.is_alphabetic() || c == '_' || c == '@';
+        if l.starts_with(starts) || (open <= 0 && l.starts_with(['(', '[', '*'])) {
             open = 0;
             in_block = ["def ", "async def ", "class ", "@"]
                 .iter()
@@ -1004,15 +1005,20 @@ impl Templates {
 /// `text` with only the lines of PHP code in strings: from a `<?php` that does not open the
 /// file to its `?>`.
 fn generated_code(text: &str) -> String {
+    static FUNCTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bfunction\s+\w").unwrap());
     let mut left = 0;
     let lines = text.lines().enumerate().map(|(i, l)| {
         let start = l.find("<?php").or_else(|| l.find("<?="));
         if start.is_some() && i > 0 {
             left = GENERATED_LINES;
+        } else if FUNCTION.is_match(l) {
+            left = 0;
         }
         let inside = left > 0;
         left = match l.rfind("?>") {
             Some(end) if start.is_none_or(|start| end > start) => 0,
+            // `str_replace('<?php', '', $e);` ends where it starts.
+            _ if start.is_some_and(|at| l[..at].contains(['"', '\''])) && l.ends_with(';') => 0,
             _ => left.saturating_sub(1),
         };
         if inside { l } else { "" }
@@ -1067,6 +1073,9 @@ mod tests {
         std::fs::write(dir.path().join("P.php"), longer).unwrap();
         let uses = Templates::read(dir.path()).uses("format");
         assert_eq!(uses.iter().map(|u| u.line.line).collect::<Vec<_>>(), [4, 8]);
+        let open = "<?php\nBlade::directive('strip', fn ($e) => str_replace('<?php', '', $e));\nDay::format(1);\n";
+        std::fs::write(dir.path().join("P.php"), open).unwrap();
+        assert!(Templates::read(dir.path()).uses("format").is_empty());
     }
 
     #[test]

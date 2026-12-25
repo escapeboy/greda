@@ -432,6 +432,7 @@ fn a_replaced_function_is_not_covered() {
         "x = client = make()\n\ndef test_a():\n    client.get('/')\n",
         "app, *client = make()\n\ndef test_a():\n    client.get('/')\n",
         "try:\n    app, client = make()\nexcept E:\n    pass\n\ndef test_a():\n    client.get('/')\n",
+        "def f():\n    pass\n\n(app, client) = make()\n\ndef test_a():\n    client.get('/')\n",
         "with make() as client:\n    pass\n\ndef test_a():\n    client.get('/')\n",
         "for client in make():\n    pass\n\ndef test_a():\n    client.get('/')\n",
         "T = 'app.client.get'\n\n@patch(T)\ndef test_a(got):\n    client.get('/')\n",
@@ -447,7 +448,7 @@ fn a_replaced_function_is_not_covered() {
     let real = "from app import client\nfrom mock import patch\n\n@patch('app.mail.send')\ndef test_a(sent):\n    client.get('/')\n";
     let found = covers("app/client.py", get, "tests/test_a.py", real, "get");
     assert_eq!(found.0, names(&["test_a"]));
-    let other = "from app import client\n\nclient_key = 'x'\nbuild(\n    1, client=3)\n\ndef test_a():\n    client.get('/')\n";
+    let other = "from app import client\n\nclient_key = 'x'\nfor x in client.items():\n    pass\nbuild(\n    1, client=3)\n\ndef test_a():\n    client.get('/')\n";
     let found = covers("app/client.py", get, "tests/test_a.py", other, "get");
     assert_eq!(found.0, names(&["test_a"]));
 
